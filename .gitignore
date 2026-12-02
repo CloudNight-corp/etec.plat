@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+.env
+.env.local
+.data
+*.log
+.DS_Store
+tsconfig.tsbuildinfo
+public/sw.js.map
