@@ -199,13 +199,13 @@ export function StudentDashboard({
               data.announcements.map((a) => (
                 <div
                   key={a.id}
-                  className="rounded-xl border border-etec-100 bg-etec-50/40 p-3"
+                  className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-slate-900">{a.title}</p>
-                    {a.isPinned && <Badge variant="secondary">Важно</Badge>}
+                    <p className="text-sm font-semibold text-slate-900">{a.title}</p>
+                    {a.isPinned && <Badge variant="default">Важно</Badge>}
                   </div>
-                  <p className="mt-1 text-xs text-slate-600">{a.body}</p>
+                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">{a.body}</p>
                 </div>
               ))
             )}
@@ -279,12 +279,16 @@ export function StudentDashboard({
       case 'transcriptGpa':
         return (
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between rounded-xl bg-etec-600 p-3.5 text-white">
+            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-900 p-4 text-white">
               <div>
-                <p className="text-xs opacity-90">{dict.student.cumulativeGpa}</p>
-                <p className="text-2xl font-extrabold">{data.profile.gpa.toFixed(2)}</p>
+                <p className="text-xs text-slate-300">{dict.student.cumulativeGpa}</p>
+                <p className="font-display text-2xl font-extrabold tracking-tight mt-0.5">
+                  {data.profile.gpa.toFixed(2)}
+                </p>
               </div>
-              <Award className="h-8 w-8 opacity-90" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
+                <Award className="h-5 w-5 text-etec-400" />
+              </div>
             </div>
             {data.semesterGpas.map((sg) => (
               <div
@@ -350,41 +354,42 @@ export function StudentDashboard({
 
   return (
     <div className="space-y-6 relative pb-12">
-      {/* Student Profile Card (clickable for extended modal) */}
+      {/* Student Profile Card (Minimalist Architectural Card) */}
       <Card
         onClick={() => setProfileOpen(true)}
-        className="cursor-pointer border-etec-200 bg-gradient-to-r from-white via-etec-50/50 to-orange-50/70 transition hover:border-etec-400 hover:shadow-md"
+        className="relative overflow-hidden cursor-pointer border-slate-200/80 bg-white transition-all hover:border-slate-300 hover:shadow-md"
       >
-        <CardContent className="p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="absolute inset-y-0 left-0 w-1 bg-etec-600" />
+        <CardContent className="p-5 pl-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-etec-600 text-xl font-extrabold text-white shadow">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-lg font-extrabold text-white shadow-xs">
               {initials}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-extrabold text-slate-900">
+                <h1 className="font-display text-xl font-extrabold tracking-tight text-slate-900">
                   {data.profile.fullName}
                 </h1>
                 <Badge variant="success">
                   {dict.student.statuses[data.profile.status]}
                 </Badge>
               </div>
-              <p className="text-sm font-semibold text-slate-700 mt-0.5">
+              <p className="text-sm font-medium text-slate-600 mt-0.5">
                 {data.profile.specialtyCode} — {data.profile.specialtyName}
               </p>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-400 mt-1">
                 {data.profile.course} курс • Группа{' '}
-                <strong className="text-slate-800">{data.profile.groupName}</strong> (Подгруппа{' '}
-                {data.profile.subgroup}) • Нажмите для подробной карточки и приказов
+                <strong className="text-slate-700">{data.profile.groupName}</strong> (Подгруппа{' '}
+                {data.profile.subgroup}) • Нажмите для карточки и приказов
               </p>
             </div>
           </div>
 
-          <div className="flex items-center justify-between sm:flex-col sm:items-end gap-1 rounded-xl bg-white/90 border border-etec-200 px-4 py-2.5">
-            <span className="text-xs font-semibold text-slate-500">
+          <div className="flex items-center justify-between sm:flex-col sm:items-end gap-0.5 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {dict.student.cumulativeGpa}
             </span>
-            <span className="text-2xl font-extrabold text-etec-600">
+            <span className="font-display text-2xl font-extrabold text-slate-900 tabular-nums">
               {data.profile.gpa.toFixed(2)}
             </span>
           </div>

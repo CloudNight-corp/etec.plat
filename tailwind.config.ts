@@ -62,7 +62,8 @@ const config: Config = {
         sm: 'calc(var(--radius) - 4px)',
       },
       fontFamily: {
-        sans: ['var(--font-sans)', 'Noto Sans', 'Segoe UI', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-sans)', 'Inter', 'Noto Sans', 'system-ui', 'sans-serif'],
+        display: ['var(--font-display)', 'var(--font-sans)', 'system-ui', 'sans-serif'],
       },
     },
   },

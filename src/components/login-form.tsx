@@ -14,7 +14,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import * as React from 'react';
 import { LanguageSwitcher } from '@/components/language-switcher';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -140,46 +139,60 @@ export function LoginForm({
   }, []);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-etec-50 via-white to-orange-50 flex flex-col justify-between p-4 md:p-8">
-      <div className="mx-auto flex w-full max-w-5xl items-center justify-between">
+    <div
+      className="min-h-screen bg-[#F8FAFC] bg-architectural-grid flex flex-col justify-between p-4 md:p-8 relative overflow-hidden"
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 88% 12%, rgba(234, 88, 12, 0.065), transparent 38%), radial-gradient(rgba(15, 23, 42, 0.05) 1px, transparent 1px)',
+        backgroundSize: '100% 100%, 24px 24px',
+      }}
+    >
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between animate-fade-up">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-etec-600 text-white shadow-md">
-            <GraduationCap className="h-6 w-6" />
+          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
+            <GraduationCap className="h-5 w-5" />
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-etec-500 ring-2 ring-[#F8FAFC]" />
           </div>
           <div>
-            <p className="text-sm font-extrabold tracking-tight text-etec-700">
-              {dict.brand.collegeShort} • {dict.brand.systemName}
+            <p className="font-display text-sm font-extrabold tracking-tight text-slate-900">
+              ETEC <span className="text-etec-600">Platonus</span>
             </p>
-            <p className="text-xs text-slate-600">{dict.brand.city}</p>
+            <p className="text-xs text-slate-500">{dict.brand.city}</p>
           </div>
         </div>
         <LanguageSwitcher currentLocale={locale} />
       </div>
 
-      <div className="mx-auto my-6 grid w-full max-w-5xl gap-6 lg:grid-cols-12 items-start">
-        <div className="lg:col-span-5 space-y-4">
-          <Badge variant="secondary" className="px-3 py-1 text-xs">
-            ТиПО РК • 100-балльная система • PWA
-          </Badge>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 md:text-4xl">
-            {dict.brand.collegeFull}
-          </h1>
-          <p className="text-base leading-relaxed text-slate-600">
-            {dict.brand.subtitle}. Единый академический портал для студентов, родителей,
-            преподавателей, кураторов, заведующих отделениями и офис-регистратора.
-          </p>
+      <div className="mx-auto my-8 grid w-full max-w-6xl gap-8 lg:grid-cols-12 items-center">
+        <div className="lg:col-span-6 space-y-6 animate-fade-up">
+          <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/80 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-etec-500" />
+            ТиПО РК • Приказ №130 • 100-балльная шкала
+          </div>
 
-          <Card className="border-etec-200 bg-white/90">
-            <CardHeader className="pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm text-etec-800">
-                <UserCheck className="h-4 w-4 text-etec-600" />
-                {dict.auth.demoAccounts}
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Пароль для всех ролей: <code className="font-bold text-etec-700">Etec2026!</code>
-              </CardDescription>
+          <div className="space-y-3">
+            <h1 className="font-display text-3xl font-extrabold tracking-tight text-slate-900 md:text-[40px] md:leading-[1.12]">
+              {dict.brand.collegeFull}
+            </h1>
+            <p className="text-sm sm:text-base leading-relaxed text-slate-500 max-w-xl">
+              {dict.brand.subtitle}. Единый портал для дирекции, офис-регистратора,
+              диспетчера, преподавателей, кураторов, студентов и родителей.
+            </p>
+          </div>
+
+          <Card className="border-slate-200/80 bg-white/90 backdrop-blur-xs">
+            <CardHeader className="pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <UserCheck className="h-3.5 w-3.5 text-etec-600" />
+                  Быстрый вход по демо-ролям
+                </CardTitle>
+                <span className="text-[11px] text-slate-400">
+                  Пароль: <code className="font-semibold text-slate-700">Etec2026!</code>
+                </span>
+              </div>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <CardContent className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
               {DEMO_ACCOUNTS.map((acc) => (
                 <button
                   key={acc.role}
@@ -190,11 +203,13 @@ export function LoginForm({
                     setPassword('Etec2026!');
                     setError('');
                   }}
-                  className="flex flex-col items-start rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-left transition hover:border-etec-400 hover:bg-etec-50"
+                  className="group flex flex-col items-start rounded-xl border border-slate-200/80 bg-slate-50/60 px-2.5 py-2 text-left transition-all hover:border-slate-300 hover:bg-white hover:shadow-xs"
                 >
-                  <span className="text-xs font-bold text-slate-900">{acc.label}</span>
-                  <span className="text-[11px] text-slate-500">
-                    {acc.login} • {acc.iin}
+                  <span className="text-xs font-semibold text-slate-800 group-hover:text-etec-700 transition-colors">
+                    {acc.label}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
+                    {acc.login}
                   </span>
                 </button>
               ))}
@@ -202,24 +217,28 @@ export function LoginForm({
           </Card>
         </div>
 
-        <Card className="lg:col-span-7 border-etec-200 shadow-lg">
-          <CardHeader>
-            <CardTitle className="text-2xl">{dict.auth.loginTitle}</CardTitle>
+        <Card className="lg:col-span-6 border-slate-200/80 bg-white shadow-[0_12px_40px_-12px_rgba(15,23,42,0.10)] animate-fade-up-delay">
+          <CardHeader className="pb-4">
+            <CardTitle className="font-display text-2xl font-extrabold text-slate-900">
+              {dict.auth.loginTitle}
+            </CardTitle>
             <CardDescription>{dict.auth.loginSubtitle}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="flex gap-2 rounded-xl bg-slate-100 p-1">
+            <div className="flex gap-1 rounded-xl bg-slate-100/90 p-1 border border-slate-200/60">
               <button
                 type="button"
                 onClick={() => {
                   setPinMode(false);
                   setError('');
                 }}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
-                  !pinMode ? 'bg-white text-etec-700 shadow-sm' : 'text-slate-600'
+                className={`flex-1 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-all ${
+                  !pinMode
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <Lock className="mr-1.5 inline h-4 w-4" />
+                <Lock className="mr-1.5 inline h-3.5 w-3.5" />
                 {dict.auth.passwordLabel}
               </button>
               <button
@@ -228,11 +247,13 @@ export function LoginForm({
                   setPinMode(true);
                   setError('');
                 }}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
-                  pinMode ? 'bg-white text-etec-700 shadow-sm' : 'text-slate-600'
+                className={`flex-1 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-all ${
+                  pinMode
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <KeyRound className="mr-1.5 inline h-4 w-4" />
+                <KeyRound className="mr-1.5 inline h-3.5 w-3.5" />
                 4-digit PIN (PWA)
               </button>
             </div>

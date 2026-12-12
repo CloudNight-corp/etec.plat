@@ -3,16 +3,16 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 
 const badgeVariants = cva(
-  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors',
+  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-tight transition-colors',
   {
     variants: {
       variant: {
-        default: 'border-transparent bg-etec-600 text-white',
-        secondary: 'border-etec-200 bg-etec-50 text-etec-800',
-        success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-        warning: 'border-amber-200 bg-amber-50 text-amber-800',
-        destructive: 'border-red-200 bg-red-50 text-red-700',
-        outline: 'border-slate-200 bg-white text-slate-700',
+        default: 'border-etec-200/80 bg-etec-50 text-etec-700',
+        secondary: 'border-slate-200/80 bg-slate-100/90 text-slate-700',
+        success: 'border-emerald-200/80 bg-emerald-50 text-emerald-700',
+        warning: 'border-amber-200/80 bg-amber-50 text-amber-800',
+        destructive: 'border-red-200/80 bg-red-50 text-red-700',
+        outline: 'border-slate-200 bg-white text-slate-600',
       },
     },
     defaultVariants: {

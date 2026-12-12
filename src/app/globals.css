@@ -4,7 +4,7 @@
 
 @layer base {
   :root {
-    --background: 30 50% 99%;
+    --background: 210 40% 98%;
     --foreground: 222 47% 11%;
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
@@ -12,18 +12,18 @@
     --popover-foreground: 222 47% 11%;
     --primary: 21 90% 48%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 33 100% 96%;
-    --secondary-foreground: 21 80% 34%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 18%;
     --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 45%;
-    --accent: 33 100% 95%;
-    --accent-foreground: 21 90% 42%;
-    --destructive: 0 84% 60%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 24 100% 97%;
+    --accent-foreground: 21 85% 40%;
+    --destructive: 0 76% 52%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 32% 90%;
-    --input: 214 32% 88%;
+    --border: 214 32% 91%;
+    --input: 214 28% 88%;
     --ring: 21 90% 48%;
-    --radius: 0.75rem;
+    --radius: 0.85rem;
   }
 
   * {
@@ -31,23 +31,52 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "rlig" 1, "calt" 1;
+    @apply bg-[#F8FAFC] text-slate-900 antialiased selection:bg-etec-100 selection:text-etec-900;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11", "rlig" 1, "calt" 1;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Academic readability & scrollbar polish */
+/* Subtle architectural grid & ambient glow for login / headers */
+.bg-architectural-grid {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeInUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-fade-up-delay {
+  animation: fadeInUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+}
+
+/* Clean minimalist scrollbars (neutral slate, zero loud orange) */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #fff7ed;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #fdba74;
+  background: rgba(148, 163, 184, 0.45);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #f97316;
+  background: rgba(100, 116, 139, 0.7);
 }

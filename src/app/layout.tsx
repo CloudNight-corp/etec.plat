@@ -1,8 +1,22 @@
 import type { Metadata, Viewport } from 'next';
-import { getRequestLocale } from '@/lib/auth';
+import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import { PwaRegister } from '@/components/pwa-register';
+import { getRequestLocale } from '@/lib/auth';
 import { getDictionary } from '@/lib/i18n';
 import './globals.css';
+
+const inter = Inter({
+  subsets: ['latin', 'cyrillic'],
+  variable: '--font-sans',
+  display: 'swap',
+});
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ['latin', 'cyrillic-ext'],
+  variable: '--font-display',
+  weight: ['600', '700', '800'],
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'АИС «ETEC Platonus» — Евразийский технико-экономический колледж',
@@ -20,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#EA580C',
+  themeColor: '#0F172A',
   width: 'device-width',
   initialScale: 1,
 };
@@ -34,8 +48,8 @@ export default async function RootLayout({
   const dict = getDictionary(locale);
 
   return (
-    <html lang={locale}>
-      <body className="min-h-screen bg-[#FFFDFB] text-slate-900">
+    <html lang={locale} className={`${inter.variable} ${jakarta.variable}`}>
+      <body className="min-h-screen bg-[#F8FAFC] font-sans text-slate-900">
         {children}
         <PwaRegister
           installLabel={dict.common.installApp}
