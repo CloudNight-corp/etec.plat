@@ -7,6 +7,7 @@ import {
 } from '@aws-sdk/client-s3';
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 
 export const MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB limit per TZ Section 2
@@ -63,6 +64,9 @@ async function ensureBucket(client: S3Client, bucket: string) {
 }
 
 function getLocalBaseDir(): string {
+  if (process.env.VERCEL && !process.env.LOCAL_STORAGE_DIR) {
+    return path.join(os.tmpdir(), 'etec-platonus-uploads');
+  }
   const rel = process.env.LOCAL_STORAGE_DIR || '.data/uploads';
   return path.isAbsolute(rel) ? rel : path.join(process.cwd(), rel);
 }

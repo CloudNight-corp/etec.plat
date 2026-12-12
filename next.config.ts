@@ -1,8 +1,12 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  output: 'standalone',
+  ...(process.env.VERCEL ? {} : { output: 'standalone' as const }),
   serverExternalPackages: ['pdfkit', 'exceljs', 'web-push', 'bcryptjs', 'ioredis'],
+  outputFileTracingIncludes: {
+    '/api/reports/**': ['./assets/fonts/**/*'],
+    '/api/statements/**': ['./assets/fonts/**/*'],
+  },
   images: {
     unoptimized: true,
   },
