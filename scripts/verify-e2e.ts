@@ -230,6 +230,78 @@ async function main() {
   );
 
   console.info('[E2E] ✓ Schedule Collision (409) & PDF/XLSX/QR Reports OK');
+
+  // 5. Role switcher (REGISTRAR -> DISPATCHER -> REGISTRAR)
+  const sw1 = await registrar.req('/api/auth/switch-role', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'DISPATCHER' }),
+  });
+  assert.equal(sw1.status, 200, 'Registrar must be able to switch to assigned DISPATCHER role');
+  const meAfterSw = await (await registrar.req('/api/auth/me')).json();
+  assert.equal(meAfterSw.user.role, 'DISPATCHER');
+  await registrar.req('/api/auth/switch-role', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'REGISTRAR' }),
+  });
+
+  // 6. Director read-only overview & write block
+  const director = new SessionClient();
+  await director.login('director', 'Etec2026!');
+  assert.equal((await director.req('/api/registrar')).status, 200);
+  assert.equal((await director.req('/api/finance')).status, 200);
+  const dirWrite = await director.req('/api/registrar', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'SET_SUBGROUP', studentId: firstStudentId, subgroup: 2 }),
+  });
+  assert.equal(dirWrite.status, 403, 'Director must be read-only on registrar writes');
+
+  // 7. Order #130 Statements, Group Summary (Scholarships + Debt > 100k) & XLSX Exports
+  const stmtsRes = await registrar.req('/api/statements');
+  assert.equal(stmtsRes.status, 200);
+  const stmtsData = await stmtsRes.json();
+  assert.ok(stmtsData.statements.length >= 2, 'Seeded Order #130 statements must exist');
+
+  const o130Xlsx = await registrar.req(
+    `/api/statements/export?statementId=${stmtsData.statements[0].id}&format=xlsx`
+  );
+  assert.equal(o130Xlsx.status, 200);
+  assert.equal(Buffer.from(await o130Xlsx.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+
+  const is21Group = regData.groups.find((g: { name: string }) => g.name === 'ИС-21-А');
+  const sumJsonRes = await registrar.req(
+    `/api/statements/summary?groupId=${is21Group.id}&semester=1`
+  );
+  assert.equal(sumJsonRes.status, 200);
+  const sumJson = await sumJsonRes.json();
+  assert.ok(sumJson.stats.paidDebtCount >= 1, 'Summary must flag seeded debtor > 100,000 KZT');
+
+  const sumXlsx = await registrar.req(
+    `/api/statements/summary?groupId=${is21Group.id}&semester=1&format=xlsx`
+  );
+  assert.equal(sumXlsx.status, 200);
+  assert.equal(Buffer.from(await sumXlsx.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+
+  // 8. Dispatcher Exam Schedules, Mail, TSOO, Applicants, Library, Calendar
+  const dispatcher = new SessionClient();
+  await dispatcher.login('dispatcher', 'Etec2026!');
+  const exRes = await dispatcher.req('/api/exam-schedules');
+  assert.equal(exRes.status, 200);
+  assert.ok((await exRes.json()).exams.length >= 2);
+
+  assert.equal((await student.req('/api/mail')).status, 200);
+  assert.equal((await student.req('/api/services')).status, 200);
+  assert.equal((await student.req('/api/finance')).status, 200);
+  assert.equal((await student.req('/api/library')).status, 200);
+  assert.equal((await student.req('/api/calendar-events')).status, 200);
+
+  const appXlsx = await registrar.req('/api/applicants?format=xlsx');
+  assert.equal(appXlsx.status, 200);
+  assert.equal(Buffer.from(await appXlsx.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+
+  console.info('[E2E] ✓ Role Switcher, Director, Dispatcher, Order #130 XLSX, Summary/Scholarships, Finance, Mail, TSOO, Applicants & Library OK');
   console.info('[E2E] ALL VERIFICATION CHECKS PASSED!');
 }
 

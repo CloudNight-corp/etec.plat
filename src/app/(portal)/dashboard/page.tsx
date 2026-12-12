@@ -1,13 +1,21 @@
 import {
+  AlertTriangle,
   Award,
-  BookOpen,
-  CalendarDays,
-  ClipboardCheck,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
   FileSpreadsheet,
+  Inbox,
   LockOpen,
+  ShieldCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import Link from 'next/link';
+import {
+  CalendarEventItem,
+  EventCalendarWidget,
+} from '@/components/event-calendar-widget';
 import {
   StudentDashboard,
   StudentDashboardData,
@@ -32,10 +40,41 @@ export default async function DashboardPage() {
   const locale = await getRequestLocale(user.preferredLocale);
   const dict = getDictionary(locale);
   const parity = getCurrentWeekParity();
-  const todayJs = new Date().getDay(); // 0=Sun, 1=Mon..6=Sat
+  const todayJs = new Date().getDay();
   const todayDow = todayJs === 0 ? 1 : todayJs;
 
-  // STUDENT DASHBOARD
+  const rawCalendarEvents = await prisma.academicCalendarEvent.findMany({
+    where: {
+      OR: [{ eventType: { not: 'PERSONAL' } }, { createdBy: user.id }],
+    },
+    orderBy: { startDate: 'asc' },
+    take: 25,
+  });
+
+  const calendarEvents: CalendarEventItem[] = rawCalendarEvents.map((e) => ({
+    id: e.id,
+    title: e.title,
+    description: e.description,
+    eventType: e.eventType,
+    startDate: e.startDate.toISOString(),
+    endDate: e.endDate ? e.endDate.toISOString() : null,
+    createdBy: e.createdBy,
+  }));
+
+  const canCreateGlobalEvents = [
+    'ADMIN',
+    'DIRECTOR',
+    'REGISTRAR',
+    'DEPT_HEAD',
+    'DISPATCHER',
+  ].includes(user.role);
+
+  const debtThresholdSetting = await prisma.systemSetting.findUnique({
+    where: { key: 'debt_block_threshold_kzt' },
+  });
+  const debtThreshold = Number(debtThresholdSetting?.value || 100000);
+
+  // 1. STUDENT DASHBOARD (Customizable Widgets + Event Calendar, zero duplicate menu tiles)
   if (user.role === 'STUDENT' && user.studentProfile) {
     const st = user.studentProfile;
 
@@ -192,10 +231,37 @@ export default async function DashboardPage() {
       initialWidgets,
     };
 
-    return <StudentDashboard data={dashData} dict={dict} />;
+    return (
+      <div className="space-y-6">
+        {st.tuitionDebt > debtThreshold && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-sm text-red-800">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
+              <span>
+                Обнаружена задолженность по оплате обучения:{' '}
+                <strong>{st.tuitionDebt.toLocaleString('ru-RU')} ₸</strong> (порог{' '}
+                {debtThreshold.toLocaleString('ru-RU')} ₸).
+              </span>
+            </div>
+            <Link
+              href="/finance"
+              className="text-xs font-bold text-red-700 hover:underline shrink-0"
+            >
+              Подробнее →
+            </Link>
+          </div>
+        )}
+        <StudentDashboard data={dashData} dict={dict} />
+        <EventCalendarWidget
+          initialEvents={calendarEvents}
+          currentUserId={user.id}
+          canCreateGlobal={false}
+        />
+      </div>
+    );
   }
 
-  // PARENT DASHBOARD (Read-Only linked by student IIN)
+  // 2. PARENT DASHBOARD
   if (user.role === 'PARENT') {
     const link = user.parentLinks[0];
     const student = link
@@ -208,7 +274,7 @@ export default async function DashboardPage() {
             grades: {
               include: { stream: { include: { subject: true } } },
               orderBy: { updatedAt: 'desc' },
-              take: 15,
+              take: 10,
             },
           },
         })
@@ -230,7 +296,7 @@ export default async function DashboardPage() {
 
         {student ? (
           <div className="grid gap-6 md:grid-cols-2">
-            <Card className="border-etec-200">
+            <Card className="border-slate-200">
               <CardHeader>
                 <CardTitle>Обучающийся</CardTitle>
               </CardHeader>
@@ -241,29 +307,29 @@ export default async function DashboardPage() {
                   Группа: <strong>{student.group.name}</strong> ({student.course} курс)
                 </p>
                 <p className="text-slate-600">
-                  Специальность: {student.specialty.code} — {pickLocalized(student.specialty, locale)}
+                  Специальность: {student.specialty.code} —{' '}
+                  {pickLocalized(student.specialty, locale)}
                 </p>
-                <Badge variant="default" className="text-sm mt-2">
-                  Кумулятивный GPA: {student.gpa.toFixed(2)}
-                </Badge>
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Badge variant="default">GPA: {student.gpa.toFixed(2)}</Badge>
+                  <Badge variant={student.tuitionDebt > debtThreshold ? 'destructive' : 'secondary'}>
+                    {student.fundingType === 'STATE_GRANT'
+                      ? 'Государственный грант'
+                      : student.tuitionDebt > 0
+                      ? `Долг: ${student.tuitionDebt.toLocaleString('ru-RU')} ₸`
+                      : 'Оплата без долгов'}
+                  </Badge>
+                </div>
               </CardContent>
             </Card>
 
-            <Card className="border-etec-200">
-              <CardHeader>
-                <CardTitle>Объявления группы и колледжа</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                {announcements.map((a) => (
-                  <div key={a.id} className="rounded-xl bg-etec-50/50 border border-etec-100 p-3">
-                    <p className="font-bold text-sm text-slate-900">{a.title}</p>
-                    <p className="text-xs text-slate-600 mt-1">{a.body}</p>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
+            <EventCalendarWidget
+              initialEvents={calendarEvents}
+              currentUserId={user.id}
+              canCreateGlobal={false}
+            />
 
-            <Card className="md:col-span-2 border-etec-200">
+            <Card className="md:col-span-2 border-slate-200">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Последние оценки и посещаемость</CardTitle>
                 <Link href="/journal" className="text-xs font-bold text-etec-600 hover:underline">
@@ -303,11 +369,28 @@ export default async function DashboardPage() {
                 ))}
               </CardContent>
             </Card>
+
+            <Card className="md:col-span-2 border-slate-200">
+              <CardHeader>
+                <CardTitle>Объявления группы и колледжа</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-3 md:grid-cols-2">
+                {announcements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="rounded-xl bg-etec-50/50 border border-etec-100 p-3"
+                  >
+                    <p className="font-bold text-sm text-slate-900">{a.title}</p>
+                    <p className="text-xs text-slate-600 mt-1">{a.body}</p>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
           </div>
         ) : (
           <Card>
             <CardContent className="py-10 text-center text-slate-500">
-              К вашему аккаунту родителя еще не привязан студент. Обратитесь в офис-регистратор.
+              К вашему аккаунту родителя ещё не привязан студент. Обратитесь в офис-регистратор.
             </CardContent>
           </Card>
         )}
@@ -315,95 +398,823 @@ export default async function DashboardPage() {
     );
   }
 
-  // STAFF / ADMIN / TEACHER / REGISTRAR / DEPT_HEAD / CURATOR OVERVIEW
-  const [studentCount, streamCount, pendingUnlocks, openAssignments, announcements] =
-    await Promise.all([
-      prisma.student.count({ where: { status: 'ACTIVE' } }),
-      prisma.stream.count(
-        user.role === 'TEACHER' ? { where: { teacherId: user.id } } : undefined
-      ),
-      prisma.gradeUnlockRequest.count({ where: { status: 'PENDING' } }),
-      prisma.assignment.count(
-        user.role === 'TEACHER' ? { where: { createdBy: user.id } } : undefined
-      ),
-      prisma.announcement.findMany({
-        orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
-        take: 4,
+  // 3. DIRECTOR DASHBOARD (Executive College Overview — read-only analytics)
+  if (user.role === 'DIRECTOR') {
+    const [students, statements, recentOrders, applicantsCount] = await Promise.all([
+      prisma.student.findMany({
+        include: { user: { select: { fullName: true } }, group: true },
+      }),
+      prisma.gradeStatement.findMany({
+        include: { stream: { include: { subject: true, group: true } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 6,
+      }),
+      prisma.order.findMany({
+        include: { items: true },
+        orderBy: { date: 'desc' },
+        take: 5,
+      }),
+      prisma.applicant.count(),
+    ]);
+
+    const active = students.filter((s) => s.status === 'ACTIVE');
+    const grantCount = active.filter((s) => s.fundingType === 'STATE_GRANT').length;
+    const paidCount = active.filter((s) => s.fundingType === 'PAID').length;
+    const debtors = active.filter((s) => s.tuitionDebt > debtThreshold);
+    const totalDebt = active.reduce((acc, s) => acc + s.tuitionDebt, 0);
+    const avgGpa =
+      active.length > 0
+        ? active.reduce((acc, s) => acc + s.gpa, 0) / active.length
+        : 0;
+    const approvedStatements = statements.filter((st) => st.status === 'APPROVED').length;
+
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <Badge variant="secondary" className="mb-2">
+              {dict.roles.DIRECTOR}
+            </Badge>
+            <h1 className="text-2xl font-extrabold text-slate-900">
+              Сводка по колледжу ЕТЭК
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              {user.fullName} • Учебный год 2026–2027 • Неделя:{' '}
+              <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong>
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Link
+              href="/statements"
+              className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700"
+            >
+              Сводные ведомости
+            </Link>
+            <Link
+              href="/finance"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Реестр должников
+            </Link>
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">{active.length}</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Грант: <strong>{grantCount}</strong> • Платно: <strong>{paidCount}</strong>
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Средний GPA колледжа</p>
+              <p className="text-3xl font-extrabold text-etec-600 mt-1">
+                {avgGpa.toFixed(2)}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Ведомостей утверждено: {approvedStatements} / {statements.length}
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">
+                Должники &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+              </p>
+              <p className="text-3xl font-extrabold text-red-600 mt-1">{debtors.length}</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Общий долг: {totalDebt.toLocaleString('ru-RU')} ₸
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Приёмная комиссия</p>
+              <p className="text-3xl font-extrabold text-emerald-600 mt-1">
+                {applicantsCount}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">Заявлений абитуриентов</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Wallet className="h-5 w-5 text-red-600" />
+                Студенты с финансовой задолженностью
+              </CardTitle>
+              <Link href="/finance" className="text-xs font-bold text-etec-600 hover:underline">
+                Все →
+              </Link>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {debtors.length === 0 ? (
+                <p className="text-sm text-slate-500">Должников свыше порога нет.</p>
+              ) : (
+                debtors.slice(0, 6).map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between rounded-xl border border-red-100 bg-red-50/40 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">{s.user.fullName}</p>
+                      <p className="text-xs text-slate-500">Группа {s.group.name}</p>
+                    </div>
+                    <Badge variant="destructive">
+                      {s.tuitionDebt.toLocaleString('ru-RU')} ₸
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <EventCalendarWidget
+            initialEvents={calendarEvents}
+            currentUserId={user.id}
+            canCreateGlobal
+          />
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <FileSpreadsheet className="h-5 w-5 text-etec-600" />
+                Статус сдачи ведомостей
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {statements.map((st) => (
+                <div
+                  key={st.id}
+                  className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                >
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      {st.number} • {st.stream.group.name}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {pickLocalized(st.stream.subject, locale)} ({st.type === 'EXAM' ? 'Экзамен' : 'Зачёт'})
+                    </p>
+                  </div>
+                  <Badge
+                    variant={
+                      st.status === 'APPROVED'
+                        ? 'success'
+                        : st.status === 'SUBMITTED'
+                        ? 'default'
+                        : 'secondary'
+                    }
+                  >
+                    {st.status === 'APPROVED'
+                      ? 'Утверждена'
+                      : st.status === 'SUBMITTED'
+                      ? 'На проверке'
+                      : 'Черновик'}
+                  </Badge>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Последние приказы по контингенту</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {recentOrders.map((o) => (
+                <div
+                  key={o.id}
+                  className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                >
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      Приказ №{o.number} ({o.type})
+                    </p>
+                    <p className="text-xs text-slate-500 line-clamp-1">{o.reason}</p>
+                  </div>
+                  <span className="text-xs text-slate-500 shrink-0">
+                    {new Date(o.date).toLocaleDateString('ru-RU')}
+                  </span>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. DISPATCHER DASHBOARD (Strictly Schedule, Substitutions & Exam Session)
+  if (user.role === 'DISPATCHER') {
+    const [todaySlots, substitutions, draftSlots, upcomingExams] = await Promise.all([
+      prisma.schedule.count({
+        where: { dayOfWeek: todayDow, weekType: { in: ['ALL', parity] } },
+      }),
+      prisma.schedule.findMany({
+        where: { substituteTeacherId: { not: null } },
+        include: {
+          stream: { include: { subject: true, group: true, teacher: true } },
+          substituteTeacher: { select: { fullName: true } },
+        },
+        take: 8,
+      }),
+      prisma.schedule.count({ where: { status: 'DRAFT' } }),
+      prisma.examSchedule.findMany({
+        include: {
+          stream: { include: { subject: true, group: true } },
+          examiner: { select: { fullName: true } },
+        },
+        orderBy: { examDate: 'asc' },
+        take: 6,
       }),
     ]);
 
-  const quickActions = [
-    { href: '/journal', title: dict.nav.journal, desc: '100-балльное оценивание и Grade-Lock', icon: ClipboardCheck },
-    { href: '/schedule', title: dict.nav.schedule, desc: 'Конструктор, числитель/знаменатель и замены', icon: CalendarDays },
-    { href: '/unlock-requests', title: dict.nav.unlockRequests, desc: `Ожидают решения: ${pendingUnlocks}`, icon: LockOpen },
-    { href: '/classroom', title: dict.nav.classroom, desc: 'УМК, силлабусы и лекции потоков', icon: BookOpen },
-    { href: '/registrar', title: dict.nav.registrar, desc: 'Контингент, группы и импорт Excel', icon: Users },
-    { href: '/reports', title: dict.nav.reports, desc: 'Ведомости PDF/XLSX, транскрипты, справки', icon: FileSpreadsheet },
-  ];
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <Badge variant="secondary" className="mb-2">
+              {dict.roles.DISPATCHER}
+            </Badge>
+            <h1 className="text-2xl font-extrabold text-slate-900">
+              Пульт диспетчера расписания
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Неделя: <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong> •
+              Оперативные замены, аудиторный фонд и график экзаменов
+            </p>
+          </div>
+          <Link
+            href="/schedule"
+            className="rounded-xl bg-etec-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-etec-700"
+          >
+            Открыть конструктор расписания →
+          </Link>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Пар в сетке сегодня</p>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">{todaySlots}</p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Активных замен</p>
+              <p className="text-3xl font-extrabold text-etec-600 mt-1">
+                {substitutions.length}
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Черновиков на утверждении</p>
+              <p className="text-3xl font-extrabold text-amber-600 mt-1">{draftSlots}</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <CalendarClock className="h-5 w-5 text-etec-600" />
+                Оформленные замены преподавателей
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {substitutions.length === 0 ? (
+                <p className="text-sm text-slate-500">Активных замен на текущую неделю нет.</p>
+              ) : (
+                substitutions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs space-y-1"
+                  >
+                    <p className="font-bold text-slate-900">
+                      {s.stream.group.name} • {pickLocalized(s.stream.subject, locale)} ({s.startTime})
+                    </p>
+                    <p className="text-slate-600">
+                      {s.stream.teacher.fullName} →{' '}
+                      <strong className="text-amber-800">{s.substituteTeacher?.fullName}</strong>
+                    </p>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Ближайшие экзамены сессии</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {upcomingExams.length === 0 ? (
+                <p className="text-sm text-slate-500">Экзамены пока не назначены.</p>
+              ) : (
+                upcomingExams.map((ex) => (
+                  <div
+                    key={ex.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        {ex.stream.group.name} • {pickLocalized(ex.stream.subject, locale)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {ex.examiner.fullName} • {ex.building}, ауд. {ex.room}
+                      </p>
+                    </div>
+                    <Badge variant="outline">
+                      {new Date(ex.examDate).toLocaleDateString('ru-RU')} {ex.startTime}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <EventCalendarWidget
+          initialEvents={calendarEvents}
+          currentUserId={user.id}
+          canCreateGlobal
+        />
+      </div>
+    );
+  }
+
+  // 5. REGISTRAR DASHBOARD (TSOO Queue, Contingent, Statements to Approve, Debt)
+  if (user.role === 'REGISTRAR') {
+    const [studentCount, groupCount, openServices, submittedStatements, debtorsCount] =
+      await Promise.all([
+        prisma.student.count({ where: { status: 'ACTIVE' } }),
+        prisma.group.count(),
+        prisma.serviceRequest.findMany({
+          where: { status: { in: ['NEW', 'IN_PROGRESS'] } },
+          include: {
+            student: {
+              include: { user: { select: { fullName: true } }, group: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 6,
+        }),
+        prisma.gradeStatement.findMany({
+          where: { status: 'SUBMITTED' },
+          include: { stream: { include: { subject: true, group: true } } },
+          take: 6,
+        }),
+        prisma.student.count({ where: { tuitionDebt: { gt: debtThreshold } } }),
+      ]);
+
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <Badge variant="secondary" className="mb-2">
+              {dict.roles.REGISTRAR}
+            </Badge>
+            <h1 className="text-2xl font-extrabold text-slate-900">
+              Рабочий стол Офис-регистратора
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              {user.fullName} • Контингент, ведомости Приказа №130, ЦОО и приказы
+            </p>
+          </div>
+          <Link
+            href="/registrar"
+            className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700"
+          >
+            Импорт контингента НОБД →
+          </Link>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Студентов / Групп</p>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                {studentCount} <span className="text-base text-slate-400">/ {groupCount}</span>
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Заявок ЦОО в работе</p>
+              <p className="text-3xl font-extrabold text-etec-600 mt-1">
+                {openServices.length}
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">Ведомостей на утверждение</p>
+              <p className="text-3xl font-extrabold text-amber-600 mt-1">
+                {submittedStatements.length}
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200">
+            <CardContent className="p-4">
+              <p className="text-xs font-semibold text-slate-500">
+                Должников &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+              </p>
+              <p className="text-3xl font-extrabold text-red-600 mt-1">{debtorsCount}</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Inbox className="h-5 w-5 text-etec-600" />
+                Очередь заявок ЦОО
+              </CardTitle>
+              <Link href="/services" className="text-xs font-bold text-etec-600 hover:underline">
+                Обработать →
+              </Link>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {openServices.length === 0 ? (
+                <p className="text-sm text-slate-500">Все заявки ЦОО обработаны.</p>
+              ) : (
+                openServices.map((sr) => (
+                  <div
+                    key={sr.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        {sr.requestNumber} • {sr.serviceName}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {sr.student.user.fullName} ({sr.student.group.name})
+                      </p>
+                    </div>
+                    <Badge variant={sr.status === 'NEW' ? 'default' : 'secondary'}>
+                      {sr.status === 'NEW' ? 'Новая' : 'В работе'}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <FileSpreadsheet className="h-5 w-5 text-amber-600" />
+                Ведомости, сданные преподавателями
+              </CardTitle>
+              <Link
+                href="/statements"
+                className="text-xs font-bold text-etec-600 hover:underline"
+              >
+                Открыть →
+              </Link>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {submittedStatements.length === 0 ? (
+                <p className="text-sm text-slate-500">Нет ведомостей, ожидающих утверждения.</p>
+              ) : (
+                submittedStatements.map((st) => (
+                  <div
+                    key={st.id}
+                    className="flex items-center justify-between rounded-xl border border-amber-100 bg-amber-50/40 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        {st.number} • {st.stream.group.name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {pickLocalized(st.stream.subject, locale)}
+                      </p>
+                    </div>
+                    <Badge>На утверждении</Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <EventCalendarWidget
+          initialEvents={calendarEvents}
+          currentUserId={user.id}
+          canCreateGlobal
+        />
+      </div>
+    );
+  }
+
+  // 6. TEACHER DASHBOARD (Today's classes, active statements, pending submissions)
+  if (user.role === 'TEACHER') {
+    const [todayClasses, pendingSubmissions, teacherStatements] = await Promise.all([
+      prisma.schedule.findMany({
+        where: {
+          dayOfWeek: todayDow,
+          weekType: { in: ['ALL', parity] },
+          OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
+        },
+        include: {
+          stream: { include: { subject: true, group: true } },
+        },
+        orderBy: { pairNumber: 'asc' },
+      }),
+      prisma.submission.findMany({
+        where: { assignment: { createdBy: user.id }, score: null },
+        include: {
+          assignment: { include: { stream: { include: { subject: true } } } },
+          student: { include: { user: { select: { fullName: true } }, group: true } },
+        },
+        orderBy: { submittedAt: 'desc' },
+        take: 6,
+      }),
+      prisma.gradeStatement.findMany({
+        where: { stream: { teacherId: user.id } },
+        include: { stream: { include: { subject: true, group: true } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 5,
+      }),
+    ]);
+
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <Badge variant="secondary" className="mb-2">
+            {dict.roles.TEACHER}
+          </Badge>
+          <h1 className="text-2xl font-extrabold text-slate-900">
+            Добро пожаловать, {user.fullName}
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Неделя: <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong> •
+            Сегодня пар: <strong>{todayClasses.length}</strong> • Работ на проверке:{' '}
+            <strong>{pendingSubmissions.length}</strong>
+          </p>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Clock className="h-5 w-5 text-etec-600" />
+                Мои пары на сегодня
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {todayClasses.length === 0 ? (
+                <p className="text-sm text-slate-500">На сегодня занятий нет.</p>
+              ) : (
+                todayClasses.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        {c.pairNumber} пара ({c.startTime}–{c.endTime}) •{' '}
+                        {pickLocalized(c.stream.subject, locale)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Группа {c.stream.group.name} • {c.building}, ауд. {c.room}
+                      </p>
+                    </div>
+                    <Link
+                      href={`/journal?streamId=${c.streamId}`}
+                      className="text-xs font-bold text-etec-600 hover:underline shrink-0"
+                    >
+                      Журнал →
+                    </Link>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                Сданные работы на проверке
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {pendingSubmissions.length === 0 ? (
+                <p className="text-sm text-slate-500">Все сданные работы проверены.</p>
+              ) : (
+                pendingSubmissions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">{sub.assignment.title}</p>
+                      <p className="text-xs text-slate-500">
+                        {sub.student.user.fullName} ({sub.student.group.name})
+                      </p>
+                    </div>
+                    <Link
+                      href="/assignments"
+                      className="text-xs font-bold text-etec-600 hover:underline shrink-0"
+                    >
+                      Оценить →
+                    </Link>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Мои ведомости Приказа №130</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {teacherStatements.length === 0 ? (
+                <p className="text-sm text-slate-500">Открытых ведомостей пока нет.</p>
+              ) : (
+                teacherStatements.map((st) => (
+                  <div
+                    key={st.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        {st.number} • {st.stream.group.name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {pickLocalized(st.stream.subject, locale)}
+                      </p>
+                    </div>
+                    <Badge variant={st.status === 'APPROVED' ? 'success' : 'secondary'}>
+                      {st.status}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <EventCalendarWidget
+            initialEvents={calendarEvents}
+            currentUserId={user.id}
+            canCreateGlobal={false}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // 7. DEPT_HEAD / CURATOR / ADMIN OPERATIONAL DASHBOARD (zero duplicate menu tiles!)
+  const [
+    studentCount,
+    pendingUnlocks,
+    draftSchedules,
+    debtorsCount,
+    unlockList,
+    announcements,
+  ] = await Promise.all([
+    prisma.student.count({ where: { status: 'ACTIVE' } }),
+    prisma.gradeUnlockRequest.count({ where: { status: 'PENDING' } }),
+    prisma.schedule.count({ where: { status: 'DRAFT' } }),
+    prisma.student.count({ where: { tuitionDebt: { gt: debtThreshold } } }),
+    prisma.gradeUnlockRequest.findMany({
+      where: { status: 'PENDING' },
+      include: {
+        teacher: { select: { fullName: true } },
+        grade: {
+          include: {
+            student: { include: { user: { select: { fullName: true } }, group: true } },
+            stream: { include: { subject: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    }),
+    prisma.announcement.findMany({
+      orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+      take: 4,
+    }),
+  ]);
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-etec-200 bg-gradient-to-r from-etec-600 to-orange-500 p-6 text-white shadow-md">
-        <Badge className="bg-white/20 text-white border-none mb-2">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <Badge variant="secondary" className="mb-2">
           {dict.roles[user.role]}
         </Badge>
-        <h1 className="text-2xl font-extrabold">Добро пожаловать, {user.fullName}!</h1>
-        <p className="text-sm text-orange-100 mt-1">
+        <h1 className="text-2xl font-extrabold text-slate-900">
+          Добро пожаловать, {user.fullName}
+        </h1>
+        <p className="text-sm text-slate-600 mt-1">
           {dict.brand.collegeFull} • Текущая неделя:{' '}
           <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong>
         </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="border-etec-200">
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
-            <p className="text-3xl font-extrabold text-slate-900 mt-1">{studentCount}</p>
+        <Card className="border-slate-200">
+          <CardContent className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">{studentCount}</p>
+            </div>
+            <Users className="h-7 w-7 text-slate-300" />
           </CardContent>
         </Card>
-        <Card className="border-etec-200">
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Учебные потоки</p>
-            <p className="text-3xl font-extrabold text-etec-600 mt-1">{streamCount}</p>
+        <Card className="border-slate-200">
+          <CardContent className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Заявки Grade-Lock</p>
+              <p className="text-3xl font-extrabold text-amber-600 mt-1">{pendingUnlocks}</p>
+            </div>
+            <LockOpen className="h-7 w-7 text-amber-300" />
           </CardContent>
         </Card>
-        <Card className="border-etec-200">
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Заявки Grade-Lock</p>
-            <p className="text-3xl font-extrabold text-amber-600 mt-1">{pendingUnlocks}</p>
+        <Card className="border-slate-200">
+          <CardContent className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Черновики расписания</p>
+              <p className="text-3xl font-extrabold text-etec-600 mt-1">{draftSchedules}</p>
+            </div>
+            <ShieldCheck className="h-7 w-7 text-etec-300" />
           </CardContent>
         </Card>
-        <Card className="border-etec-200">
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Задания LMS</p>
-            <p className="text-3xl font-extrabold text-emerald-600 mt-1">{openAssignments}</p>
+        <Card className="border-slate-200">
+          <CardContent className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">
+                Должники &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+              </p>
+              <p className="text-3xl font-extrabold text-red-600 mt-1">{debtorsCount}</p>
+            </div>
+            <Wallet className="h-7 w-7 text-red-300" />
           </CardContent>
         </Card>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {quickActions.map((qa) => {
-          const Icon = qa.icon;
-          return (
-            <Link key={qa.href} href={qa.href}>
-              <Card className="h-full border-slate-200 transition hover:border-etec-400 hover:shadow-md">
-                <CardContent className="p-5 flex items-start gap-3.5">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-etec-100 text-etec-600">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-900">{qa.title}</p>
-                    <p className="text-xs text-slate-600 mt-0.5">{qa.desc}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          );
-        })}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="border-slate-200">
+          <CardHeader className="flex flex-row items-center justify-between pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <LockOpen className="h-5 w-5 text-amber-600" />
+              Заявки Grade-Lock на рассмотрении
+            </CardTitle>
+            {['DEPT_HEAD', 'ADMIN'].includes(user.role) && (
+              <Link
+                href="/unlock-requests"
+                className="text-xs font-bold text-etec-600 hover:underline"
+              >
+                Рассмотреть →
+              </Link>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {unlockList.length === 0 ? (
+              <p className="text-sm text-slate-500">Ожидающих заявок нет.</p>
+            ) : (
+              unlockList.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-amber-100 bg-amber-50/40 px-3 py-2 text-xs space-y-0.5"
+                >
+                  <p className="font-bold text-slate-900">
+                    {req.grade.student.user.fullName} ({req.grade.student.group.name}) •{' '}
+                    {req.oldScore ?? '—'} → {req.newScore ?? '—'}
+                  </p>
+                  <p className="text-slate-600">
+                    {req.teacher.fullName} • Основание: {req.documentRef}
+                  </p>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        <EventCalendarWidget
+          initialEvents={calendarEvents}
+          currentUserId={user.id}
+          canCreateGlobal={canCreateGlobalEvents}
+        />
       </div>
 
-      <Card className="border-etec-200">
-        <CardHeader>
+      <Card className="border-slate-200">
+        <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Award className="h-5 w-5 text-etec-600" />
             Объявления колледжа
@@ -411,7 +1222,10 @@ export default async function DashboardPage() {
         </CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-2">
           {announcements.map((a) => (
-            <div key={a.id} className="rounded-xl border border-etec-100 bg-etec-50/40 p-3.5">
+            <div
+              key={a.id}
+              className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5"
+            >
               <p className="font-bold text-sm text-slate-900">{a.title}</p>
               <p className="text-xs text-slate-600 mt-1">{a.body}</p>
             </div>

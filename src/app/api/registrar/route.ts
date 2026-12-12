@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN', 'CURATOR'].includes(user.role)) {
+  if (!['REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'ADMIN', 'CURATOR'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -26,7 +26,7 @@ export async function GET() {
     }),
     prisma.student.findMany({
       include: {
-        user: { select: { id: true, fullName: true, iin: true, email: true, login: true } },
+        user: { select: { id: true, fullName: true, iin: true, email: true, login: true, phone: true } },
         group: true,
         specialty: true,
       },
@@ -40,6 +40,7 @@ export async function GET() {
   ]);
 
   return NextResponse.json({
+    canEdit: ['REGISTRAR', 'ADMIN'].includes(user.role),
     departments,
     specialties,
     groups,

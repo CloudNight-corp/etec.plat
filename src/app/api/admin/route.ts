@@ -85,8 +85,10 @@ const adminActionSchema = z.discriminatedUnion('kind', [
     fullName: z.string().min(3),
     role: z.enum([
       'ADMIN',
+      'DIRECTOR',
       'REGISTRAR',
       'DEPT_HEAD',
+      'DISPATCHER',
       'TEACHER',
       'CURATOR',
       'STUDENT',

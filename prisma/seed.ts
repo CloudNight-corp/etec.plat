@@ -17,6 +17,15 @@ async function main() {
   ];
 
   // Clear existing data in safe topological order for idempotent seeding
+  await prisma.paymentRecord.deleteMany();
+  await prisma.libraryBook.deleteMany();
+  await prisma.applicant.deleteMany();
+  await prisma.serviceRequest.deleteMany();
+  await prisma.mailMessage.deleteMany();
+  await prisma.academicCalendarEvent.deleteMany();
+  await prisma.examSchedule.deleteMany();
+  await prisma.gradeStatementRow.deleteMany();
+  await prisma.gradeStatement.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.documentVerification.deleteMany();
   await prisma.announcement.deleteMany();
@@ -41,6 +50,7 @@ async function main() {
   await prisma.department.deleteMany();
   await prisma.passwordResetToken.deleteMany();
   await prisma.webAuthnCredential.deleteMany();
+  await prisma.userRoleAssignment.deleteMany();
   await prisma.user.deleteMany();
   await prisma.systemSetting.deleteMany();
 
@@ -61,6 +71,26 @@ async function main() {
         key: 'current_semester',
         value: '1',
         description: 'Текущий семестр',
+      },
+      {
+        key: 'debt_block_threshold_kzt',
+        value: '100000',
+        description: 'Порог финансовой задолженности платников (тенге) для подсветки/ограничения допуска',
+      },
+      {
+        key: 'debt_hard_block_exam',
+        value: 'false',
+        description: 'Жёстко блокировать ввод экзаменационной оценки при долге свыше порога (true/false)',
+      },
+      {
+        key: 'scholarship_standard_kzt',
+        value: '41898',
+        description: 'Размер стандартной государственной стипендии ТиПО РК (тенге)',
+      },
+      {
+        key: 'scholarship_enhanced_kzt',
+        value: '48183',
+        description: 'Размер повышенной государственной стипендии (все «5», +15%, тенге)',
       },
     ],
   });
@@ -144,7 +174,45 @@ async function main() {
     },
   });
 
-  // 2. Departments & Specialties (TiPO RK Classifier)
+  const dispatcher = await prisma.user.create({
+    data: {
+      iin: '910422400888',
+      login: 'dispatcher',
+      email: 'dispatcher@etec.edu.kz',
+      phone: '+7 (727) 292-10-08',
+      passwordHash,
+      role: 'DISPATCHER',
+      fullName: 'Садыкова Гульнара Амангельдиевна',
+      preferredLocale: 'ru',
+    },
+  });
+
+  const director = await prisma.user.create({
+    data: {
+      iin: '760910300999',
+      login: 'director',
+      email: 'director@etec.edu.kz',
+      phone: '+7 (727) 292-10-00',
+      passwordHash,
+      role: 'DIRECTOR',
+      fullName: 'Байжанов Серикболсын Тулегенович',
+      preferredLocale: 'ru',
+    },
+  });
+
+  // Multi-role assignments (Platonus-style role switcher for staff combining roles)
+  await prisma.userRoleAssignment.createMany({
+    data: [
+      { userId: admin.id, role: 'DIRECTOR' },
+      { userId: admin.id, role: 'REGISTRAR' },
+      { userId: registrar.id, role: 'DISPATCHER' },
+      { userId: deptHead.id, role: 'TEACHER' },
+      { userId: teacher1.id, role: 'CURATOR' },
+      { userId: curator.id, role: 'TEACHER' },
+    ],
+  });
+
+  // 2. Departments & Specialties (All 9 real ETEC TiPO RK Specialties from NOBD Classifier)
   const deptIt = await prisma.department.create({
     data: {
       code: 'IT-01',
@@ -165,6 +233,16 @@ async function main() {
     },
   });
 
+  const deptTransport = await prisma.department.create({
+    data: {
+      code: 'TR-03',
+      nameRu: 'Отделение транспорта и электромеханики',
+      nameKk: 'Көлік және электромеханика бөлімі',
+      nameEn: 'Department of Transport & Electromechanics',
+      headUserId: deptHead.id,
+    },
+  });
+
   const specSoftware = await prisma.specialty.create({
     data: {
       departmentId: deptIt.id,
@@ -172,10 +250,10 @@ async function main() {
       nameRu: 'Программное обеспечение (по видам)',
       nameKk: 'Бағдарламалық қамтамасыз ету (түрлері бойынша)',
       nameEn: 'Software Engineering',
-      qualificationRu: '4S06130103 Техник-программист',
-      qualificationKk: '4S06130103 Техник-бағдарламашы',
-      qualificationEn: '4S06130103 Software Technician',
-      studyDurationMonths: 34,
+      qualificationRu: '4S06130103 Разработчик программного обеспечения',
+      qualificationKk: '4S06130103 Бағдарламалық қамтамасыз етуді әзірлеуші',
+      qualificationEn: '4S06130103 Software Developer',
+      studyDurationMonths: 46,
     },
   });
 
@@ -193,7 +271,98 @@ async function main() {
     },
   });
 
-  // 3. Groups
+  const specTransportOrg = await prisma.specialty.create({
+    data: {
+      departmentId: deptTransport.id,
+      code: '10410300',
+      nameRu: 'Организация перевозок и управление движением на автомобильном транспорте',
+      nameKk: 'Автомобиль көлігінде тасымалдауды ұйымдастыру және қозғалысты басқару',
+      nameEn: 'Road Transport Operations & Traffic Management',
+      qualificationRu: '4S10410302 Техник',
+      qualificationKk: '4S10410302 Техник',
+      qualificationEn: '4S10410302 Transport Technician',
+      studyDurationMonths: 46,
+    },
+  });
+
+  const specAutoService = await prisma.specialty.create({
+    data: {
+      departmentId: deptTransport.id,
+      code: '07161300',
+      nameRu: 'Техническое обслуживание, ремонт и эксплуатация автомобильного транспорта',
+      nameKk: 'Автомобиль көлігіне техникалық қызмет көрсету, жөндеу және пайдалану',
+      nameEn: 'Automotive Maintenance, Repair & Operation',
+      qualificationRu: '3W07161302 Электрик по ремонту автомобильного электрооборудования',
+      qualificationKk: '3W07161302 Автомобиль электр жабдықтарын жөндеу жөніндегі электрик',
+      qualificationEn: '3W07161302 Automotive Electrician',
+      studyDurationMonths: 34,
+    },
+  });
+
+  const specElectromech = await prisma.specialty.create({
+    data: {
+      departmentId: deptTransport.id,
+      code: '07130700',
+      nameRu: 'Техническое обслуживание, ремонт и эксплуатация электромеханического оборудования',
+      nameKk: 'Электромеханикалық жабдықтарға техникалық қызмет көрсету, жөндеу және пайдалану',
+      nameEn: 'Electromechanical Equipment Maintenance & Repair',
+      qualificationRu: '4S07130704 Техник-электромеханик',
+      qualificationKk: '4S07130704 Техник-электромеханик',
+      qualificationEn: '4S07130704 Electromechanical Technician',
+      studyDurationMonths: 46,
+    },
+  });
+
+  await prisma.specialty.createMany({
+    data: [
+      {
+        departmentId: deptIt.id,
+        code: '06120100',
+        nameRu: 'Вычислительная техника и информационные сети (по видам)',
+        nameKk: 'Есептеу техникасы және ақпараттық желілер (түрлері бойынша)',
+        nameEn: 'Computer Engineering & Information Networks',
+        qualificationRu: '3W06120101 Оператор компьютерного аппаратного обеспечения',
+        qualificationKk: '3W06120101 Компьютерлік аппараттық қамтамасыз ету операторы',
+        qualificationEn: '3W06120101 Computer Hardware Operator',
+        studyDurationMonths: 34,
+      },
+      {
+        departmentId: deptEcon.id,
+        code: '04210100',
+        nameRu: 'Правоведение',
+        nameKk: 'Құқықтану',
+        nameEn: 'Jurisprudence / Law',
+        qualificationRu: '4S04210101 Юрист',
+        qualificationKk: '4S04210101 Заңгер',
+        qualificationEn: '4S04210101 Legal Specialist',
+        studyDurationMonths: 34,
+      },
+      {
+        departmentId: deptEcon.id,
+        code: '04130100',
+        nameRu: 'Менеджмент (по отраслям и областям применения)',
+        nameKk: 'Менеджмент (салалар және қолдану аялары бойынша)',
+        nameEn: 'Management',
+        qualificationRu: '4S04130101 Менеджер',
+        qualificationKk: '4S04130101 Менеджер',
+        qualificationEn: '4S04130101 Manager',
+        studyDurationMonths: 34,
+      },
+      {
+        departmentId: deptTransport.id,
+        code: '07160300',
+        nameRu: 'Техническое обслуживание, ремонт и эксплуатация автомобильного транспорта (баз.)',
+        nameKk: 'Автомобиль көлігіне техникалық қызмет көрсету (негізгі)',
+        nameEn: 'Automotive Repair (Basic)',
+        qualificationRu: '3W07161301 Слесарь по ремонту автомобилей',
+        qualificationKk: '3W07161301 Автомобиль жөндеу слесарі',
+        qualificationEn: '3W07161301 Auto Mechanic',
+        studyDurationMonths: 34,
+      },
+    ],
+  });
+
+  // 3. Groups (keeping IS-21-A + adding authentic ETEC group codes)
   const groupIs21 = await prisma.group.create({
     data: {
       specialtyId: specSoftware.id,
@@ -208,10 +377,10 @@ async function main() {
   const groupIs22 = await prisma.group.create({
     data: {
       specialtyId: specSoftware.id,
-      name: 'ИС-22-Б',
+      name: 'МПО 9-25-1',
       course: 1,
       curatorId: curator.id,
-      admissionYear: 2026,
+      admissionYear: 2025,
       language: 'kk',
     },
   });
@@ -225,6 +394,43 @@ async function main() {
       admissionYear: 2025,
       language: 'ru',
     },
+  });
+
+  await prisma.group.createMany({
+    data: [
+      {
+        specialtyId: specSoftware.id,
+        name: 'МПО 9-24-2',
+        course: 2,
+        curatorId: teacher1.id,
+        admissionYear: 2024,
+        language: 'kk',
+      },
+      {
+        specialtyId: specTransportOrg.id,
+        name: 'МОПУАТО 9-25-2',
+        course: 1,
+        curatorId: teacher2.id,
+        admissionYear: 2025,
+        language: 'ru',
+      },
+      {
+        specialtyId: specAutoService.id,
+        name: 'МТОРАЭ 9-24-1',
+        course: 2,
+        curatorId: curator.id,
+        admissionYear: 2024,
+        language: 'kk',
+      },
+      {
+        specialtyId: specElectromech.id,
+        name: 'КПО 9-23-2',
+        course: 3,
+        curatorId: teacher2.id,
+        admissionYear: 2023,
+        language: 'ru',
+      },
+    ],
   });
 
   // 4. Students & Parent
@@ -316,7 +522,8 @@ async function main() {
   ];
 
   const createdStudents = [];
-  for (const s of studentSeeds) {
+  for (let idx = 0; idx < studentSeeds.length; idx++) {
+    const s = studentSeeds[idx];
     const u = await prisma.user.create({
       data: {
         iin: s.iin,
@@ -330,6 +537,12 @@ async function main() {
         widgetConfigJson: defaultWidgets,
       },
     });
+    const isPaid = s.fundingType === 'PAID';
+    // student2 (idx=1) is paid with 0 debt; student4 (idx=3) is paid with 180,000 KZT debt (>100k threshold)
+    const tuitionFee = isPaid ? 500000 : 0;
+    const tuitionPaid = isPaid ? (idx === 3 ? 320000 : 500000) : 0;
+    const tuitionDebt = Math.max(0, tuitionFee - tuitionPaid);
+
     const st = await prisma.student.create({
       data: {
         userId: u.id,
@@ -338,10 +551,20 @@ async function main() {
         course: s.course,
         subgroup: s.subgroup,
         fundingType: s.fundingType,
+        fundingSource: isPaid ? 'PAID' : 'MB',
         status: 'ACTIVE',
         gpa: 3.45,
         admissionYear: s.admissionYear,
         recordBookNo: s.recordBookNo,
+        studyLanguage: s.groupId === groupIs22.id ? 'kk' : 'ru',
+        enrollmentOrderNo: '1-Л',
+        enrollmentDate: new Date(`${s.admissionYear}-08-29`),
+        isDualEducation: idx % 2 === 0,
+        scholarshipAssigned: !isPaid,
+        scholarshipAmount: !isPaid ? (idx === 0 ? 48183 : 41898) : 0,
+        tuitionFee,
+        tuitionPaid,
+        tuitionDebt,
       },
     });
     createdStudents.push({ user: u, student: st });
@@ -930,15 +1153,455 @@ async function main() {
     ],
   });
 
+  // 15. Official Statements (Order #130 EXAM & CREDIT), Exam Schedules, Academic Calendar, Mail, TSOO, Applicants, Library, Payments
+  const examStmt = await prisma.gradeStatement.create({
+    data: {
+      number: 'ВЭ-2026-001',
+      streamId: streamWeb.id,
+      type: 'EXAM',
+      status: 'SUBMITTED',
+      examDate: new Date(now.getTime() + 14 * 24 * 3600 * 1000),
+      writtenStart: '09:00',
+      writtenEnd: '10:30',
+      oralStart: '11:00',
+      oralEnd: '12:30',
+      totalDurationMinutes: 180,
+      submittedAt: now,
+      submittedBy: teacher1.id,
+    },
+  });
+
+  const creditStmt = await prisma.gradeStatement.create({
+    data: {
+      number: 'ВЗ-2026-002',
+      streamId: streamNetworks.id,
+      type: 'CREDIT',
+      status: 'APPROVED',
+      examDate: new Date(now.getTime() + 10 * 24 * 3600 * 1000),
+      submittedAt: new Date(now.getTime() - 2 * 24 * 3600 * 1000),
+      submittedBy: teacher2.id,
+      approvedAt: new Date(now.getTime() - 24 * 3600 * 1000),
+      approvedBy: registrar.id,
+    },
+  });
+
+  // Populate rows for examStmt (from IS-21-A students)
+  const sampleExamRows = [
+    { studentId: is21Students[0].id, rd: 93, ticket: 'Б-04', written: 96, oral: 95, total: 95, final: 94, letter: 'A-', gpa: 3.67, trad: 'Отлично', blocked: false },
+    { studentId: is21Students[1].id, rd: 82, ticket: 'Б-11', written: 84, oral: 80, total: 82, final: 82, letter: 'B', gpa: 3.0, trad: 'Хорошо', blocked: false },
+    { studentId: is21Students[2].id, rd: 61, ticket: 'Б-07', written: 64, oral: 62, total: 63, final: 62, letter: 'C-', gpa: 1.67, trad: 'Удовлетворительно', blocked: false },
+    { studentId: is21Students[3].id, rd: 86, ticket: 'Б-15', written: 88, oral: 86, total: 87, final: 86, letter: 'B+', gpa: 3.33, trad: 'Хорошо', blocked: true },
+  ];
+  for (const r of sampleExamRows) {
+    await prisma.gradeStatementRow.create({
+      data: {
+        statementId: examStmt.id,
+        studentId: r.studentId,
+        admissionRating: r.rd,
+        ticketNumber: r.ticket,
+        writtenScore: r.written,
+        oralScore: r.oral,
+        examTotalScore: r.total,
+        finalScore: r.final,
+        letter: r.letter,
+        gpa: r.gpa,
+        traditional: r.trad,
+        blockedByDebt: r.blocked,
+      },
+    });
+  }
+
+  const sampleCreditRows = [
+    { studentId: is21Students[0].id, ro1: 95, ro2: 92, ro3: 94, ro4: 96, ro5: 93, avg: 94, credit: 95, final: 95, letter: 'A', gpa: 4.0, trad: 'Отлично' },
+    { studentId: is21Students[1].id, ro1: 80, ro2: 84, ro3: 78, ro4: 82, ro5: 81, avg: 81, credit: 82, final: 82, letter: 'B', gpa: 3.0, trad: 'Хорошо' },
+    { studentId: is21Students[2].id, ro1: 65, ro2: 60, ro3: 62, ro4: 64, ro5: 64, avg: 63, credit: 62, final: 62, letter: 'C-', gpa: 1.67, trad: 'Удовлетворительно' },
+    { studentId: is21Students[3].id, ro1: 88, ro2: 85, ro3: 84, ro4: 87, ro5: 86, avg: 86, credit: 86, final: 86, letter: 'B+', gpa: 3.33, trad: 'Хорошо' },
+  ];
+  for (const r of sampleCreditRows) {
+    await prisma.gradeStatementRow.create({
+      data: {
+        statementId: creditStmt.id,
+        studentId: r.studentId,
+        ro1: r.ro1,
+        ro2: r.ro2,
+        ro3: r.ro3,
+        ro4: r.ro4,
+        ro5: r.ro5,
+        roAvg: r.avg,
+        creditScore: r.credit,
+        finalScore: r.final,
+        letter: r.letter,
+        gpa: r.gpa,
+        traditional: r.trad,
+        blockedByDebt: r.studentId === is21Students[3].id,
+      },
+    });
+  }
+
+  // Exam Schedules
+  await prisma.examSchedule.createMany({
+    data: [
+      {
+        streamId: streamWeb.id,
+        examDate: new Date(now.getTime() + 14 * 24 * 3600 * 1000),
+        startTime: '09:00',
+        endTime: '12:00',
+        building: 'Главный корпус',
+        room: '305',
+        examinerId: teacher1.id,
+        examType: 'Экзамен (письменно + устно)',
+        notes: 'При себе иметь зачётную книжку и допуск РД ≥ 50',
+        createdBy: dispatcher.id,
+      },
+      {
+        streamId: streamNetworks.id,
+        examDate: new Date(now.getTime() + 17 * 24 * 3600 * 1000),
+        startTime: '10:00',
+        endTime: '12:00',
+        building: 'Корпус Б',
+        room: '214',
+        examinerId: teacher2.id,
+        examType: 'Дифференцированный зачёт (ОН 1–5)',
+        notes: 'Защита практических модулей в Cisco Packet Tracer',
+        createdBy: dispatcher.id,
+      },
+    ],
+  });
+
+  // Academic Calendar & Dashboard Events
+  await prisma.academicCalendarEvent.createMany({
+    data: [
+      {
+        title: 'Начало 1 семестра (Теоретическое обучение, 15 недель)',
+        description: 'Учебный год 2026-2027, 1–4 курсы ТиПО',
+        eventType: 'ACADEMIC',
+        startDate: new Date('2026-09-01'),
+        endDate: new Date('2026-12-18'),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Рубежный контроль 1 (РК1)',
+        description: 'Аттестационная неделя по итогам 1–7 недель обучения',
+        eventType: 'PK',
+        startDate: new Date('2026-10-19'),
+        endDate: new Date('2026-10-24'),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Рубежный контроль 2 (РК2)',
+        description: 'Итоговый допуск к зимней экзаменационной сессии (РД ≥ 50)',
+        eventType: 'PK',
+        startDate: new Date('2026-12-14'),
+        endDate: new Date('2026-12-18'),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Зимняя экзаменационная сессия',
+        description: 'Сдача экзаменов и зачётов, формирование ведомостей Приказа №130',
+        eventType: 'EXAM',
+        startDate: new Date('2026-12-21'),
+        endDate: new Date('2026-12-30'),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Зимние каникулы',
+        description: 'Межсеместровый отдых обучающихся',
+        eventType: 'ACADEMIC',
+        startDate: new Date('2027-01-01'),
+        endDate: new Date('2027-01-17'),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Начало 2 семестра',
+        description: 'Теоретическое обучение и производственная практика',
+        eventType: 'ACADEMIC',
+        startDate: new Date('2027-01-18'),
+        endDate: new Date('2027-05-29'),
+        academicYear: '2026-2027',
+        semester: 2,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Весенний РК1',
+        description: 'Промежуточная аттестация 2 семестра',
+        eventType: 'PK',
+        startDate: new Date('2027-03-08'),
+        endDate: new Date('2027-03-13'),
+        academicYear: '2026-2027',
+        semester: 2,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Летняя экзаменационная сессия',
+        description: 'Итоговая и промежуточная аттестация за 2 семестр',
+        eventType: 'EXAM',
+        startDate: new Date('2027-06-01'),
+        endDate: new Date('2027-06-20'),
+        academicYear: '2026-2027',
+        semester: 2,
+        isAcademicCalendar: true,
+        createdBy: registrar.id,
+      },
+      {
+        title: 'Педсовет по итогам закрытия РК2 и стипендиям',
+        description: 'Сверка сводных ведомостей и списков на повышенную стипендию',
+        eventType: 'EVENT',
+        startDate: new Date(now.getTime() + 2 * 24 * 3600 * 1000),
+        endDate: new Date(now.getTime() + 2 * 24 * 3600 * 1000),
+        academicYear: '2026-2027',
+        semester: 1,
+        isAcademicCalendar: false,
+        createdBy: director.id,
+      },
+    ],
+  });
+
+  // Internal Mail & Announcements (Platonus /mail)
+  await prisma.mailMessage.createMany({
+    data: [
+      {
+        kind: 'ANNOUNCEMENT',
+        status: 'SENT',
+        senderId: registrar.id,
+        recipientRole: 'STUDENT',
+        subject: 'Открыт приём заявок на справки через ЦОО',
+        body: 'Уважаемые обучающиеся! Справки с места учёбы, транскрипты и справки в военкомат можно заказать онлайн в разделе «ЦОО (Заявки)». Готовый PDF с QR-кодом появится в личном кабинете.',
+      },
+      {
+        kind: 'MESSAGE',
+        status: 'SENT',
+        senderId: deptHead.id,
+        recipientId: teacher1.id,
+        subject: 'Проверка экзаменационной ведомости ВЭ-2026-001',
+        body: 'Дана Аскаровна, прошу проверить заполнение номеров билетов и оценок «Письменно/Устно» по группе ИС-21-А до конца недели.',
+      },
+      {
+        kind: 'MESSAGE',
+        status: 'SENT',
+        senderId: dispatcher.id,
+        recipientId: curator.id,
+        subject: 'Изменение аудитории в пятницу для ИС-21-А',
+        body: 'Вторая пара по Web-программированию перенесена из ауд. 305 в ауд. 402 (Главный корпус).',
+      },
+      {
+        kind: 'MESSAGE',
+        status: 'SENT',
+        senderId: curator.id,
+        recipientGroupId: groupIs21.id,
+        subject: 'Сверка оплаты и допуска к зимней сессии',
+        body: 'Студентам платного отделения необходимо проверить баланс в разделе «Оплата и задолженности» и погасить задолженность свыше 100 000 ₸ до начала экзаменов.',
+      },
+    ],
+  });
+
+  // TSOO Service Requests
+  await prisma.serviceRequest.createMany({
+    data: [
+      {
+        requestNumber: 'ЦОО-2026-0041',
+        studentId: is21Students[0].id,
+        category: 'Справки',
+        serviceName: 'Справка с места учёбы (Приложение 4 / ЦОН)',
+        comment: 'Для предоставления по месту работы родителей',
+        status: 'READY',
+        handledBy: registrar.id,
+        resultNote: 'Справка сформирована с QR-кодом верификации.',
+        plannedAt: new Date(now.getTime() - 24 * 3600 * 1000),
+        completedAt: new Date(now.getTime() - 20 * 3600 * 1000),
+      },
+      {
+        requestNumber: 'ЦОО-2026-0042',
+        studentId: is21Students[0].id,
+        category: 'Академические документы',
+        serviceName: 'Официальный академический транскрипт (RU/KK/EN)',
+        comment: 'На русском языке для конкурса на стипендию',
+        status: 'IN_PROGRESS',
+        handledBy: registrar.id,
+        plannedAt: new Date(now.getTime() + 2 * 24 * 3600 * 1000),
+      },
+      {
+        requestNumber: 'ЦОО-2026-0043',
+        studentId: is21Students[1].id,
+        category: 'Справки',
+        serviceName: 'Справка для военкомата / социальной защиты',
+        comment: 'Срочно до пятницы',
+        status: 'NEW',
+        plannedAt: new Date(now.getTime() + 3 * 24 * 3600 * 1000),
+      },
+    ],
+  });
+
+  // Applicants (Приёмная комиссия)
+  await prisma.applicant.createMany({
+    data: [
+      {
+        fullName: 'Нурбеков Дамир Кайратович',
+        iin: '080412550901',
+        birthDate: new Date('2008-04-12'),
+        phone: '+7 (707) 210-11-90',
+        email: 'd.nurbekov@example.kz',
+        applicationType: 'Очная форма на базе 9 кл.',
+        submissionMethod: 'АИС ETEC Platonus',
+        specialtyId: specSoftware.id,
+        studyLanguage: 'ru',
+        fundingType: 'STATE_GRANT',
+        status: 'DOCS_ACCEPTED',
+        docsAcceptedAt: new Date(now.getTime() - 5 * 24 * 3600 * 1000),
+        notes: 'Средний балл аттестата 4.8',
+      },
+      {
+        fullName: 'Сарсенова Айгерим Ержановна',
+        iin: '080925650902',
+        birthDate: new Date('2008-09-25'),
+        phone: '+7 (705) 310-44-12',
+        email: 'a.sarsenova@example.kz',
+        applicationType: 'Очная форма на базе 9 кл.',
+        submissionMethod: 'eGov / Приёмная комиссия',
+        specialtyId: specTransportOrg.id,
+        studyLanguage: 'kk',
+        fundingType: 'STATE_GRANT',
+        status: 'SUBMITTED',
+        notes: 'Ожидается оригинал медицинской справки 075/у',
+      },
+      {
+        fullName: 'Ким Андрей Викторович',
+        iin: '070718550903',
+        birthDate: new Date('2007-07-18'),
+        phone: '+7 (701) 519-00-83',
+        email: 'a.kim@example.kz',
+        applicationType: 'Очная форма на базе 11 кл.',
+        submissionMethod: 'АИС ETEC Platonus',
+        specialtyId: specSoftware.id,
+        studyLanguage: 'ru',
+        fundingType: 'PAID',
+        status: 'DOCS_ACCEPTED',
+        docsAcceptedAt: new Date(now.getTime() - 2 * 24 * 3600 * 1000),
+      },
+    ],
+  });
+
+  // Electronic Library Books
+  await prisma.libraryBook.createMany({
+    data: [
+      {
+        code: 'LIB-IT-001',
+        title: 'Современная веб-разработка на TypeScript и React',
+        author: 'А. М. Сейфуллин, Д. А. Сулейменова',
+        publisher: 'Алматы: Изд-во ЕТЭК',
+        year: 2025,
+        language: 'ru',
+        category: 'Учебное пособие',
+        description: 'Практический курс для специальности 06130100 Программное обеспечение.',
+        uploadedBy: teacher1.id,
+      },
+      {
+        code: 'LIB-IT-002',
+        title: 'Алгоритмдер және деректер құрылымдары (ТжКБ)',
+        author: 'А. Е. Бектуров',
+        publisher: 'Алматы: Фолиант',
+        year: 2024,
+        language: 'kk',
+        category: 'Оқулық',
+        description: 'Графтар, ағаштар, сұрыптау алгоритмдері және зертханалық жұмыстар жинағы.',
+        uploadedBy: teacher2.id,
+      },
+      {
+        code: 'LIB-TR-003',
+        title: 'Организация перевозок и безопасность дорожного движения РК',
+        author: 'Н. К. Омаров',
+        publisher: 'Алматы: Білім',
+        year: 2025,
+        language: 'ru',
+        category: 'Учебник',
+        description: 'Учебник для специальности 10410300 и модульного обучения ТиПО.',
+        uploadedBy: deptHead.id,
+      },
+      {
+        code: 'LIB-EC-004',
+        title: 'Financial Accounting & Audit Standards (IFRS)',
+        author: 'M. B. Zhumabayeva',
+        publisher: 'Almaty: ETEC Press',
+        year: 2025,
+        language: 'en',
+        category: 'Manual',
+        description: 'Core accounting principles for specialty 04110100.',
+        uploadedBy: curator.id,
+      },
+    ],
+  });
+
+  // Payment Records (Оплата и задолженности)
+  await prisma.paymentRecord.createMany({
+    data: [
+      {
+        studentId: is21Students[1].id,
+        type: 'TUITION',
+        direction: 'CHARGE',
+        amount: 500000,
+        description: 'Начисление за обучение 2026-2027 уч. год (договор №2025-102)',
+        paidAt: new Date('2026-09-01'),
+        recordedBy: registrar.id,
+      },
+      {
+        studentId: is21Students[1].id,
+        type: 'TUITION',
+        direction: 'PAYMENT',
+        amount: 500000,
+        description: 'Оплата обучения (Kaspi Pay / квитанция №88412)',
+        receiptNo: 'KP-88412',
+        paidAt: new Date('2026-09-10'),
+        recordedBy: registrar.id,
+      },
+      {
+        studentId: is21Students[3].id,
+        type: 'TUITION',
+        direction: 'CHARGE',
+        amount: 500000,
+        description: 'Начисление за обучение 2026-2027 уч. год (договор №2025-104)',
+        paidAt: new Date('2026-09-01'),
+        recordedBy: registrar.id,
+      },
+      {
+        studentId: is21Students[3].id,
+        type: 'TUITION',
+        direction: 'PAYMENT',
+        amount: 320000,
+        description: 'Частичная оплата за 1 семестр (Halyk Bank №44109)',
+        receiptNo: 'HB-44109',
+        paidAt: new Date('2026-09-15'),
+        recordedBy: registrar.id,
+      },
+    ],
+  });
+
   console.info('[Seed] Completed successfully!');
   console.info('[Seed] Demo credentials (password for all accounts: Etec2026!):');
-  console.info('  ADMIN:     admin / 850101300111');
-  console.info('  REGISTRAR: registrar / 880314400222');
-  console.info('  DEPT_HEAD: depthead / 820720400333');
-  console.info('  TEACHER:   teacher1 / 900511400444');
-  console.info('  CURATOR:   curator / 920815400666');
-  console.info('  STUDENT:   student1 / 060515550101');
-  console.info('  PARENT:    parent1 / 790312300777');
+  console.info('  ADMIN:      admin / 850101300111 (also DIRECTOR, REGISTRAR)');
+  console.info('  DIRECTOR:   director / 760910300999');
+  console.info('  REGISTRAR:  registrar / 880314400222 (also DISPATCHER)');
+  console.info('  DEPT_HEAD:  depthead / 820720400333 (also TEACHER)');
+  console.info('  DISPATCHER: dispatcher / 910422400888');
+  console.info('  TEACHER:    teacher1 / 900511400444 (also CURATOR)');
+  console.info('  CURATOR:    curator / 920815400666 (also TEACHER)');
+  console.info('  STUDENT:    student1 / 060515550101');
+  console.info('  PARENT:     parent1 / 790312300777');
 }
 
 main()

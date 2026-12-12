@@ -89,6 +89,7 @@ export async function getCurrentUser() {
   const user = await prisma.user.findUnique({
     where: { id: session.userId },
     include: {
+      roleAssignments: true,
       studentProfile: {
         include: {
           group: {
@@ -118,7 +119,20 @@ export async function getCurrentUser() {
   });
 
   if (!user || !user.isActive) return null;
-  return user;
+
+  const availableRoles: UserRole[] = Array.from(
+    new Set<UserRole>([user.role, ...user.roleAssignments.map((a) => a.role)])
+  );
+  const activeRole: UserRole = availableRoles.includes(session.role)
+    ? session.role
+    : user.role;
+
+  return {
+    ...user,
+    role: activeRole,
+    primaryRole: user.role,
+    availableRoles,
+  };
 }
 
 export async function requireRole(allowedRoles: UserRole[]) {

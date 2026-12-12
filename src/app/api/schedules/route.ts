@@ -135,7 +135,7 @@ const createScheduleSchema = z.object({
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -241,7 +241,7 @@ const patchSchema = z.discriminatedUnion('action', [
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -277,12 +277,13 @@ export async function PATCH(req: Request) {
         substituteTeacherId: parsed.substituteTeacherId,
         substitutionDate: new Date(parsed.substitutionDate),
         substitutionNote: parsed.substitutionNote || 'Оперативная замена преподавателя',
+        status: 'APPROVED', // Instant substitution takes effect immediately
       },
     });
 
     await cacheDel('schedule:v1:', true);
 
-    await Promise.all([
+    const notifyTasks: Array<Promise<boolean>> = [
       notifyStaffUser({
         userId: slot.stream.teacherId,
         title: 'Оформлена замена преподавателя',
@@ -297,7 +298,19 @@ export async function PATCH(req: Request) {
         link: '/schedule',
         type: 'SCHEDULE_SUBSTITUTION',
       }),
-    ]);
+    ];
+    if (slot.stream.group.curatorId) {
+      notifyTasks.push(
+        notifyStaffUser({
+          userId: slot.stream.group.curatorId,
+          title: `Замена преподавателя в группе ${slot.stream.group.name}`,
+          body: `${slot.stream.subject.nameRu} (${parsed.substitutionDate}, ${slot.startTime}–${slot.endTime})`,
+          link: '/schedule',
+          type: 'SCHEDULE_SUBSTITUTION',
+        })
+      );
+    }
+    await Promise.all(notifyTasks);
 
     return NextResponse.json({ ok: true });
   } catch {
@@ -308,7 +321,7 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

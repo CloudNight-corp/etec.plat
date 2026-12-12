@@ -1,0 +1,164 @@
+import { NextResponse } from 'next/server';
+import { getCurrentUser } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { generateStatementPdf } from '@/lib/reports';
+import {
+  generateOrder130CreditXlsx,
+  generateOrder130ExamXlsx,
+} from '@/lib/statements-export';
+
+export async function GET(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (
+    !['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'CURATOR', 'ADMIN'].includes(
+      user.role
+    )
+  ) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const statementId = searchParams.get('statementId');
+  const format = searchParams.get('format') || 'xlsx';
+  if (!statementId) {
+    return NextResponse.json({ error: 'statementId обязателен' }, { status: 400 });
+  }
+
+  const stmt = await prisma.gradeStatement.findUnique({
+    where: { id: statementId },
+    include: {
+      stream: {
+        include: {
+          subject: true,
+          group: { include: { specialty: true } },
+          teacher: { select: { fullName: true } },
+        },
+      },
+      rows: {
+        include: {
+          student: { include: { user: { select: { fullName: true, iin: true } } } },
+        },
+        orderBy: { student: { user: { fullName: 'asc' } } },
+      },
+    },
+  });
+
+  if (!stmt) {
+    return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
+  }
+
+  if (format === 'pdf') {
+    const buffer = await generateStatementPdf({
+      streamCode: stmt.stream.code,
+      subjectCode: stmt.stream.subject.code,
+      subjectName: stmt.stream.subject.nameRu,
+      credits: stmt.stream.subject.credits,
+      groupName: stmt.stream.group.name,
+      teacherName: stmt.stream.teacher.fullName,
+      semester: stmt.stream.semester,
+      academicYear: stmt.stream.academicYear,
+      generatedAt: new Date(),
+      rows: stmt.rows.map((r, i) => ({
+        index: i + 1,
+        fullName: r.student.user.fullName,
+        iin: r.student.user.iin,
+        pk1: r.admissionRating,
+        pk2: r.admissionRating,
+        rd: r.admissionRating,
+        admittedToExam: r.admissionRating === null || r.admissionRating >= 50,
+        exam: stmt.type === 'EXAM' ? r.examTotalScore : r.creditScore,
+        finalScore: r.finalScore,
+        letter: r.letter,
+        gpa: r.gpa,
+      })),
+    });
+
+    return new NextResponse(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="statement_${encodeURIComponent(stmt.number)}.pdf"`,
+      },
+    });
+  }
+
+  const specText = `${stmt.stream.group.specialty.code} ${stmt.stream.group.specialty.nameRu}`;
+
+  if (stmt.type === 'EXAM') {
+    const buffer = await generateOrder130ExamXlsx({
+      number: stmt.number,
+      subjectCode: stmt.stream.subject.code,
+      subjectName: stmt.stream.subject.nameRu,
+      course: stmt.stream.group.course,
+      semester: stmt.stream.semester,
+      groupName: stmt.stream.group.name,
+      specialtyText: specText,
+      qualificationText: stmt.stream.group.specialty.qualificationRu,
+      examinerName: stmt.stream.teacher.fullName,
+      examDate: stmt.examDate,
+      writtenStart: stmt.writtenStart,
+      writtenEnd: stmt.writtenEnd,
+      oralStart: stmt.oralStart,
+      oralEnd: stmt.oralEnd,
+      totalDurationMinutes: stmt.totalDurationMinutes,
+      rows: stmt.rows.map((r, i) => ({
+        index: i + 1,
+        fullName: r.student.user.fullName,
+        admissionRating: r.admissionRating,
+        ticketNumber: r.ticketNumber,
+        writtenScore: r.writtenScore,
+        oralScore: r.oralScore,
+        examTotalScore: r.examTotalScore,
+        finalScore: r.finalScore,
+        letter: r.letter,
+        gpa: r.gpa,
+      })),
+    });
+    return new NextResponse(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="order130_exam_${encodeURIComponent(stmt.number)}.xlsx"`,
+      },
+    });
+  }
+
+  const buffer = await generateOrder130CreditXlsx({
+    number: stmt.number,
+    academicYear: stmt.stream.academicYear,
+    subjectCode: stmt.stream.subject.code,
+    subjectName: stmt.stream.subject.nameRu,
+    course: stmt.stream.group.course,
+    semester: stmt.stream.semester,
+    groupName: stmt.stream.group.name,
+    specialtyText: specText,
+    teacherName: stmt.stream.teacher.fullName,
+    examDate: stmt.examDate,
+    rows: stmt.rows.map((r, i) => ({
+      index: i + 1,
+      fullName: r.student.user.fullName,
+      ro1: r.ro1,
+      ro2: r.ro2,
+      ro3: r.ro3,
+      ro4: r.ro4,
+      ro5: r.ro5,
+      roAvg: r.roAvg,
+      creditScore: r.creditScore,
+      finalScore: r.finalScore,
+      letter: r.letter,
+      gpa: r.gpa,
+      traditional: r.traditional,
+    })),
+  });
+
+  return new NextResponse(new Uint8Array(buffer), {
+    status: 200,
+    headers: {
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="order130_credit_${encodeURIComponent(stmt.number)}.xlsx"`,
+    },
+  });
+}

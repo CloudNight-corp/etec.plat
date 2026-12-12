@@ -15,6 +15,7 @@ export async function GET() {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      availableRoles: user.availableRoles,
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,
       preferredLocale: user.preferredLocale,

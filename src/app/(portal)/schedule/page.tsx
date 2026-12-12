@@ -91,12 +91,38 @@ export default function SchedulePage() {
   const [subDate, setSubDate] = React.useState(new Date().toISOString().slice(0, 10));
   const [subNote, setSubNote] = React.useState('');
 
+  // Exam schedule state
+  const [viewMode, setViewMode] = React.useState<'CLASSES' | 'EXAMS'>('CLASSES');
+  const [exams, setExams] = React.useState<
+    Array<{
+      id: string;
+      examDate: string;
+      startTime: string;
+      endTime: string;
+      building: string;
+      room: string;
+      examType: string;
+      notes: string | null;
+      stream: { subject: { nameRu: string }; group: { name: string } };
+      examiner: { fullName: string };
+    }>
+  >([]);
+  const [exStreamId, setExStreamId] = React.useState('');
+  const [exDate, setExDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [exStart, setExStart] = React.useState('09:00');
+  const [exEnd, setExEnd] = React.useState('11:00');
+  const [exBuilding, setExBuilding] = React.useState('Главный корпус');
+  const [exRoom, setExRoom] = React.useState('305');
+  const [exExaminerId, setExExaminerId] = React.useState('');
+  const [exType, setExType] = React.useState('Экзамен');
+
   const currentParity = getCurrentWeekParity();
 
   const load = React.useCallback(async () => {
-    const [meRes, schRes] = await Promise.all([
+    const [meRes, schRes, exRes] = await Promise.all([
       fetch('/api/auth/me'),
       fetch(`/api/schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
+      fetch(`/api/exam-schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
     ]);
     if (meRes.ok) {
       const me = await meRes.json();
@@ -109,16 +135,54 @@ export default function SchedulePage() {
       setStreams(data.streams || []);
       setTeachers(data.teachers || []);
       if (!streamId && data.streams?.[0]) setStreamId(data.streams[0].id);
+      if (!exStreamId && data.streams?.[0]) setExStreamId(data.streams[0].id);
       if (!subTeacherId && data.teachers?.[0]) setSubTeacherId(data.teachers[0].id);
+      if (!exExaminerId && data.teachers?.[0]) setExExaminerId(data.teachers[0].id);
     }
-  }, [groupId, streamId, subTeacherId]);
+    if (exRes.ok) {
+      const exData = await exRes.json();
+      setExams(exData.exams || []);
+    }
+  }, [groupId, streamId, exStreamId, subTeacherId, exExaminerId]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
-  const canManage = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  const canManage = ['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const canApprove = ['DEPT_HEAD', 'ADMIN'].includes(role);
+
+  async function createExamSlot(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    const res = await fetch('/api/exam-schedules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        streamId: exStreamId,
+        examDate: exDate,
+        startTime: exStart,
+        endTime: exEnd,
+        building: exBuilding,
+        room: exRoom,
+        examinerId: exExaminerId,
+        examType: exType,
+      }),
+    });
+    const j = await res.json();
+    if (!res.ok) {
+      setError(j.error || 'Не удалось назначить экзамен');
+      return;
+    }
+    setNotice('Экзамен добавлен в расписание сессии без коллизий.');
+    await load();
+  }
+
+  async function deleteExamSlot(id: string) {
+    await fetch(`/api/exam-schedules?id=${id}`, { method: 'DELETE' });
+    await load();
+  }
 
   async function createSlot(e: React.FormEvent) {
     e.preventDefault();
@@ -203,6 +267,27 @@ export default function SchedulePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('CLASSES')}
+              className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                viewMode === 'CLASSES' ? 'bg-etec-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              Расписание занятий
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('EXAMS')}
+              className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                viewMode === 'EXAMS' ? 'bg-etec-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              Расписание экзаменов ({exams.length})
+            </button>
+          </div>
+
           {!['STUDENT', 'PARENT'].includes(role) && groups.length > 0 && (
             <select
               value={groupId}
@@ -258,7 +343,9 @@ export default function SchedulePage() {
         </div>
       )}
 
-      {canManage && (
+      {viewMode === 'CLASSES' && (
+        <>
+          {canManage && (
         <Card className="border-etec-200">
           <CardHeader className="pb-3">
             <CardTitle className="text-base">
@@ -460,6 +547,161 @@ export default function SchedulePage() {
           );
         })}
       </div>
+        </>
+      )}
+
+      {viewMode === 'EXAMS' && (
+        <div className="space-y-4">
+          {canManage && (
+            <Card className="border-slate-200">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  Назначить экзамен / зачёт в расписание сессии (проверка коллизий)
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form
+                  onSubmit={createExamSlot}
+                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                >
+                  <select
+                    value={exStreamId}
+                    onChange={(e) => setExStreamId(e.target.value)}
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
+                  >
+                    {streams.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        [{s.group.name}] {s.subject.nameRu}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    type="date"
+                    value={exDate}
+                    onChange={(e) => setExDate(e.target.value)}
+                    required
+                  />
+                  <div className="flex gap-2">
+                    <Input
+                      type="time"
+                      value={exStart}
+                      onChange={(e) => setExStart(e.target.value)}
+                      required
+                    />
+                    <Input
+                      type="time"
+                      value={exEnd}
+                      onChange={(e) => setExEnd(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <select
+                    value={exExaminerId}
+                    onChange={(e) => setExExaminerId(e.target.value)}
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
+                  >
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.fullName}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={exBuilding}
+                    onChange={(e) => setExBuilding(e.target.value)}
+                    placeholder="Корпус"
+                    required
+                  />
+                  <Input
+                    value={exRoom}
+                    onChange={(e) => setExRoom(e.target.value)}
+                    placeholder="Аудитория"
+                    required
+                  />
+                  <Input
+                    value={exType}
+                    onChange={(e) => setExType(e.target.value)}
+                    placeholder="Тип (Экзамен / Зачёт)"
+                    required
+                  />
+                  <Button type="submit">
+                    <Plus className="h-4 w-4 mr-1" />
+                    Добавить экзамен
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card className="border-slate-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 border-b text-xs text-slate-600">
+                  <tr>
+                    <th className="p-3 text-left">Дата и время</th>
+                    <th className="p-3 text-left">Группа и дисциплина</th>
+                    <th className="p-3 text-left">Экзаменатор</th>
+                    <th className="p-3 text-left">Аудитория</th>
+                    <th className="p-3 text-left">Формат</th>
+                    {canManage && <th className="p-3 text-center">Действие</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {exams.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-500 text-xs">
+                        Экзамены пока не назначены.
+                      </td>
+                    </tr>
+                  ) : (
+                    exams.map((ex) => (
+                      <tr key={ex.id}>
+                        <td className="p-3">
+                          <p className="font-bold text-slate-900">
+                            {new Date(ex.examDate).toLocaleDateString('ru-RU')}
+                          </p>
+                          <p className="text-xs text-etec-700 font-semibold">
+                            {ex.startTime} – {ex.endTime}
+                          </p>
+                        </td>
+                        <td className="p-3">
+                          <Badge variant="outline" className="mb-1">
+                            {ex.stream.group.name}
+                          </Badge>
+                          <p className="font-semibold text-slate-900">
+                            {ex.stream.subject.nameRu}
+                          </p>
+                        </td>
+                        <td className="p-3 text-xs text-slate-700">{ex.examiner.fullName}</td>
+                        <td className="p-3 text-xs text-slate-700">
+                          {ex.building}, ауд. {ex.room}
+                        </td>
+                        <td className="p-3 text-xs">
+                          <Badge variant="secondary">{ex.examType}</Badge>
+                          {ex.notes && (
+                            <p className="text-[11px] text-slate-500 mt-1">{ex.notes}</p>
+                          )}
+                        </td>
+                        {canManage && (
+                          <td className="p-3 text-center">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => deleteExamSlot(ex.id)}
+                            >
+                              <Trash2 className="h-4 w-4 text-red-600" />
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* Teacher Substitution Dialog */}
       <Dialog open={Boolean(subTarget)} onOpenChange={(o) => !o && setSubTarget(null)}>

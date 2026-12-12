@@ -9,12 +9,77 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  DIRECTOR
   REGISTRAR
   DEPT_HEAD
+  DISPATCHER
   TEACHER
   CURATOR
   STUDENT
   PARENT
+}
+
+enum FundingSource {
+  MB
+  RB
+  PAID
+}
+
+enum StatementType {
+  EXAM
+  CREDIT
+}
+
+enum StatementStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+}
+
+enum MailKind {
+  ANNOUNCEMENT
+  MESSAGE
+}
+
+enum MailStatus {
+  SENT
+  DRAFT
+}
+
+enum ServiceRequestStatus {
+  NEW
+  IN_PROGRESS
+  READY
+  REJECTED
+}
+
+enum ApplicantStatus {
+  SUBMITTED
+  DOCS_ACCEPTED
+  ENROLLED
+  RETURNED
+}
+
+enum CalendarEventType {
+  PERSONAL
+  PK
+  EXAM
+  ACADEMIC
+  TESTING
+  EVENT
+}
+
+enum PaymentType {
+  TUITION
+  RETAKE
+  REPEAT
+  PENALTY
+  OTHER
+}
+
+enum PaymentDirection {
+  CHARGE
+  PAYMENT
 }
 
 enum Locale {
@@ -119,12 +184,17 @@ model User {
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   studentProfile         Student?
+  roleAssignments        UserRoleAssignment[]
   parentLinks            ParentStudentLink[]    @relation("ParentUser")
   headedDepartments      Department[]           @relation("DepartmentHead")
   curatedGroups          Group[]                @relation("GroupCurator")
   teachingStreams        Stream[]               @relation("StreamTeacher")
   substituteSchedules    Schedule[]             @relation("ScheduleSubstitute")
   approvedSchedules      Schedule[]             @relation("ScheduleApprover")
+  examSchedulesAsExaminer ExamSchedule[]        @relation("ExamExaminer")
+  examSchedulesCreated   ExamSchedule[]         @relation("ExamCreator")
+  statementsSubmitted    GradeStatement[]       @relation("StatementSubmitter")
+  statementsApproved     GradeStatement[]       @relation("StatementApprover")
   createdOrders          Order[]                @relation("OrderCreator")
   unlockRequestsCreated  GradeUnlockRequest[]   @relation("UnlockTeacher")
   unlockRequestsReviewed GradeUnlockRequest[]   @relation("UnlockReviewer")
@@ -140,32 +210,71 @@ model User {
   issuedDocuments        DocumentVerification[]
   auditActions           AuditLog[]             @relation("AuditActor")
   auditApprovals         AuditLog[]             @relation("AuditApprover")
+  calendarEvents         AcademicCalendarEvent[]
+  sentMail               MailMessage[]          @relation("MailSender")
+  receivedMail           MailMessage[]          @relation("MailRecipient")
+  handledServiceRequests ServiceRequest[]       @relation("ServiceHandler")
+  uploadedBooks          LibraryBook[]
+  recordedPayments       PaymentRecord[]        @relation("PaymentRecorder")
 
   @@map("users")
 }
 
-model Student {
-  id            String        @id @default(cuid())
-  userId        String        @unique @map("user_id")
-  groupId       String        @map("group_id")
-  specialtyId   String        @map("specialty_id")
-  course        Int           @default(1)
-  subgroup      Int           @default(1)
-  fundingType   FundingType   @default(STATE_GRANT) @map("funding_type")
-  status        StudentStatus @default(ACTIVE)
-  gpa           Float         @default(0)
-  admissionYear Int           @default(2025) @map("admission_year")
-  recordBookNo  String?       @map("record_book_no")
+model UserRoleAssignment {
+  id     String   @id @default(cuid())
+  userId String   @map("user_id")
+  role   UserRole
 
-  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  group         Group                  @relation(fields: [groupId], references: [id])
-  specialty     Specialty              @relation(fields: [specialtyId], references: [id])
-  parentLinks   ParentStudentLink[]    @relation("LinkedStudent")
-  orderItems    OrderItem[]
-  grades        Grade[]
-  submissions   Submission[]
-  chatThreads   AssignmentMessage[]    @relation("ChatStudent")
-  verifications DocumentVerification[]
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+  @@map("user_role_assignments")
+}
+
+model Student {
+  id                  String        @id @default(cuid())
+  userId              String        @unique @map("user_id")
+  groupId             String        @map("group_id")
+  specialtyId         String        @map("specialty_id")
+  course              Int           @default(1)
+  subgroup            Int           @default(1)
+  fundingType         FundingType   @default(STATE_GRANT) @map("funding_type")
+  fundingSource       FundingSource @default(MB) @map("funding_source")
+  status              StudentStatus @default(ACTIVE)
+  gpa                 Float         @default(0)
+  admissionYear       Int           @default(2025) @map("admission_year")
+  recordBookNo        String?       @map("record_book_no")
+  nobdId              String?       @map("nobd_id")
+  qualificationCode   String?       @map("qualification_code")
+  qualificationName   String?       @map("qualification_name")
+  educationLevel      String?       @map("education_level")
+  studyLanguage       Locale        @default(ru) @map("study_language")
+  studyForm           String        @default("очная") @map("study_form")
+  enrollmentOrderNo   String?       @map("enrollment_order_no")
+  enrollmentDate      DateTime?     @map("enrollment_date")
+  graduationDate      DateTime?     @map("graduation_date")
+  isDualEducation     Boolean       @default(false) @map("is_dual_education")
+  scholarshipAssigned Boolean       @default(false) @map("scholarship_assigned")
+  scholarshipAmount   Int           @default(0) @map("scholarship_amount")
+  tuitionFee          Int           @default(0) @map("tuition_fee")
+  tuitionPaid         Int           @default(0) @map("tuition_paid")
+  tuitionDebt         Int           @default(0) @map("tuition_debt")
+  academicLeaveReason String?       @map("academic_leave_reason")
+  gender              String?
+  birthDate           DateTime?     @map("birth_date")
+
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group           Group                  @relation(fields: [groupId], references: [id])
+  specialty       Specialty              @relation(fields: [specialtyId], references: [id])
+  parentLinks     ParentStudentLink[]    @relation("LinkedStudent")
+  orderItems      OrderItem[]
+  grades          Grade[]
+  statementRows   GradeStatementRow[]
+  submissions     Submission[]
+  chatThreads     AssignmentMessage[]    @relation("ChatStudent")
+  verifications   DocumentVerification[]
+  serviceRequests ServiceRequest[]
+  payments        PaymentRecord[]
 
   @@index([groupId])
   @@index([specialtyId])
@@ -213,10 +322,11 @@ model Specialty {
   qualificationEn     String @map("qualification_en")
   studyDurationMonths Int    @default(34) @map("study_duration_months")
 
-  department Department @relation(fields: [departmentId], references: [id])
+  department Department  @relation(fields: [departmentId], references: [id])
   groups     Group[]
   students   Student[]
   rupItems   RupItem[]
+  applicants Applicant[]
 
   @@map("specialties")
 }
@@ -237,6 +347,7 @@ model Group {
   fromOrders    OrderItem[]    @relation("OrderFromGroup")
   toOrders      OrderItem[]    @relation("OrderToGroup")
   announcements Announcement[]
+  mailMessages  MailMessage[]  @relation("MailGroup")
 
   @@map("groups")
 }
@@ -329,13 +440,15 @@ model Stream {
   pk2Deadline  DateTime? @map("pk2_deadline")
   examDeadline DateTime? @map("exam_deadline")
 
-  subject      Subject       @relation(fields: [subjectId], references: [id])
-  group        Group         @relation(fields: [groupId], references: [id])
-  teacher      User          @relation("StreamTeacher", fields: [teacherId], references: [id])
-  schedules    Schedule[]
-  grades       Grade[]
-  umkMaterials UmkMaterial[]
-  assignments  Assignment[]
+  subject       Subject          @relation(fields: [subjectId], references: [id])
+  group         Group            @relation(fields: [groupId], references: [id])
+  teacher       User             @relation("StreamTeacher", fields: [teacherId], references: [id])
+  schedules     Schedule[]
+  examSchedules ExamSchedule[]
+  grades        Grade[]
+  statements    GradeStatement[]
+  umkMaterials  UmkMaterial[]
+  assignments   Assignment[]
 
   @@index([groupId, semester, academicYear])
   @@index([teacherId, semester, academicYear])
@@ -609,4 +722,220 @@ model SystemSetting {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+model GradeStatement {
+  id                   String          @id @default(cuid())
+  number               String
+  streamId             String          @map("stream_id")
+  type                 StatementType   @default(EXAM)
+  status               StatementStatus @default(DRAFT)
+  examDate             DateTime?       @map("exam_date")
+  writtenStart         String?         @map("written_start")
+  writtenEnd           String?         @map("written_end")
+  oralStart            String?         @map("oral_start")
+  oralEnd              String?         @map("oral_end")
+  totalDurationMinutes Int?            @map("total_duration_minutes")
+  submittedAt          DateTime?       @map("submitted_at")
+  submittedBy          String?         @map("submitted_by")
+  approvedAt           DateTime?       @map("approved_at")
+  approvedBy           String?         @map("approved_by")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  stream    Stream              @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  submitter User?               @relation("StatementSubmitter", fields: [submittedBy], references: [id])
+  approver  User?               @relation("StatementApprover", fields: [approvedBy], references: [id])
+  rows      GradeStatementRow[]
+
+  @@unique([streamId, type])
+  @@index([status])
+  @@map("grade_statements")
+}
+
+model GradeStatementRow {
+  id              String  @id @default(cuid())
+  statementId     String  @map("statement_id")
+  studentId       String  @map("student_id")
+  admissionRating Float?  @map("admission_rating")
+  ticketNumber    String? @map("ticket_number")
+  writtenScore    Float?  @map("written_score")
+  oralScore       Float?  @map("oral_score")
+  examTotalScore  Float?  @map("exam_total_score")
+  ro1             Float?  @map("ro_1")
+  ro2             Float?  @map("ro_2")
+  ro3             Float?  @map("ro_3")
+  ro4             Float?  @map("ro_4")
+  ro5             Float?  @map("ro_5")
+  roAvg           Float?  @map("ro_avg")
+  creditScore     Float?  @map("credit_score")
+  finalScore      Float?  @map("final_score")
+  letter          String?
+  gpa             Float?
+  traditional     String?
+  blockedByDebt   Boolean @default(false) @map("blocked_by_debt")
+  comment         String?
+
+  statement GradeStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  student   Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([statementId, studentId])
+  @@map("grade_statement_rows")
+}
+
+model ExamSchedule {
+  id         String   @id @default(cuid())
+  streamId   String   @map("stream_id")
+  examDate   DateTime @map("exam_date")
+  startTime  String   @map("start_time")
+  endTime    String   @map("end_time")
+  building   String
+  room       String
+  examinerId String   @map("examiner_id")
+  examType   String   @default("Экзамен") @map("exam_type")
+  notes      String?
+  createdBy  String   @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  stream   Stream @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  examiner User   @relation("ExamExaminer", fields: [examinerId], references: [id])
+  creator  User   @relation("ExamCreator", fields: [createdBy], references: [id])
+
+  @@index([examDate])
+  @@map("exam_schedules")
+}
+
+model AcademicCalendarEvent {
+  id                 String            @id @default(cuid())
+  title              String
+  description        String?
+  eventType          CalendarEventType @default(ACADEMIC) @map("event_type")
+  startDate          DateTime          @map("start_date")
+  endDate            DateTime?         @map("end_date")
+  academicYear       String            @default("2026-2027") @map("academic_year")
+  semester           Int?
+  isAcademicCalendar Boolean           @default(false) @map("is_academic_calendar")
+  createdBy          String            @map("created_by")
+  createdAt          DateTime          @default(now()) @map("created_at")
+
+  creator User @relation(fields: [createdBy], references: [id])
+
+  @@index([startDate, eventType])
+  @@map("academic_calendar_events")
+}
+
+model MailMessage {
+  id               String     @id @default(cuid())
+  kind             MailKind   @default(MESSAGE)
+  status           MailStatus @default(SENT)
+  senderId         String     @map("sender_id")
+  recipientId      String?    @map("recipient_id")
+  recipientRole    UserRole?  @map("recipient_role")
+  recipientGroupId String?    @map("recipient_group_id")
+  subject          String
+  body             String
+  isRead           Boolean    @default(false) @map("is_read")
+  readAt           DateTime?  @map("read_at")
+  createdAt        DateTime   @default(now()) @map("created_at")
+
+  sender         User   @relation("MailSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient      User?  @relation("MailRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  recipientGroup Group? @relation("MailGroup", fields: [recipientGroupId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, status, createdAt])
+  @@index([senderId, status, createdAt])
+  @@map("mail_messages")
+}
+
+model ServiceRequest {
+  id               String               @id @default(cuid())
+  requestNumber    String               @unique @map("request_number")
+  studentId        String               @map("student_id")
+  category         String
+  serviceName      String               @map("service_name")
+  comment          String?
+  status           ServiceRequestStatus @default(NEW)
+  handledBy        String?              @map("handled_by")
+  resultNote       String?              @map("result_note")
+  resultFileKey    String?              @map("result_file_key")
+  resultFileName   String?              @map("result_file_name")
+  verificationCode String?              @map("verification_code")
+  plannedAt        DateTime?            @map("planned_at")
+  completedAt      DateTime?            @map("completed_at")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  handler User?   @relation("ServiceHandler", fields: [handledBy], references: [id])
+
+  @@index([studentId, createdAt])
+  @@index([status])
+  @@map("service_requests")
+}
+
+model Applicant {
+  id                String          @id @default(cuid())
+  fullName          String          @map("full_name")
+  iin               String          @unique
+  birthDate         DateTime?       @map("birth_date")
+  phone             String?
+  email             String?
+  applicationType   String          @default("Очная форма на базе 9 кл.") @map("application_type")
+  submissionMethod  String          @default("АИС ETEC Platonus") @map("submission_method")
+  specialtyId       String          @map("specialty_id")
+  studyLanguage     Locale          @default(ru) @map("study_language")
+  fundingType       FundingType     @default(STATE_GRANT) @map("funding_type")
+  status            ApplicantStatus @default(SUBMITTED)
+  docsAcceptedAt    DateTime?       @map("docs_accepted_at")
+  docsReturnedAt    DateTime?       @map("docs_returned_at")
+  notes             String?
+  enrolledStudentId String?         @map("enrolled_student_id")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  specialty Specialty @relation(fields: [specialtyId], references: [id])
+
+  @@index([status])
+  @@map("applicants")
+}
+
+model LibraryBook {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  author      String
+  publisher   String
+  year        Int?
+  language    Locale   @default(ru)
+  category    String   @default("Учебник")
+  description String?
+  fileKey     String?  @map("file_key")
+  fileName    String?  @map("file_name")
+  fileSize    Int?     @map("file_size")
+  externalUrl String?  @map("external_url")
+  uploadedBy  String   @map("uploaded_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  uploader User @relation(fields: [uploadedBy], references: [id])
+
+  @@map("library_books")
+}
+
+model PaymentRecord {
+  id          String           @id @default(cuid())
+  studentId   String           @map("student_id")
+  type        PaymentType      @default(TUITION)
+  direction   PaymentDirection @default(PAYMENT)
+  amount      Int
+  description String
+  receiptNo   String?          @map("receipt_no")
+  paidAt      DateTime         @default(now()) @map("paid_at")
+  recordedBy  String           @map("recorded_by")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  student  Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  recorder User    @relation("PaymentRecorder", fields: [recordedBy], references: [id])
+
+  @@index([studentId, paidAt])
+  @@map("payment_records")
 }

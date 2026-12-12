@@ -68,7 +68,7 @@ function getLocalBaseDir(): string {
 }
 
 export async function uploadFileBuffer(
-  folder: 'umk' | 'assignments' | 'submissions' | 'chat' | 'avatars',
+  folder: 'umk' | 'assignments' | 'submissions' | 'chat' | 'avatars' | 'library',
   originalName: string,
   mimeType: string,
   buffer: Buffer

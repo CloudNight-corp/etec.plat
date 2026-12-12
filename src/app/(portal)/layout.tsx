@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
 import { getDictionary } from '@/lib/i18n';
+import { prisma } from '@/lib/prisma';
 
 export default async function PortalLayout({
   children,
@@ -16,15 +17,31 @@ export default async function PortalLayout({
   const locale = await getRequestLocale(user.preferredLocale);
   const dict = getDictionary(locale);
 
+  const unreadMailCount = await prisma.mailMessage.count({
+    where: {
+      status: 'SENT',
+      isRead: false,
+      OR: [
+        { recipientId: user.id },
+        { recipientRole: user.role },
+        ...(user.studentProfile
+          ? [{ recipientGroupId: user.studentProfile.groupId }]
+          : []),
+      ],
+    },
+  });
+
   return (
     <AppShell
       user={{
         id: user.id,
         fullName: user.fullName,
         role: user.role,
+        availableRoles: user.availableRoles,
         iin: user.iin,
         login: user.login,
       }}
+      unreadMailCount={unreadMailCount}
       locale={locale}
       dict={dict}
     >

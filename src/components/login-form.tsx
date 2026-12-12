@@ -22,13 +22,15 @@ import { Dictionary } from '@/lib/i18n';
 import { AppLocale } from '@/lib/utils';
 
 const DEMO_ACCOUNTS = [
-  { role: 'STUDENT', label: 'Студент (ИС-21-А)', login: 'student1', iin: '060515550101' },
-  { role: 'TEACHER', label: 'Преподаватель', login: 'teacher1', iin: '900511400444' },
-  { role: 'DEPT_HEAD', label: 'Зав. отделением', login: 'depthead', iin: '820720400333' },
-  { role: 'REGISTRAR', label: 'Офис-регистратор', login: 'registrar', iin: '880314400222' },
+  { role: 'DIRECTOR', label: 'Директор колледжа', login: 'director', iin: '760910300999' },
+  { role: 'REGISTRAR', label: 'Офис-регистратор (+Дисп.)', login: 'registrar', iin: '880314400222' },
+  { role: 'DISPATCHER', label: 'Диспетчер расписания', login: 'dispatcher', iin: '910422400888' },
+  { role: 'DEPT_HEAD', label: 'Зав. отделением (+Преп.)', login: 'depthead', iin: '820720400333' },
+  { role: 'TEACHER', label: 'Преподаватель (+Куратор)', login: 'teacher1', iin: '900511400444' },
   { role: 'CURATOR', label: 'Куратор ИС-21-А', login: 'curator', iin: '920815400666' },
+  { role: 'STUDENT', label: 'Студент (ИС-21-А)', login: 'student1', iin: '060515550101' },
   { role: 'PARENT', label: 'Родитель', login: 'parent1', iin: '790312300777' },
-  { role: 'ADMIN', label: 'Суперадмин', login: 'admin', iin: '850101300111' },
+  { role: 'ADMIN', label: 'Суперадмин (+Директор)', login: 'admin', iin: '850101300111' },
 ];
 
 export function LoginForm({

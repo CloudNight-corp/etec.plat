@@ -1,0 +1,416 @@
+import { StatementStatus, StatementType } from '@prisma/client';
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
+import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
+import { prisma } from '@/lib/prisma';
+
+const ALLOWED_VIEW_ROLES = [
+  'TEACHER',
+  'REGISTRAR',
+  'DEPT_HEAD',
+  'DIRECTOR',
+  'CURATOR',
+  'ADMIN',
+];
+
+async function getDebtPolicy() {
+  const [thresholdSetting, blockSetting] = await Promise.all([
+    prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
+    prisma.systemSetting.findUnique({ where: { key: 'debt_hard_block_exam' } }),
+  ]);
+  return {
+    debtThreshold: Number(thresholdSetting?.value || 100000),
+    debtHardBlock: blockSetting?.value === 'true',
+  };
+}
+
+export async function GET(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!ALLOWED_VIEW_ROLES.includes(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const statementId = searchParams.get('id');
+  const policy = await getDebtPolicy();
+
+  if (statementId) {
+    const statement = await prisma.gradeStatement.findUnique({
+      where: { id: statementId },
+      include: {
+        stream: {
+          include: {
+            subject: true,
+            group: { include: { specialty: true } },
+            teacher: { select: { id: true, fullName: true } },
+          },
+        },
+        rows: {
+          include: {
+            student: {
+              include: {
+                user: { select: { fullName: true, iin: true } },
+              },
+            },
+          },
+          orderBy: { student: { user: { fullName: 'asc' } } },
+        },
+      },
+    });
+    if (!statement) {
+      return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
+    }
+    return NextResponse.json({ statement, ...policy });
+  }
+
+  const streamWhere = user.role === 'TEACHER' ? { teacherId: user.id } : {};
+
+  const [statements, streams, groups] = await Promise.all([
+    prisma.gradeStatement.findMany({
+      where: user.role === 'TEACHER' ? { stream: { teacherId: user.id } } : {},
+      include: {
+        stream: {
+          include: {
+            subject: true,
+            group: true,
+            teacher: { select: { id: true, fullName: true } },
+          },
+        },
+        _count: { select: { rows: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+    }),
+    prisma.stream.findMany({
+      where: streamWhere,
+      include: {
+        subject: true,
+        group: true,
+        teacher: { select: { id: true, fullName: true } },
+      },
+      orderBy: { code: 'asc' },
+    }),
+    prisma.group.findMany({
+      include: { specialty: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
+
+  return NextResponse.json({
+    role: user.role,
+    statements,
+    streams,
+    groups,
+    ...policy,
+  });
+}
+
+const createStatementSchema = z.object({
+  streamId: z.string().min(1),
+  type: z.enum(['EXAM', 'CREDIT']),
+  examDate: z.string().optional(),
+});
+
+/**
+ * Creates (or syncs existing) Order #130 Statement from Journal grades for a stream.
+ */
+export async function POST(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  try {
+    const parsed = createStatementSchema.parse(await req.json());
+    const policy = await getDebtPolicy();
+
+    const stream = await prisma.stream.findUnique({
+      where: { id: parsed.streamId },
+      include: {
+        subject: true,
+        group: {
+          include: {
+            students: {
+              where: { status: 'ACTIVE' },
+              include: { user: { select: { fullName: true } } },
+            },
+          },
+        },
+        grades: true,
+      },
+    });
+
+    if (!stream) {
+      return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
+    }
+    if (user.role === 'TEACHER' && stream.teacherId !== user.id) {
+      return NextResponse.json({ error: 'Нет доступа к чужому потоку' }, { status: 403 });
+    }
+
+    const students = stream.group.students.filter(
+      (s) => stream.subgroup === 0 || s.subgroup === stream.subgroup
+    );
+
+    const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
+    const count = await prisma.gradeStatement.count();
+    const number = `${prefix}-${new Date().getFullYear()}-${String(count + 1).padStart(3, '0')}`;
+
+    const statement = await prisma.gradeStatement.upsert({
+      where: {
+        streamId_type: {
+          streamId: stream.id,
+          type: parsed.type as StatementType,
+        },
+      },
+      update: {
+        ...(parsed.examDate ? { examDate: new Date(parsed.examDate) } : {}),
+      },
+      create: {
+        number,
+        streamId: stream.id,
+        type: parsed.type as StatementType,
+        status: 'DRAFT',
+        examDate: parsed.examDate ? new Date(parsed.examDate) : new Date(),
+      },
+    });
+
+    // Sync rows from journal for any missing students (and refresh admissionRating / debt flag)
+    for (const st of students) {
+      const stGrades = stream.grades.filter((g) => g.studentId === st.id);
+      const summary = calculateStreamSummary(stGrades, stream.subject.controlForm);
+      const blockedByDebt =
+        st.fundingType === 'PAID' && st.tuitionDebt > policy.debtThreshold;
+
+      await prisma.gradeStatementRow.upsert({
+        where: {
+          statementId_studentId: {
+            statementId: statement.id,
+            studentId: st.id,
+          },
+        },
+        update: {
+          admissionRating: summary.rd,
+          blockedByDebt,
+        },
+        create: {
+          statementId: statement.id,
+          studentId: st.id,
+          admissionRating: summary.rd,
+          examTotalScore: summary.exam,
+          creditScore: parsed.type === 'CREDIT' ? summary.exam : null,
+          finalScore: summary.finalScore,
+          letter: summary.letter,
+          gpa: summary.gpa,
+          traditional: summary.traditionalRu,
+          blockedByDebt,
+        },
+      });
+    }
+
+    return NextResponse.json({ statementId: statement.id, statement }, { status: 201 });
+  } catch (err) {
+    console.error('[Statements POST]', err);
+    return NextResponse.json({ error: 'Ошибка создания ведомости' }, { status: 400 });
+  }
+}
+
+const patchStatementSchema = z.object({
+  statementId: z.string().min(1),
+  action: z.enum(['SAVE_ROWS', 'SUBMIT', 'APPROVE', 'REOPEN']).default('SAVE_ROWS'),
+  examDate: z.string().optional(),
+  writtenStart: z.string().optional(),
+  writtenEnd: z.string().optional(),
+  oralStart: z.string().optional(),
+  oralEnd: z.string().optional(),
+  totalDurationMinutes: z.number().int().nullable().optional(),
+  rows: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        ticketNumber: z.string().nullable().optional(),
+        writtenScore: z.number().min(0).max(100).nullable().optional(),
+        oralScore: z.number().min(0).max(100).nullable().optional(),
+        examTotalScore: z.number().min(0).max(100).nullable().optional(),
+        ro1: z.number().min(0).max(100).nullable().optional(),
+        ro2: z.number().min(0).max(100).nullable().optional(),
+        ro3: z.number().min(0).max(100).nullable().optional(),
+        ro4: z.number().min(0).max(100).nullable().optional(),
+        ro5: z.number().min(0).max(100).nullable().optional(),
+        creditScore: z.number().min(0).max(100).nullable().optional(),
+      })
+    )
+    .optional(),
+});
+
+export async function PATCH(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  try {
+    const parsed = patchStatementSchema.parse(await req.json());
+    const policy = await getDebtPolicy();
+
+    const stmt = await prisma.gradeStatement.findUnique({
+      where: { id: parsed.statementId },
+      include: {
+        stream: { include: { subject: true } },
+        rows: { include: { student: true } },
+      },
+    });
+    if (!stmt) {
+      return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
+    }
+
+    if (parsed.action === 'APPROVE') {
+      if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json(
+          { error: 'Утверждать ведомость может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+      await prisma.gradeStatement.update({
+        where: { id: stmt.id },
+        data: {
+          status: 'APPROVED' as StatementStatus,
+          approvedAt: new Date(),
+          approvedBy: user.id,
+        },
+      });
+      return NextResponse.json({ ok: true, status: 'APPROVED' });
+    }
+
+    if (parsed.action === 'REOPEN') {
+      if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      await prisma.gradeStatement.update({
+        where: { id: stmt.id },
+        data: { status: 'DRAFT' as StatementStatus },
+      });
+      return NextResponse.json({ ok: true, status: 'DRAFT' });
+    }
+
+    if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+      return NextResponse.json(
+        { error: 'Утверждённая ведомость заблокирована для редактирования' },
+        { status: 403 }
+      );
+    }
+
+    if (parsed.rows && parsed.rows.length > 0) {
+      const rowMap = new Map(stmt.rows.map((r) => [r.id, r]));
+      for (const r of parsed.rows) {
+        const existing = rowMap.get(r.id);
+        if (!existing) continue;
+
+        const isDebtBlocked =
+          existing.student.fundingType === 'PAID' &&
+          existing.student.tuitionDebt > policy.debtThreshold;
+
+        if (
+          policy.debtHardBlock &&
+          isDebtBlocked &&
+          (r.examTotalScore !== null || r.writtenScore !== null || r.oralScore !== null)
+        ) {
+          return NextResponse.json(
+            {
+              error: `Включена жёсткая блокировка: у студента долг свыше ${policy.debtThreshold.toLocaleString('ru-RU')} ₸. Ввод экзаменационной оценки запрещён.`,
+            },
+            { status: 403 }
+          );
+        }
+
+        let finalScore: number | null = null;
+        let roAvg: number | null = null;
+        let examTotal: number | null = r.examTotalScore ?? null;
+
+        if (stmt.type === 'EXAM') {
+          if (r.writtenScore !== null && r.writtenScore !== undefined && r.oralScore !== null && r.oralScore !== undefined) {
+            examTotal = round2((r.writtenScore + r.oralScore) / 2);
+          } else if (examTotal === null && (r.writtenScore ?? r.oralScore) !== null) {
+            examTotal = r.writtenScore ?? r.oralScore ?? null;
+          }
+          const rd = existing.admissionRating;
+          if (rd !== null && examTotal !== null) {
+            finalScore = rd < 50 ? round2(rd * 0.6) : round2(rd * 0.6 + examTotal * 0.4);
+          } else if (examTotal !== null) {
+            finalScore = round2(examTotal);
+          }
+        } else {
+          // CREDIT statement (ОН 1..5 + Зачёт)
+          const ros = [r.ro1, r.ro2, r.ro3, r.ro4, r.ro5].filter(
+            (v): v is number => v !== null && v !== undefined
+          );
+          if (ros.length > 0) {
+            roAvg = round2(ros.reduce((a, b) => a + b, 0) / ros.length);
+          }
+          if (r.creditScore !== null && r.creditScore !== undefined && roAvg !== null) {
+            finalScore = round2(roAvg * 0.6 + r.creditScore * 0.4);
+          } else if (r.creditScore !== null && r.creditScore !== undefined) {
+            finalScore = round2(r.creditScore);
+          } else if (roAvg !== null) {
+            finalScore = roAvg;
+          }
+        }
+
+        const meta = finalScore !== null ? scoreToGradeMeta(finalScore) : null;
+
+        await prisma.gradeStatementRow.update({
+          where: { id: existing.id },
+          data: {
+            ticketNumber: r.ticketNumber ?? null,
+            writtenScore: r.writtenScore ?? null,
+            oralScore: r.oralScore ?? null,
+            examTotalScore: examTotal,
+            ro1: r.ro1 ?? null,
+            ro2: r.ro2 ?? null,
+            ro3: r.ro3 ?? null,
+            ro4: r.ro4 ?? null,
+            ro5: r.ro5 ?? null,
+            roAvg,
+            creditScore: r.creditScore ?? null,
+            finalScore,
+            letter: meta?.letter ?? null,
+            gpa: meta?.gpa ?? null,
+            traditional: meta?.traditionalRu ?? null,
+            blockedByDebt: isDebtBlocked,
+          },
+        });
+      }
+    }
+
+    await prisma.gradeStatement.update({
+      where: { id: stmt.id },
+      data: {
+        ...(parsed.examDate ? { examDate: new Date(parsed.examDate) } : {}),
+        ...(parsed.writtenStart !== undefined ? { writtenStart: parsed.writtenStart } : {}),
+        ...(parsed.writtenEnd !== undefined ? { writtenEnd: parsed.writtenEnd } : {}),
+        ...(parsed.oralStart !== undefined ? { oralStart: parsed.oralStart } : {}),
+        ...(parsed.oralEnd !== undefined ? { oralEnd: parsed.oralEnd } : {}),
+        ...(parsed.totalDurationMinutes !== undefined
+          ? { totalDurationMinutes: parsed.totalDurationMinutes }
+          : {}),
+        ...(parsed.action === 'SUBMIT'
+          ? {
+              status: 'SUBMITTED' as StatementStatus,
+              submittedAt: new Date(),
+              submittedBy: user.id,
+            }
+          : {}),
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      status: parsed.action === 'SUBMIT' ? 'SUBMITTED' : stmt.status,
+    });
+  } catch (err) {
+    console.error('[Statements PATCH]', err);
+    return NextResponse.json({ error: 'Ошибка обновления ведомости' }, { status: 400 });
+  }
+}

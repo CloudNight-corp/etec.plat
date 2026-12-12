@@ -12,6 +12,8 @@ export const NOTIFICATION_ELIGIBLE_ROLES: UserRole[] = [
   'CURATOR',
   'DEPT_HEAD',
   'REGISTRAR',
+  'DISPATCHER',
+  'DIRECTOR',
 ];
 
 let vapidConfigured = false;
