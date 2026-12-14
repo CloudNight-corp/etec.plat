@@ -7,6 +7,7 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  ChevronRight,
   ClipboardList,
   GripVertical,
   Megaphone,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -122,6 +124,7 @@ export function StudentDashboard({
   data: StudentDashboardData;
   dict: Dictionary;
 }) {
+  const router = useRouter();
   const [profileOpen, setProfileOpen] = React.useState(false);
   const [editMode, setEditMode] = React.useState(false);
   const [restoreOpen, setRestoreOpen] = React.useState(false);
@@ -343,13 +346,13 @@ export function StudentDashboard({
 
   const widgetMeta: Record<
     WidgetId,
-    { title: string; icon: React.ComponentType<{ className?: string }> }
+    { title: string; href: string; icon: React.ComponentType<{ className?: string }> }
   > = {
-    announcements: { title: dict.student.widgets.announcements, icon: Megaphone },
-    todaySchedule: { title: dict.student.widgets.todaySchedule, icon: CalendarDays },
-    journalSummary: { title: dict.student.widgets.journalSummary, icon: BookOpen },
-    transcriptGpa: { title: dict.student.widgets.transcriptGpa, icon: Award },
-    activeAssignments: { title: dict.student.widgets.activeAssignments, icon: ClipboardList },
+    announcements: { title: dict.student.widgets.announcements, href: '/mail', icon: Megaphone },
+    todaySchedule: { title: dict.student.widgets.todaySchedule, href: '/schedule', icon: CalendarDays },
+    journalSummary: { title: dict.student.widgets.journalSummary, href: '/journal', icon: BookOpen },
+    transcriptGpa: { title: dict.student.widgets.transcriptGpa, href: '/transcript', icon: Award },
+    activeAssignments: { title: dict.student.widgets.activeAssignments, href: '/assignments', icon: ClipboardList },
   };
 
   return (
@@ -436,10 +439,16 @@ export function StudentDashboard({
                 if (editMode) e.preventDefault();
               }}
               onDrop={() => handleDrop(w.id)}
+              onClick={(e) => {
+                if (editMode) return;
+                const target = e.target as HTMLElement | null;
+                if (target?.closest('a, button, input, select, textarea')) return;
+                router.push(meta.href);
+              }}
               className={`border-slate-200 transition ${
                 editMode
                   ? 'border-dashed border-2 border-etec-400 cursor-grab active:cursor-grabbing bg-orange-50/20'
-                  : ''
+                  : 'cursor-pointer hover:border-etec-300/90 hover:shadow-md'
               }`}
             >
               <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
@@ -448,6 +457,7 @@ export function StudentDashboard({
                   <Icon className="h-4 w-4 text-etec-600" />
                   {meta.title}
                 </CardTitle>
+                {!editMode && <ChevronRight className="h-4 w-4 text-slate-400" />}
                 {editMode && (
                   <div className="flex items-center gap-1">
                     <button

@@ -236,6 +236,18 @@ const patchSchema = z.discriminatedUnion('action', [
     substitutionDate: z.string().min(4),
     substitutionNote: z.string().optional(),
   }),
+  z.object({
+    action: z.literal('UPDATE'),
+    scheduleId: z.string().min(1),
+    streamId: z.string().min(1),
+    dayOfWeek: z.number().int().min(1).max(6),
+    pairNumber: z.number().int().min(1).max(7),
+    building: z.string().trim().min(1),
+    room: z.string().trim().min(1),
+    classType: z.enum(['LECTURE', 'LAB', 'PRACTICE', 'SROP']),
+    weekType: z.enum(['ALL', 'NUMERATOR', 'DENOMINATOR']),
+    clearSubstitution: z.boolean().optional(),
+  }),
 ]);
 
 export async function PATCH(req: Request) {
@@ -261,6 +273,108 @@ export async function PATCH(req: Request) {
       });
       await cacheDel('schedule:v1:', true);
       return NextResponse.json({ ok: true });
+    }
+
+    if (parsed.action === 'UPDATE') {
+      const existingSlot = await prisma.schedule.findUnique({
+        where: { id: parsed.scheduleId },
+      });
+      if (!existingSlot) {
+        return NextResponse.json({ error: 'Занятие не найдено' }, { status: 404 });
+      }
+
+      const stream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: { subject: true, group: true },
+      });
+      if (!stream) {
+        return NextResponse.json({ error: 'Учебный поток не найден' }, { status: 404 });
+      }
+
+      const allSlots = await prisma.schedule.findMany({
+        include: { stream: true },
+      });
+
+      const effectiveTeacherId =
+        parsed.clearSubstitution
+          ? stream.teacherId
+          : existingSlot.substituteTeacherId || stream.teacherId;
+
+      const collisions = detectScheduleCollisions(
+        {
+          id: existingSlot.id,
+          streamId: stream.id,
+          dayOfWeek: parsed.dayOfWeek,
+          pairNumber: parsed.pairNumber,
+          building: parsed.building,
+          room: parsed.room,
+          weekType: parsed.weekType as ScheduleWeekType,
+          teacherId: effectiveTeacherId,
+          groupId: stream.groupId,
+          subgroup: stream.subgroup,
+          semester: stream.semester,
+          academicYear: stream.academicYear,
+        },
+        allSlots.map((e) => ({
+          id: e.id,
+          streamId: e.streamId,
+          dayOfWeek: e.dayOfWeek,
+          pairNumber: e.pairNumber,
+          building: e.building,
+          room: e.room,
+          weekType: e.weekType as ScheduleWeekType,
+          teacherId: e.substituteTeacherId || e.stream.teacherId,
+          groupId: e.stream.groupId,
+          subgroup: e.stream.subgroup,
+          semester: e.stream.semester,
+          academicYear: e.stream.academicYear,
+        }))
+      );
+
+      if (collisions.length > 0) {
+        return NextResponse.json(
+          {
+            error: collisions.map((c) => c.message).join('; '),
+            collisions,
+          },
+          { status: 409 }
+        );
+      }
+
+      const times = PAIR_TIMES[parsed.pairNumber] ?? { start: '08:30', end: '09:50' };
+
+      const updated = await prisma.schedule.update({
+        where: { id: existingSlot.id },
+        data: {
+          streamId: stream.id,
+          dayOfWeek: parsed.dayOfWeek,
+          pairNumber: parsed.pairNumber,
+          startTime: times.start,
+          endTime: times.end,
+          building: parsed.building,
+          room: parsed.room,
+          classType: parsed.classType as ClassType,
+          weekType: parsed.weekType as WeekType,
+          ...(parsed.clearSubstitution
+            ? {
+                substituteTeacherId: null,
+                substitutionDate: null,
+                substitutionNote: null,
+              }
+            : {}),
+        },
+      });
+
+      await cacheDel('schedule:v1:', true);
+      await notifyStaffUser({
+        userId: stream.teacherId,
+        title: 'Изменено занятие в расписании',
+        body: `${stream.subject.nameRu} (${stream.group.name}): пара №${parsed.pairNumber} (${times.start}–${times.end}), ${parsed.building}, ауд. ${parsed.room}.`,
+        link: '/schedule',
+        type: 'SCHEDULE_CHANGE',
+      });
+
+      return NextResponse.json({ ok: true, schedule: updated });
     }
 
     const slot = await prisma.schedule.findUnique({

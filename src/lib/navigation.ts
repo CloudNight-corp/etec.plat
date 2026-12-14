@@ -11,6 +11,7 @@ export type NavGroupKey =
   | 'system';
 
 export type NavIconKey =
+  | 'AlertTriangle'
   | 'LayoutDashboard'
   | 'CalendarDays'
   | 'CalendarRange'
@@ -158,6 +159,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     description: 'Баланс обучения, поступления, контроль задолженности > 100 000 ₸ и стипендии',
     icon: 'Wallet',
     roles: ['STUDENT', 'PARENT', 'REGISTRAR', 'DIRECTOR', 'CURATOR', 'ADMIN'],
+  },
+  {
+    href: '/academic-debts',
+    group: 'statements',
+    labelKey: 'academicDebts',
+    shortLabel: () => 'Долги',
+    description: 'Реестр академических задолженностей: несданные экзамены, РК1/РК2, недопуски и зачёты',
+    icon: 'AlertTriangle',
+    roles: ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/transcript',

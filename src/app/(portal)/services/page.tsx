@@ -1,7 +1,11 @@
 'use client';
 
-import { CheckCircle2, Download, FileCheck, Inbox, Plus } from 'lucide-react';
+import { CheckCircle2, Download, Eye, FileCheck, Inbox, Plus } from 'lucide-react';
 import * as React from 'react';
+import {
+  CertificatePreviewModal,
+  CertificatePurpose,
+} from '@/components/certificate-preview-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -43,17 +47,25 @@ const STATUS_META: Record<ServiceItem['status'], { label: string; variant: 'defa
 
 export default function ServicesPage() {
   const [role, setRole] = React.useState('');
+  const [myStudentId, setMyStudentId] = React.useState('');
   const [requests, setRequests] = React.useState<ServiceItem[]>([]);
   const [selectedIdx, setSelectedIdx] = React.useState(0);
   const [comment, setComment] = React.useState('');
   const [notice, setNotice] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('');
 
+  // Full certificate preview modal state (used both when issuing and when viewing ready certs)
+  const [previewReq, setPreviewReq] = React.useState<ServiceItem | null>(null);
+  const [previewMode, setPreviewMode] = React.useState<'ISSUE' | 'VIEW'>('VIEW');
+  const [previewPurpose, setPreviewPurpose] = React.useState<CertificatePurpose>('PSC');
+  const [issuing, setIssuing] = React.useState(false);
+
   const load = React.useCallback(async () => {
     const res = await fetch('/api/services', { cache: 'no-store' });
     if (!res.ok) return;
     const j = await res.json();
     setRole(j.role || '');
+    setMyStudentId(j.studentId || '');
     setRequests(j.requests || []);
   }, []);
 
@@ -81,10 +93,25 @@ export default function ServicesPage() {
     }
   }
 
+  function inferPurpose(serviceName: string): CertificatePurpose {
+    const lower = serviceName.toLowerCase();
+    if (lower.includes('военкомат')) return 'MILITARY';
+    if (lower.includes('соц')) return 'SOCIAL';
+    if (lower.includes('цон') || lower.includes('приложение 4')) return 'PSC';
+    return 'GENERAL';
+  }
+
+  function openCertPreview(reqItem: ServiceItem, mode: 'ISSUE' | 'VIEW') {
+    setPreviewReq(reqItem);
+    setPreviewMode(mode);
+    setPreviewPurpose(inferPurpose(reqItem.serviceName));
+  }
+
   async function processRequest(
     id: string,
     status: ServiceItem['status'],
-    attachAutoDoc?: 'CERTIFICATE' | 'TRANSCRIPT'
+    attachAutoDoc?: 'CERTIFICATE' | 'TRANSCRIPT',
+    purpose?: CertificatePurpose
   ) {
     const res = await fetch('/api/services', {
       method: 'PATCH',
@@ -93,6 +120,7 @@ export default function ServicesPage() {
         id,
         status,
         attachAutoDoc: attachAutoDoc ?? 'NONE',
+        purpose,
         resultNote:
           status === 'READY'
             ? 'Документ сформирован и подписан Офис-регистратором (с QR-верификацией).'
@@ -235,13 +263,28 @@ export default function ServicesPage() {
                     <td className="p-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {r.resultFileKey && (
-                          <a
-                            href={r.resultFileKey}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            Скачать PDF (QR)
-                          </a>
+                          <>
+                            {r.resultFileKey.includes('/api/reports/certificate') && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs"
+                                onClick={() => openCertPreview(r, 'VIEW')}
+                              >
+                                <Eye className="h-3.5 w-3.5 text-etec-600" />
+                                Предпросмотр
+                              </Button>
+                            )}
+                            <a
+                              href={r.resultFileKey}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Скачать PDF (QR)
+                            </a>
+                          </>
                         )}
                         {isStaff && r.status !== 'READY' && (
                           <>
@@ -249,10 +292,10 @@ export default function ServicesPage() {
                               size="sm"
                               variant="outline"
                               className="h-7 text-[11px]"
-                              onClick={() => void processRequest(r.id, 'READY', 'CERTIFICATE')}
+                              onClick={() => openCertPreview(r, 'ISSUE')}
                             >
                               <FileCheck className="h-3 w-3 mr-1" />
-                              Выдать Справку
+                              Предпросмотр и выдача справки
                             </Button>
                             <Button
                               size="sm"
@@ -282,6 +325,30 @@ export default function ServicesPage() {
           </table>
         </div>
       </Card>
+
+      <CertificatePreviewModal
+        open={Boolean(previewReq)}
+        onOpenChange={(o) => !o && setPreviewReq(null)}
+        studentId={previewReq?.student?.id || myStudentId || null}
+        purpose={previewPurpose}
+        onPurposeChange={setPreviewPurpose}
+        allowPurposeSelect={previewMode === 'ISSUE'}
+        confirmLabel="Подтвердить и выдать справку"
+        confirming={issuing}
+        onConfirmIssue={
+          previewMode === 'ISSUE' && previewReq
+            ? async () => {
+                setIssuing(true);
+                try {
+                  await processRequest(previewReq.id, 'READY', 'CERTIFICATE', previewPurpose);
+                  setPreviewReq(null);
+                } finally {
+                  setIssuing(false);
+                }
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
-import { CalendarDays, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,6 +58,20 @@ export function EventCalendarWidget({
 
   const visibleEvents = events.filter((e) => activeTypes[e.eventType]);
 
+  const nowTs = Date.now();
+  const in14DaysTs = nowTs + 14 * 24 * 60 * 60 * 1000;
+  function getUrgencyBadge(ev: CalendarEventItem): { label: string; urgent: boolean } | null {
+    const startTs = new Date(ev.startDate).getTime();
+    const endTs = ev.endDate ? new Date(ev.endDate).getTime() + 24 * 60 * 60 * 1000 : startTs + 24 * 60 * 60 * 1000;
+    if (startTs <= nowTs && endTs >= nowTs) {
+      return { label: 'Идёт сейчас', urgent: ev.eventType === 'EXAM' || ev.eventType === 'PK' };
+    }
+    if (startTs > nowTs && startTs <= in14DaysTs) {
+      return { label: 'Скоро', urgent: ev.eventType === 'EXAM' || ev.eventType === 'PK' };
+    }
+    return null;
+  }
+
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
@@ -88,12 +103,18 @@ export function EventCalendarWidget({
   }
 
   return (
-    <Card className="border-slate-200">
+    <Card className="border-slate-200 transition-all hover:border-etec-200/80">
       <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <CalendarDays className="h-5 w-5 text-etec-600" />
-          Календарь событий
-        </CardTitle>
+        <Link
+          href="/academic-calendar"
+          className="group inline-flex items-center gap-2 hover:text-etec-600 transition-colors"
+        >
+          <CardTitle className="flex items-center gap-2 text-base group-hover:text-etec-600 transition-colors">
+            <CalendarDays className="h-5 w-5 text-etec-600" />
+            Календарь событий
+            <ChevronRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-etec-600" />
+          </CardTitle>
+        </Link>
         <Button
           size="sm"
           variant="outline"
@@ -201,13 +222,27 @@ export function EventCalendarWidget({
                     month: 'short',
                   })
                 : null;
+              const urgency = getUrgencyBadge(ev);
               return (
-                <div
+                <Link
                   key={ev.id}
-                  className="flex items-start justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2"
+                  href="/academic-calendar"
+                  className="flex items-start justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2 transition hover:border-etec-200 hover:bg-white"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {urgency && (
+                        <span
+                          title={urgency.label}
+                          className={`inline-flex h-4.5 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-black ${
+                            urgency.urgent
+                              ? 'bg-red-500/15 text-red-600 ring-1 ring-red-400/40'
+                              : 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-400/40'
+                          }`}
+                        >
+                          ! {urgency.label}
+                        </span>
+                      )}
                       <span className="text-[11px] font-bold text-etec-700">
                         {dStart}
                         {dEnd && dEnd !== dStart ? ` – ${dEnd}` : ''}
@@ -226,14 +261,18 @@ export function EventCalendarWidget({
                   {(ev.createdBy === currentUserId || canCreateGlobal) && (
                     <button
                       type="button"
-                      onClick={() => handleDelete(ev.id)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleDelete(ev.id);
+                      }}
                       className="text-slate-400 hover:text-red-600 p-1 shrink-0"
                       title="Удалить"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
-                </div>
+                </Link>
               );
             })
           )}

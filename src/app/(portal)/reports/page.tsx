@@ -1,4 +1,5 @@
-import { Award, Download, FileCheck, FileSpreadsheet, FileText } from 'lucide-react';
+import { Award, Download, FileSpreadsheet, FileText } from 'lucide-react';
+import { CertificateCardClient } from '@/components/certificate-card-client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
@@ -137,48 +138,15 @@ export default async function ReportsPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-etec-200">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <FileCheck className="h-5 w-5 text-etec-600" />
-              {dict.reports.certTitle}
-            </CardTitle>
-            <CardDescription>
-              Официальная справка с уникальным QR-кодом верификации ЕТЭК
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form action="/api/reports/certificate" method="GET" target="_blank" className="space-y-3">
-              {students.length > 0 && (
-                <select
-                  name="studentId"
-                  defaultValue={defaultStudentId}
-                  className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm"
-                >
-                  {students.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.user.fullName} ({st.group.name} • {st.user.iin})
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
-                name="purpose"
-                defaultValue="PSC"
-                className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm"
-              >
-                <option value="PSC">В ЦОН (Правительство для граждан)</option>
-                <option value="MILITARY">В военкомат (органы военного управления)</option>
-                <option value="SOCIAL">В органы социальной защиты</option>
-                <option value="GENERAL">По месту требования</option>
-              </select>
-              <Button type="submit" variant="outline" className="w-full">
-                <Download className="h-4 w-4 text-etec-600" />
-                Сформировать справку (PDF + QR)
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+        <CertificateCardClient
+          title={dict.reports.certTitle}
+          students={students.map((st) => ({
+            id: st.id,
+            fullName: st.user.fullName,
+            groupName: st.group.name,
+            iin: st.user.iin,
+          }))}
+        />
       </div>
     </div>
   );

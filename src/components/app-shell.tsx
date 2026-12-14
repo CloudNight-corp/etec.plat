@@ -2,6 +2,7 @@
 
 import { UserRole } from '@prisma/client';
 import {
+  AlertTriangle,
   Award,
   BookOpen,
   Calculator,
@@ -34,12 +35,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 import { LanguageSwitcher } from '@/components/language-switcher';
-import { NotificationBell } from '@/components/notification-bell';
 import { Dictionary } from '@/lib/i18n';
 import { getGroupedNavForRole, NavIconKey } from '@/lib/navigation';
+import { SidebarAlertsMap } from '@/lib/sidebar-alerts';
 import { AppLocale, cn } from '@/lib/utils';
 
 const ICON_MAP: Record<NavIconKey, React.ComponentType<{ className?: string }>> = {
+  AlertTriangle,
   LayoutDashboard,
   CalendarDays,
   CalendarRange,
@@ -67,6 +69,7 @@ const ICON_MAP: Record<NavIconKey, React.ComponentType<{ className?: string }>> 
 export function AppShell({
   user,
   unreadMailCount = 0,
+  sidebarAlerts = {},
   locale,
   dict,
   children,
@@ -80,6 +83,7 @@ export function AppShell({
     login: string;
   };
   unreadMailCount?: number;
+  sidebarAlerts?: SidebarAlertsMap;
   locale: AppLocale;
   dict: Dictionary;
   children: React.ReactNode;
@@ -88,16 +92,6 @@ export function AppShell({
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [switchingRole, setSwitchingRole] = React.useState(false);
-
-  const staffNotificationRoles: UserRole[] = [
-    'TEACHER',
-    'CURATOR',
-    'DEPT_HEAD',
-    'REGISTRAR',
-    'DISPATCHER',
-    'DIRECTOR',
-  ];
-  const showNotifications = staffNotificationRoles.includes(user.role);
 
   const groupedNav = React.useMemo(
     () => getGroupedNavForRole(user.role, dict, locale),
@@ -240,8 +234,6 @@ export function AppShell({
 
             <LanguageSwitcher currentLocale={locale} compact className="hidden sm:inline-flex" />
 
-            {showNotifications && <NotificationBell dict={dict} />}
-
             <div className="hidden lg:flex items-center gap-2.5 pl-2 ml-1 border-l border-slate-200/80">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700 ring-1 ring-slate-200">
                 {initials}
@@ -283,10 +275,12 @@ export function AppShell({
                   const Icon = ICON_MAP[item.icon];
                   const active =
                     pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  const alert = sidebarAlerts[item.href];
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
+                      title={alert ? `${item.label} — ${alert.label}` : item.label}
                       className={cn(
                         'relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] transition-all duration-150',
                         active
@@ -303,7 +297,21 @@ export function AppShell({
                           active ? 'text-etec-600' : 'text-slate-400'
                         )}
                       />
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate flex-1">{item.label}</span>
+                      {alert && (
+                        <span
+                          title={alert.label}
+                          aria-label={alert.label}
+                          className={cn(
+                            'ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black leading-none',
+                            alert.urgent
+                              ? 'bg-red-500/15 text-red-600 ring-1 ring-red-400/50'
+                              : 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-400/50'
+                          )}
+                        >
+                          !
+                        </span>
+                      )}
                     </Link>
                   );
                 })}
@@ -383,10 +391,12 @@ export function AppShell({
                       const Icon = ICON_MAP[item.icon];
                       const active =
                         pathname === item.href || pathname.startsWith(`${item.href}/`);
+                      const alert = sidebarAlerts[item.href];
                       return (
                         <Link
                           key={item.href}
                           href={item.href}
+                          title={alert ? `${item.label} — ${alert.label}` : item.label}
                           onClick={() => setMobileMenuOpen(false)}
                           className={cn(
                             'relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm',
@@ -404,7 +414,20 @@ export function AppShell({
                               active ? 'text-etec-600' : 'text-slate-400'
                             )}
                           />
-                          <span>{item.label}</span>
+                          <span className="truncate flex-1">{item.label}</span>
+                          {alert && (
+                            <span
+                              title={alert.label}
+                              className={cn(
+                                'ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black leading-none',
+                                alert.urgent
+                                  ? 'bg-red-500/15 text-red-600 ring-1 ring-red-400/50'
+                                  : 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-400/50'
+                              )}
+                            >
+                              !
+                            </span>
+                          )}
                         </Link>
                       );
                     })}
@@ -429,16 +452,29 @@ export function AppShell({
               const Icon = ICON_MAP[item.icon];
               const active =
                 pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const alert = sidebarAlerts[item.href];
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors',
+                    'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors',
                     active ? 'text-etec-600' : 'text-slate-400 hover:text-slate-700'
                   )}
                 >
-                  <Icon className="h-5 w-5" />
+                  <div className="relative">
+                    <Icon className="h-5 w-5" />
+                    {alert && (
+                      <span
+                        className={cn(
+                          'absolute -right-2 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full text-[9px] font-black text-white',
+                          alert.urgent ? 'bg-red-500' : 'bg-amber-500'
+                        )}
+                      >
+                        !
+                      </span>
+                    )}
+                  </div>
                   <span className="truncate max-w-[64px]">{item.mobileLabel}</span>
                 </Link>
               );

@@ -2,20 +2,24 @@ import {
   AlertTriangle,
   Award,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
-  Clock,
+  ChevronRight,
   FileSpreadsheet,
   Inbox,
   LockOpen,
-  ShieldCheck,
-  Users,
   Wallet,
 } from 'lucide-react';
 import Link from 'next/link';
+import { ClickableCard } from '@/components/clickable-card';
 import {
   CalendarEventItem,
   EventCalendarWidget,
 } from '@/components/event-calendar-widget';
+import {
+  BannerNotificationItem,
+  NotificationsBanner,
+} from '@/components/notifications-banner';
 import {
   StudentDashboard,
   StudentDashboardData,
@@ -23,15 +27,53 @@ import {
 } from '@/components/student-dashboard';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { getAcademicDebtsReport } from '@/lib/academic-debts';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
 import { calculateCurrentAverage, calculateStreamSummary } from '@/lib/grading';
 import { getDictionary } from '@/lib/i18n';
+import { NOTIFICATION_ELIGIBLE_ROLES } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 import {
   getCurrentWeekParity,
   pickLocalized,
   pickLocalizedQualification,
 } from '@/lib/utils';
+
+const DAY_NAMES: Record<number, string> = {
+  1: 'Понедельник',
+  2: 'Вторник',
+  3: 'Среда',
+  4: 'Четверг',
+  5: 'Пятница',
+  6: 'Суббота',
+};
+
+function WelcomeHeader({
+  roleLabel,
+  fullName,
+  subtitle,
+  actions,
+}: {
+  roleLabel: string;
+  fullName: string;
+  subtitle?: React.ReactNode;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3 px-0.5">
+      <div>
+        <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">
+          {roleLabel}
+        </p>
+        <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 mt-0.5">
+          Добро пожаловать, {fullName}
+        </h1>
+        {subtitle && <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -40,16 +82,46 @@ export default async function DashboardPage() {
   const locale = await getRequestLocale(user.preferredLocale);
   const dict = getDictionary(locale);
   const parity = getCurrentWeekParity();
+  const parityLabel = parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель';
   const todayJs = new Date().getDay();
   const todayDow = todayJs === 0 ? 1 : todayJs;
 
-  const rawCalendarEvents = await prisma.academicCalendarEvent.findMany({
-    where: {
-      OR: [{ eventType: { not: 'PERSONAL' } }, { createdBy: user.id }],
-    },
-    orderBy: { startDate: 'asc' },
-    take: 25,
-  });
+  const canUseStaffNotifApi = NOTIFICATION_ELIGIBLE_ROLES.includes(user.role);
+
+  const [rawCalendarEvents, debtThresholdSetting, staffNotifications, unreadMails] =
+    await Promise.all([
+      prisma.academicCalendarEvent.findMany({
+        where: {
+          OR: [{ eventType: { not: 'PERSONAL' } }, { createdBy: user.id }],
+        },
+        orderBy: { startDate: 'asc' },
+        take: 25,
+      }),
+      prisma.systemSetting.findUnique({
+        where: { key: 'debt_block_threshold_kzt' },
+      }),
+      canUseStaffNotifApi || user.role === 'ADMIN'
+        ? prisma.notification.findMany({
+            where: { userId: user.id },
+            orderBy: { createdAt: 'desc' },
+            take: 25,
+          })
+        : Promise.resolve([]),
+      prisma.mailMessage.findMany({
+        where: {
+          status: 'SENT',
+          OR: [
+            { recipientId: user.id },
+            { recipientRole: user.role },
+            ...(user.studentProfile
+              ? [{ recipientGroupId: user.studentProfile.groupId }]
+              : []),
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 8,
+      }),
+    ]);
 
   const calendarEvents: CalendarEventItem[] = rawCalendarEvents.map((e) => ({
     id: e.id,
@@ -61,6 +133,25 @@ export default async function DashboardPage() {
     createdBy: e.createdBy,
   }));
 
+  const bannerNotifications: BannerNotificationItem[] =
+    staffNotifications.length > 0
+      ? staffNotifications.map((n) => ({
+          id: n.id,
+          title: n.title,
+          body: n.body,
+          link: n.link,
+          isRead: n.isRead,
+          createdAt: n.createdAt.toISOString(),
+        }))
+      : unreadMails.map((m) => ({
+          id: `mail-${m.id}`,
+          title: m.subject,
+          body: m.body,
+          link: '/mail',
+          isRead: m.isRead,
+          createdAt: m.createdAt.toISOString(),
+        }));
+
   const canCreateGlobalEvents = [
     'ADMIN',
     'DIRECTOR',
@@ -69,12 +160,9 @@ export default async function DashboardPage() {
     'DISPATCHER',
   ].includes(user.role);
 
-  const debtThresholdSetting = await prisma.systemSetting.findUnique({
-    where: { key: 'debt_block_threshold_kzt' },
-  });
   const debtThreshold = Number(debtThresholdSetting?.value || 100000);
 
-  // 1. STUDENT DASHBOARD (Customizable Widgets + Event Calendar, zero duplicate menu tiles)
+  // 1. STUDENT DASHBOARD
   if (user.role === 'STUDENT' && user.studentProfile) {
     const st = user.studentProfile;
 
@@ -232,9 +320,23 @@ export default async function DashboardPage() {
     };
 
     return (
-      <div className="space-y-6">
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={`${dict.roles.STUDENT} • Неделя: ${parityLabel}`}
+          fullName={user.fullName}
+        />
+
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={false}
+          emptyLabel="Новых сообщений и объявлений нет"
+        />
+
         {st.tuitionDebt > debtThreshold && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-3">
+          <Link
+            href="/finance"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-3 hover:bg-red-100/70 transition"
+          >
             <div className="flex items-center gap-2.5 text-sm text-red-800">
               <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
               <span>
@@ -243,15 +345,12 @@ export default async function DashboardPage() {
                 {debtThreshold.toLocaleString('ru-RU')} ₸).
               </span>
             </div>
-            <Link
-              href="/finance"
-              className="text-xs font-bold text-red-700 hover:underline shrink-0"
-            >
-              Подробнее →
-            </Link>
-          </div>
+            <span className="text-xs font-bold text-red-700 shrink-0">Подробнее →</span>
+          </Link>
         )}
+
         <StudentDashboard data={dashData} dict={dict} />
+
         <EventCalendarWidget
           initialEvents={calendarEvents}
           currentUserId={user.id}
@@ -289,16 +388,24 @@ export default async function DashboardPage() {
       : [];
 
     return (
-      <div className="space-y-6">
-        <h1 className="text-2xl font-extrabold text-slate-900">
-          Кабинет родителя / законного представителя
-        </h1>
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={dict.roles.PARENT}
+          fullName={user.fullName}
+          subtitle="Контроль успеваемости, посещаемости и оплаты обучающегося"
+        />
+
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={false}
+        />
 
         {student ? (
           <div className="grid gap-6 md:grid-cols-2">
-            <Card className="border-slate-200">
-              <CardHeader>
-                <CardTitle>Обучающийся</CardTitle>
+            <ClickableCard href="/transcript" className="border-slate-200">
+              <CardHeader className="flex flex-row items-center justify-between pb-3">
+                <CardTitle className="text-base">Обучающийся</CardTitle>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <p className="text-lg font-bold text-slate-900">{student.user.fullName}</p>
@@ -321,7 +428,7 @@ export default async function DashboardPage() {
                   </Badge>
                 </div>
               </CardContent>
-            </Card>
+            </ClickableCard>
 
             <EventCalendarWidget
               initialEvents={calendarEvents}
@@ -329,12 +436,10 @@ export default async function DashboardPage() {
               canCreateGlobal={false}
             />
 
-            <Card className="md:col-span-2 border-slate-200">
+            <ClickableCard href="/journal" className="md:col-span-2 border-slate-200">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Последние оценки и посещаемость</CardTitle>
-                <Link href="/journal" className="text-xs font-bold text-etec-600 hover:underline">
-                  Полный журнал →
-                </Link>
+                <span className="text-xs font-bold text-etec-600">Полный журнал →</span>
               </CardHeader>
               <CardContent className="space-y-2">
                 {student.grades.map((g) => (
@@ -368,11 +473,12 @@ export default async function DashboardPage() {
                   </div>
                 ))}
               </CardContent>
-            </Card>
+            </ClickableCard>
 
-            <Card className="md:col-span-2 border-slate-200">
-              <CardHeader>
+            <ClickableCard href="/mail" className="md:col-span-2 border-slate-200">
+              <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Объявления группы и колледжа</CardTitle>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </CardHeader>
               <CardContent className="grid gap-3 md:grid-cols-2">
                 {announcements.map((a) => (
@@ -385,7 +491,7 @@ export default async function DashboardPage() {
                   </div>
                 ))}
               </CardContent>
-            </Card>
+            </ClickableCard>
           </div>
         ) : (
           <Card>
@@ -398,9 +504,9 @@ export default async function DashboardPage() {
     );
   }
 
-  // 3. DIRECTOR DASHBOARD (Executive College Overview — read-only analytics)
+  // 3. DIRECTOR DASHBOARD (Executive College Overview + Academic Debts)
   if (user.role === 'DIRECTOR') {
-    const [students, statements, recentOrders, applicantsCount] = await Promise.all([
+    const [students, statements, recentOrders, academicDebts] = await Promise.all([
       prisma.student.findMany({
         include: { user: { select: { fullName: true } }, group: true },
       }),
@@ -414,7 +520,7 @@ export default async function DashboardPage() {
         orderBy: { date: 'desc' },
         take: 5,
       }),
-      prisma.applicant.count(),
+      getAcademicDebtsReport(),
     ]);
 
     const active = students.filter((s) => s.status === 'ACTIVE');
@@ -429,89 +535,146 @@ export default async function DashboardPage() {
     const approvedStatements = statements.filter((st) => st.status === 'APPROVED').length;
 
     return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <Badge variant="secondary" className="mb-2">
-              {dict.roles.DIRECTOR}
-            </Badge>
-            <h1 className="text-2xl font-extrabold text-slate-900">
-              Сводка по колледжу ЕТЭК
-            </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              {user.fullName} • Учебный год 2026–2027 • Неделя:{' '}
-              <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong>
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Link
-              href="/statements"
-              className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700"
-            >
-              Сводные ведомости
-            </Link>
-            <Link
-              href="/finance"
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            >
-              Реестр должников
-            </Link>
-          </div>
-        </div>
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={`${dict.roles.DIRECTOR} • Учебный год 2026–2027 • Неделя: ${parityLabel}`}
+          fullName={user.fullName}
+          actions={
+            <>
+              <Link
+                href="/academic-debts"
+                className="rounded-xl bg-etec-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-etec-700 transition"
+              >
+                Академ. задолженности ({academicDebts.stats.totalDebtItems})
+              </Link>
+              <Link
+                href="/statements"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+              >
+                Сводные ведомости
+              </Link>
+            </>
+          }
+        />
+
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={canUseStaffNotifApi}
+        />
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="border-slate-200">
+          <ClickableCard href="/registrar" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-slate-900 mt-1">{active.length}</p>
               <p className="text-xs text-slate-500 mt-1">
                 Грант: <strong>{grantCount}</strong> • Платно: <strong>{paidCount}</strong>
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+
+          <ClickableCard href="/academic-debts" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Средний GPA колледжа</p>
-              <p className="text-3xl font-extrabold text-etec-600 mt-1">
-                {avgGpa.toFixed(2)}
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Академ. задолженности</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
+              <p className="text-3xl font-extrabold text-red-600 mt-1">
+                {academicDebts.stats.totalDebtItems}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Ведомостей утверждено: {approvedStatements} / {statements.length}
+                Студентов: <strong>{academicDebts.stats.uniqueStudentsCount}</strong> • Экз:{' '}
+                <strong>{academicDebts.stats.failedExamsCount}</strong> • РК:{' '}
+                <strong>{academicDebts.stats.failedMidtermsCount}</strong>
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+
+          <ClickableCard href="/finance" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">
-                Должники &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
-              </p>
-              <p className="text-3xl font-extrabold text-red-600 mt-1">{debtors.length}</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">
+                  Должники &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+                </p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
+              <p className="text-3xl font-extrabold text-amber-600 mt-1">{debtors.length}</p>
               <p className="text-xs text-slate-500 mt-1">
                 Общий долг: {totalDebt.toLocaleString('ru-RU')} ₸
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+
+          <ClickableCard href="/statements" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Приёмная комиссия</p>
-              <p className="text-3xl font-extrabold text-emerald-600 mt-1">
-                {applicantsCount}
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Средний GPA колледжа</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
+              <p className="text-3xl font-extrabold text-etec-600 mt-1">
+                {avgGpa.toFixed(2)}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Заявлений абитуриентов</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Ведомостей утв.: {approvedStatements} / {statements.length}
+              </p>
             </CardContent>
-          </Card>
+          </ClickableCard>
         </div>
 
+        {/* Academic Debts + Financial Debtors */}
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
+          <ClickableCard href="/academic-debts" className="border-slate-200">
             <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
-                <Wallet className="h-5 w-5 text-red-600" />
-                Студенты с финансовой задолженностью
+                <AlertTriangle className="h-5 w-5 text-red-600" />
+                Академические задолженности (экзамены, РК1/РК2)
               </CardTitle>
-              <Link href="/finance" className="text-xs font-bold text-etec-600 hover:underline">
-                Все →
-              </Link>
+              <span className="text-xs font-bold text-etec-600 shrink-0">Реестр →</span>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {academicDebts.items.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Академических задолженностей не обнаружено.
+                </p>
+              ) : (
+                academicDebts.items.slice(0, 6).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-red-100 bg-red-50/35 px-3 py-2 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        {item.studentName}{' '}
+                        <span className="text-xs font-semibold text-slate-500">
+                          ({item.groupName})
+                        </span>
+                      </p>
+                      <p className="text-xs text-slate-600 truncate">
+                        {item.subjectName} • {item.details}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={item.severity === 'critical' ? 'destructive' : 'warning'}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      {item.debtLabel}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </ClickableCard>
+
+          <ClickableCard href="/finance" className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Wallet className="h-5 w-5 text-amber-600" />
+                Финансовая задолженность по оплате
+              </CardTitle>
+              <span className="text-xs font-bold text-etec-600 shrink-0">Все →</span>
             </CardHeader>
             <CardContent className="space-y-2">
               {debtors.length === 0 ? (
@@ -520,35 +683,30 @@ export default async function DashboardPage() {
                 debtors.slice(0, 6).map((s) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between rounded-xl border border-red-100 bg-red-50/40 px-3 py-2 text-sm"
+                    className="flex items-center justify-between rounded-xl border border-amber-100 bg-amber-50/40 px-3 py-2 text-sm"
                   >
                     <div>
                       <p className="font-bold text-slate-900">{s.user.fullName}</p>
                       <p className="text-xs text-slate-500">Группа {s.group.name}</p>
                     </div>
-                    <Badge variant="destructive">
+                    <Badge variant="destructive" className="whitespace-nowrap shrink-0">
                       {s.tuitionDebt.toLocaleString('ru-RU')} ₸
                     </Badge>
                   </div>
                 ))
               )}
             </CardContent>
-          </Card>
-
-          <EventCalendarWidget
-            initialEvents={calendarEvents}
-            currentUserId={user.id}
-            canCreateGlobal
-          />
+          </ClickableCard>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
+          <ClickableCard href="/statements" className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <FileSpreadsheet className="h-5 w-5 text-etec-600" />
                 Статус сдачи ведомостей
               </CardTitle>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
             </CardHeader>
             <CardContent className="space-y-2">
               {statements.map((st) => (
@@ -561,7 +719,8 @@ export default async function DashboardPage() {
                       {st.number} • {st.stream.group.name}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {pickLocalized(st.stream.subject, locale)} ({st.type === 'EXAM' ? 'Экзамен' : 'Зачёт'})
+                      {pickLocalized(st.stream.subject, locale)} (
+                      {st.type === 'EXAM' ? 'Экзамен' : 'Зачёт'})
                     </p>
                   </div>
                   <Badge
@@ -572,6 +731,7 @@ export default async function DashboardPage() {
                         ? 'default'
                         : 'secondary'
                     }
+                    className="whitespace-nowrap shrink-0"
                   >
                     {st.status === 'APPROVED'
                       ? 'Утверждена'
@@ -582,42 +742,47 @@ export default async function DashboardPage() {
                 </div>
               ))}
             </CardContent>
-          </Card>
+          </ClickableCard>
 
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Последние приказы по контингенту</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {recentOrders.map((o) => (
-                <div
-                  key={o.id}
-                  className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
-                >
-                  <div>
-                    <p className="font-bold text-slate-900">
-                      Приказ №{o.number} ({o.type})
-                    </p>
-                    <p className="text-xs text-slate-500 line-clamp-1">{o.reason}</p>
-                  </div>
-                  <span className="text-xs text-slate-500 shrink-0">
-                    {new Date(o.date).toLocaleDateString('ru-RU')}
-                  </span>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
+          <EventCalendarWidget
+            initialEvents={calendarEvents}
+            currentUserId={user.id}
+            canCreateGlobal
+          />
         </div>
+
+        <ClickableCard href="/orders" className="border-slate-200">
+          <CardHeader className="flex flex-row items-center justify-between pb-3">
+            <CardTitle className="text-base">Последние приказы по контингенту</CardTitle>
+            <span className="text-xs font-bold text-etec-600">Все приказы →</span>
+          </CardHeader>
+          <CardContent className="grid gap-2 md:grid-cols-2">
+            {recentOrders.map((o) => (
+              <div
+                key={o.id}
+                className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+              >
+                <div className="min-w-0 pr-2">
+                  <p className="font-bold text-slate-900">
+                    Приказ №{o.number} ({o.type})
+                  </p>
+                  <p className="text-xs text-slate-500 line-clamp-1">{o.reason}</p>
+                </div>
+                <span className="text-xs text-slate-500 shrink-0">
+                  {new Date(o.date).toLocaleDateString('ru-RU')}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </ClickableCard>
       </div>
     );
   }
 
-  // 4. DISPATCHER DASHBOARD (Strictly Schedule, Substitutions & Exam Session)
+  // 4. DISPATCHER DASHBOARD
   if (user.role === 'DISPATCHER') {
-    const [todaySlots, substitutions, draftSlots, upcomingExams] = await Promise.all([
-      prisma.schedule.count({
-        where: { dayOfWeek: todayDow, weekType: { in: ['ALL', parity] } },
-      }),
+    const [weekSlots, substitutions, draftSlots, upcomingExams] = await Promise.all([
+      prisma.schedule.count(),
       prisma.schedule.findMany({
         where: { substituteTeacherId: { not: null } },
         include: {
@@ -638,58 +803,65 @@ export default async function DashboardPage() {
     ]);
 
     return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <Badge variant="secondary" className="mb-2">
-              {dict.roles.DISPATCHER}
-            </Badge>
-            <h1 className="text-2xl font-extrabold text-slate-900">
-              Пульт диспетчера расписания
-            </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Неделя: <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong> •
-              Оперативные замены, аудиторный фонд и график экзаменов
-            </p>
-          </div>
-          <Link
-            href="/schedule"
-            className="rounded-xl bg-etec-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-etec-700"
-          >
-            Открыть конструктор расписания →
-          </Link>
-        </div>
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={`${dict.roles.DISPATCHER} • Неделя: ${parityLabel}`}
+          fullName={user.fullName}
+          actions={
+            <Link
+              href="/schedule"
+              className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700 transition"
+            >
+              Открыть конструктор расписания →
+            </Link>
+          }
+        />
+
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={canUseStaffNotifApi}
+        />
 
         <div className="grid gap-4 sm:grid-cols-3">
-          <Card className="border-slate-200">
+          <ClickableCard href="/schedule" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Пар в сетке сегодня</p>
-              <p className="text-3xl font-extrabold text-slate-900 mt-1">{todaySlots}</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Занятий в сетке недели</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">{weekSlots}</p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+          <ClickableCard href="/schedule" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Активных замен</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Активных замен</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-etec-600 mt-1">
                 {substitutions.length}
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+          <ClickableCard href="/schedule" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Черновиков на утверждении</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Черновиков на утверждении</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-amber-600 mt-1">{draftSlots}</p>
             </CardContent>
-          </Card>
+          </ClickableCard>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
+          <ClickableCard href="/schedule" className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <CalendarClock className="h-5 w-5 text-etec-600" />
                 Оформленные замены преподавателей
               </CardTitle>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
             </CardHeader>
             <CardContent className="space-y-2">
               {substitutions.length === 0 ? (
@@ -711,11 +883,12 @@ export default async function DashboardPage() {
                 ))
               )}
             </CardContent>
-          </Card>
+          </ClickableCard>
 
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
+          <ClickableCard href="/schedule" className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base">Ближайшие экзамены сессии</CardTitle>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
             </CardHeader>
             <CardContent className="space-y-2">
               {upcomingExams.length === 0 ? (
@@ -734,14 +907,14 @@ export default async function DashboardPage() {
                         {ex.examiner.fullName} • {ex.building}, ауд. {ex.room}
                       </p>
                     </div>
-                    <Badge variant="outline">
+                    <Badge variant="outline" className="whitespace-nowrap shrink-0">
                       {new Date(ex.examDate).toLocaleDateString('ru-RU')} {ex.startTime}
                     </Badge>
                   </div>
                 ))
               )}
             </CardContent>
-          </Card>
+          </ClickableCard>
         </div>
 
         <EventCalendarWidget
@@ -753,7 +926,7 @@ export default async function DashboardPage() {
     );
   }
 
-  // 5. REGISTRAR DASHBOARD (TSOO Queue, Contingent, Statements to Approve, Debt)
+  // 5. REGISTRAR DASHBOARD
   if (user.role === 'REGISTRAR') {
     const [studentCount, groupCount, openServices, submittedStatements, debtorsCount] =
       await Promise.all([
@@ -778,72 +951,80 @@ export default async function DashboardPage() {
       ]);
 
     return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <Badge variant="secondary" className="mb-2">
-              {dict.roles.REGISTRAR}
-            </Badge>
-            <h1 className="text-2xl font-extrabold text-slate-900">
-              Рабочий стол Офис-регистратора
-            </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              {user.fullName} • Контингент, ведомости Приказа №130, ЦОО и приказы
-            </p>
-          </div>
-          <Link
-            href="/registrar"
-            className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700"
-          >
-            Импорт контингента НОБД →
-          </Link>
-        </div>
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={`${dict.roles.REGISTRAR} • Неделя: ${parityLabel}`}
+          fullName={user.fullName}
+          actions={
+            <Link
+              href="/registrar"
+              className="rounded-xl bg-etec-600 px-4 py-2 text-xs font-bold text-white hover:bg-etec-700 transition"
+            >
+              Импорт контингента НОБД →
+            </Link>
+          }
+        />
+
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={canUseStaffNotifApi}
+        />
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="border-slate-200">
+          <ClickableCard href="/registrar" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Студентов / Групп</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Студентов / Групп</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-slate-900 mt-1">
                 {studentCount} <span className="text-base text-slate-400">/ {groupCount}</span>
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+          <ClickableCard href="/services" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Заявок ЦОО в работе</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Заявок ЦОО в работе</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-etec-600 mt-1">
                 {openServices.length}
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+          <ClickableCard href="/statements" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">Ведомостей на утверждение</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">Ведомостей на утверждение</p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-amber-600 mt-1">
                 {submittedStatements.length}
               </p>
             </CardContent>
-          </Card>
-          <Card className="border-slate-200">
+          </ClickableCard>
+          <ClickableCard href="/finance" className="border-slate-200">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold text-slate-500">
-                Должников &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
-              </p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-500">
+                  Должников &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+                </p>
+                <ChevronRight className="h-4 w-4 text-slate-300" />
+              </div>
               <p className="text-3xl font-extrabold text-red-600 mt-1">{debtorsCount}</p>
             </CardContent>
-          </Card>
+          </ClickableCard>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
+          <ClickableCard href="/services" className="border-slate-200">
             <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <Inbox className="h-5 w-5 text-etec-600" />
                 Очередь заявок ЦОО
               </CardTitle>
-              <Link href="/services" className="text-xs font-bold text-etec-600 hover:underline">
-                Обработать →
-              </Link>
+              <span className="text-xs font-bold text-etec-600 shrink-0">Обработать →</span>
             </CardHeader>
             <CardContent className="space-y-2">
               {openServices.length === 0 ? (
@@ -852,37 +1033,35 @@ export default async function DashboardPage() {
                 openServices.map((sr) => (
                   <div
                     key={sr.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 px-3 py-2 text-sm"
                   >
-                    <div>
-                      <p className="font-bold text-slate-900">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
                         {sr.requestNumber} • {sr.serviceName}
                       </p>
                       <p className="text-xs text-slate-500">
                         {sr.student.user.fullName} ({sr.student.group.name})
                       </p>
                     </div>
-                    <Badge variant={sr.status === 'NEW' ? 'default' : 'secondary'}>
+                    <Badge
+                      variant={sr.status === 'NEW' ? 'default' : 'secondary'}
+                      className="whitespace-nowrap shrink-0"
+                    >
                       {sr.status === 'NEW' ? 'Новая' : 'В работе'}
                     </Badge>
                   </div>
                 ))
               )}
             </CardContent>
-          </Card>
+          </ClickableCard>
 
-          <Card className="border-slate-200">
+          <ClickableCard href="/statements" className="border-slate-200">
             <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <FileSpreadsheet className="h-5 w-5 text-amber-600" />
                 Ведомости, сданные преподавателями
               </CardTitle>
-              <Link
-                href="/statements"
-                className="text-xs font-bold text-etec-600 hover:underline"
-              >
-                Открыть →
-              </Link>
+              <span className="text-xs font-bold text-etec-600 shrink-0">Открыть →</span>
             </CardHeader>
             <CardContent className="space-y-2">
               {submittedStatements.length === 0 ? (
@@ -891,22 +1070,22 @@ export default async function DashboardPage() {
                 submittedStatements.map((st) => (
                   <div
                     key={st.id}
-                    className="flex items-center justify-between rounded-xl border border-amber-100 bg-amber-50/40 px-3 py-2 text-sm"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-100 bg-amber-50/40 px-3 py-2 text-sm"
                   >
-                    <div>
-                      <p className="font-bold text-slate-900">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
                         {st.number} • {st.stream.group.name}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-500 truncate">
                         {pickLocalized(st.stream.subject, locale)}
                       </p>
                     </div>
-                    <Badge>На утверждении</Badge>
+                    <Badge className="whitespace-nowrap shrink-0">На утверждении</Badge>
                   </div>
                 ))
               )}
             </CardContent>
-          </Card>
+          </ClickableCard>
         </div>
 
         <EventCalendarWidget
@@ -918,19 +1097,17 @@ export default async function DashboardPage() {
     );
   }
 
-  // 6. TEACHER DASHBOARD (Today's classes, active statements, pending submissions)
+  // 6. TEACHER DASHBOARD (Full Weekly Classes, Pending Submissions, Calendar — Statements card removed!)
   if (user.role === 'TEACHER') {
-    const [todayClasses, pendingSubmissions, teacherStatements] = await Promise.all([
+    const [weekClasses, pendingSubmissions] = await Promise.all([
       prisma.schedule.findMany({
         where: {
-          dayOfWeek: todayDow,
-          weekType: { in: ['ALL', parity] },
           OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
         },
         include: {
           stream: { include: { subject: true, group: true } },
         },
-        orderBy: { pairNumber: 'asc' },
+        orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
       }),
       prisma.submission.findMany({
         where: { assignment: { createdBy: user.id }, score: null },
@@ -941,156 +1118,156 @@ export default async function DashboardPage() {
         orderBy: { submittedAt: 'desc' },
         take: 6,
       }),
-      prisma.gradeStatement.findMany({
-        where: { stream: { teacherId: user.id } },
-        include: { stream: { include: { subject: true, group: true } } },
-        orderBy: { updatedAt: 'desc' },
-        take: 5,
-      }),
     ]);
 
+    const groupedByDay = [1, 2, 3, 4, 5, 6]
+      .map((day) => ({
+        day,
+        label: DAY_NAMES[day],
+        items: weekClasses.filter((c) => c.dayOfWeek === day),
+      }))
+      .filter((d) => d.items.length > 0);
+
     return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <Badge variant="secondary" className="mb-2">
-            {dict.roles.TEACHER}
-          </Badge>
-          <h1 className="text-2xl font-extrabold text-slate-900">
-            Добро пожаловать, {user.fullName}
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Неделя: <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong> •
-            Сегодня пар: <strong>{todayClasses.length}</strong> • Работ на проверке:{' '}
-            <strong>{pendingSubmissions.length}</strong>
-          </p>
-        </div>
+      <div className="space-y-5">
+        <WelcomeHeader
+          roleLabel={`${dict.roles.TEACHER} • Неделя: ${parityLabel} • Пар на неделе: ${weekClasses.length}`}
+          fullName={user.fullName}
+        />
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
+        <NotificationsBanner
+          initialItems={bannerNotifications}
+          canUseStaffApi={canUseStaffNotifApi}
+        />
+
+        <div className="grid gap-6 lg:grid-cols-2 items-start">
+          {/* Weekly Schedule Card — clickable to /schedule */}
+          <ClickableCard href="/schedule" className="border-slate-200">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-base flex items-center gap-2">
-                <Clock className="h-5 w-5 text-etec-600" />
-                Мои пары на сегодня
+                <CalendarDays className="h-5 w-5 text-etec-600" />
+                Мои пары на неделю
               </CardTitle>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-etec-600">
+                Расписание
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
             </CardHeader>
-            <CardContent className="space-y-2">
-              {todayClasses.length === 0 ? (
-                <p className="text-sm text-slate-500">На сегодня занятий нет.</p>
+            <CardContent className="space-y-4">
+              {groupedByDay.length === 0 ? (
+                <p className="text-sm text-slate-500">Занятий на эту неделю не назначено.</p>
               ) : (
-                todayClasses.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900">
-                        {c.pairNumber} пара ({c.startTime}–{c.endTime}) •{' '}
-                        {pickLocalized(c.stream.subject, locale)}
+                groupedByDay.map((group) => (
+                  <div key={group.day} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        {group.label}
+                        {group.day === todayDow && (
+                          <span className="ml-2 rounded-full bg-etec-50 px-2 py-0.5 text-[10px] font-bold text-etec-700 normal-case tracking-normal">
+                            Сегодня
+                          </span>
+                        )}
                       </p>
-                      <p className="text-xs text-slate-500">
-                        Группа {c.stream.group.name} • {c.building}, ауд. {c.room}
-                      </p>
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {group.items.length}{' '}
+                        {group.items.length === 1 ? 'пара' : group.items.length < 5 ? 'пары' : 'пар'}
+                      </span>
                     </div>
-                    <Link
-                      href={`/journal?streamId=${c.streamId}`}
-                      className="text-xs font-bold text-etec-600 hover:underline shrink-0"
+                    <div className="space-y-2">
+                      {group.items.map((c) => (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/50 px-3 py-2.5 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-900">
+                                {c.pairNumber} пара ({c.startTime}–{c.endTime})
+                              </span>
+                              {c.weekType !== 'ALL' && (
+                                <Badge variant="outline" className="text-[10px] py-0">
+                                  {c.weekType === 'NUMERATOR' ? 'Числ.' : 'Знам.'}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="font-semibold text-slate-800 truncate mt-0.5">
+                              {pickLocalized(c.stream.subject, locale)}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Группа {c.stream.group.name} • {c.building}, ауд. {c.room}
+                            </p>
+                          </div>
+                          <Link
+                            href={`/journal?streamId=${c.streamId}`}
+                            className="text-xs font-bold text-etec-600 hover:underline shrink-0 whitespace-nowrap"
+                          >
+                            Журнал →
+                          </Link>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </ClickableCard>
+
+          <div className="space-y-6">
+            {/* Pending Submissions — clickable to /assignments */}
+            <ClickableCard href="/assignments" className="border-slate-200">
+              <CardHeader className="flex flex-row items-center justify-between pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  Сданные работы на проверке
+                </CardTitle>
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-etec-600">
+                  Задания
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {pendingSubmissions.length === 0 ? (
+                  <p className="text-sm text-slate-500">Все сданные работы проверены.</p>
+                ) : (
+                  pendingSubmissions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 px-3 py-2 text-sm"
                     >
-                      Журнал →
-                    </Link>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                Сданные работы на проверке
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {pendingSubmissions.length === 0 ? (
-                <p className="text-sm text-slate-500">Все сданные работы проверены.</p>
-              ) : (
-                pendingSubmissions.map((sub) => (
-                  <div
-                    key={sub.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900">{sub.assignment.title}</p>
-                      <p className="text-xs text-slate-500">
-                        {sub.student.user.fullName} ({sub.student.group.name})
-                      </p>
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 truncate">
+                          {sub.assignment.title}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {sub.student.user.fullName} ({sub.student.group.name})
+                        </p>
+                      </div>
+                      <Link
+                        href="/assignments"
+                        className="text-xs font-bold text-etec-600 hover:underline shrink-0"
+                      >
+                        Оценить →
+                      </Link>
                     </div>
-                    <Link
-                      href="/assignments"
-                      className="text-xs font-bold text-etec-600 hover:underline shrink-0"
-                    >
-                      Оценить →
-                    </Link>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-        </div>
+                  ))
+                )}
+              </CardContent>
+            </ClickableCard>
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Мои ведомости Приказа №130</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {teacherStatements.length === 0 ? (
-                <p className="text-sm text-slate-500">Открытых ведомостей пока нет.</p>
-              ) : (
-                teacherStatements.map((st) => (
-                  <div
-                    key={st.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900">
-                        {st.number} • {st.stream.group.name}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {pickLocalized(st.stream.subject, locale)}
-                      </p>
-                    </div>
-                    <Badge variant={st.status === 'APPROVED' ? 'success' : 'secondary'}>
-                      {st.status}
-                    </Badge>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-
-          <EventCalendarWidget
-            initialEvents={calendarEvents}
-            currentUserId={user.id}
-            canCreateGlobal={false}
-          />
+            <EventCalendarWidget
+              initialEvents={calendarEvents}
+              currentUserId={user.id}
+              canCreateGlobal={false}
+            />
+          </div>
         </div>
       </div>
     );
   }
 
-  // 7. DEPT_HEAD / CURATOR / ADMIN OPERATIONAL DASHBOARD (zero duplicate menu tiles!)
-  const [
-    studentCount,
-    pendingUnlocks,
-    draftSchedules,
-    debtorsCount,
-    unlockList,
-    announcements,
-  ] = await Promise.all([
-    prisma.student.count({ where: { status: 'ACTIVE' } }),
-    prisma.gradeUnlockRequest.count({ where: { status: 'PENDING' } }),
-    prisma.schedule.count({ where: { status: 'DRAFT' } }),
+  // 7. DEPT_HEAD / CURATOR / ADMIN OPERATIONAL DASHBOARD
+  // (3 crossed-out redundant KPI cards removed; only Debtors > 100k kept + clickable cards)
+  const [debtorsCount, unlockList, announcements] = await Promise.all([
     prisma.student.count({ where: { tuitionDebt: { gt: debtThreshold } } }),
     prisma.gradeUnlockRequest.findMany({
       where: { status: 'PENDING' },
@@ -1113,75 +1290,54 @@ export default async function DashboardPage() {
   ]);
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <Badge variant="secondary" className="mb-2">
-          {dict.roles[user.role]}
-        </Badge>
-        <h1 className="text-2xl font-extrabold text-slate-900">
-          Добро пожаловать, {user.fullName}
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          {dict.brand.collegeFull} • Текущая неделя:{' '}
-          <strong>{parity === 'NUMERATOR' ? 'Числитель' : 'Знаменатель'}</strong>
-        </p>
-      </div>
+    <div className="space-y-5">
+      <WelcomeHeader
+        roleLabel={`${dict.roles[user.role]} • Неделя: ${parityLabel}`}
+        fullName={user.fullName}
+      />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="border-slate-200">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Активный контингент</p>
-              <p className="text-3xl font-extrabold text-slate-900 mt-1">{studentCount}</p>
+      <NotificationsBanner
+        initialItems={bannerNotifications}
+        canUseStaffApi={canUseStaffNotifApi}
+      />
+
+      {/* Single clean clickable Debtors alert card (removed the 3 crossed-out KPI tiles) */}
+      <ClickableCard href="/finance" className="border-slate-200">
+        <CardContent className="p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-red-600 ring-1 ring-red-100">
+              <Wallet className="h-5 w-5" />
             </div>
-            <Users className="h-7 w-7 text-slate-300" />
-          </CardContent>
-        </Card>
-        <Card className="border-slate-200">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Заявки Grade-Lock</p>
-              <p className="text-3xl font-extrabold text-amber-600 mt-1">{pendingUnlocks}</p>
-            </div>
-            <LockOpen className="h-7 w-7 text-amber-300" />
-          </CardContent>
-        </Card>
-        <Card className="border-slate-200">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Черновики расписания</p>
-              <p className="text-3xl font-extrabold text-etec-600 mt-1">{draftSchedules}</p>
-            </div>
-            <ShieldCheck className="h-7 w-7 text-etec-300" />
-          </CardContent>
-        </Card>
-        <Card className="border-slate-200">
-          <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-slate-500">
-                Должники &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+                Должники по оплате &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
               </p>
-              <p className="text-3xl font-extrabold text-red-600 mt-1">{debtorsCount}</p>
+              <p className="text-2xl font-extrabold text-red-600 leading-tight mt-0.5">
+                {debtorsCount}{' '}
+                <span className="text-xs font-semibold text-slate-500">
+                  {debtorsCount === 1 ? 'студент' : 'студентов'}
+                </span>
+              </p>
             </div>
-            <Wallet className="h-7 w-7 text-red-300" />
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-etec-600 shrink-0">
+            Открыть финансы
+            <ChevronRight className="h-4 w-4" />
+          </span>
+        </CardContent>
+      </ClickableCard>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="border-slate-200">
+        <ClickableCard href="/unlock-requests" className="border-slate-200">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <LockOpen className="h-5 w-5 text-amber-600" />
               Заявки Grade-Lock на рассмотрении
             </CardTitle>
             {['DEPT_HEAD', 'ADMIN'].includes(user.role) && (
-              <Link
-                href="/unlock-requests"
-                className="text-xs font-bold text-etec-600 hover:underline"
-              >
+              <span className="text-xs font-bold text-etec-600 shrink-0">
                 Рассмотреть →
-              </Link>
+              </span>
             )}
           </CardHeader>
           <CardContent className="space-y-2">
@@ -1204,7 +1360,7 @@ export default async function DashboardPage() {
               ))
             )}
           </CardContent>
-        </Card>
+        </ClickableCard>
 
         <EventCalendarWidget
           initialEvents={calendarEvents}
@@ -1213,12 +1369,16 @@ export default async function DashboardPage() {
         />
       </div>
 
-      <Card className="border-slate-200">
-        <CardHeader className="pb-3">
+      <ClickableCard href="/mail" className="border-slate-200">
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Award className="h-5 w-5 text-etec-600" />
             Объявления колледжа
           </CardTitle>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-etec-600">
+            Все объявления
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
         </CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-2">
           {announcements.map((a) => (
@@ -1231,7 +1391,7 @@ export default async function DashboardPage() {
             </div>
           ))}
         </CardContent>
-      </Card>
+      </ClickableCard>
     </div>
   );
 }

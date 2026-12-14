@@ -922,10 +922,20 @@ async function main() {
       { studentId: is21Students[1].id, streamId: streamWeb.id, date: sixHoursAgo, weekNumber: 7, gradeType: 'PK1', score: 72, attendance: 'PRESENT', isLocked: false },
       { studentId: is21Students[1].id, streamId: streamWeb.id, date: sixHoursAgo, weekNumber: 15, gradeType: 'PK2', score: 78, attendance: 'PRESENT', isLocked: false },
 
-      // Student 3 (Sanzhar) - Low RD < 50 demo (not admitted)
+      // Student 3 (Sanzhar) - Low RD < 50 + Failed Exam demo
       { studentId: is21Students[2].id, streamId: streamWeb.id, date: fourDaysAgo, weekNumber: 1, gradeType: 'CURRENT', score: 40, attendance: 'PRESENT', isLocked: true },
       { studentId: is21Students[2].id, streamId: streamWeb.id, date: sixHoursAgo, weekNumber: 7, gradeType: 'PK1', score: 42, attendance: 'PRESENT', isLocked: false },
       { studentId: is21Students[2].id, streamId: streamWeb.id, date: sixHoursAgo, weekNumber: 15, gradeType: 'PK2', score: 48, attendance: 'PRESENT', isLocked: false },
+      { studentId: is21Students[2].id, streamId: streamWeb.id, date: sixHoursAgo, weekNumber: 16, gradeType: 'EXAM', score: 38, attendance: 'PRESENT', isLocked: false },
+
+      // Student 4 (Tomiris) - Failed PK2 in Networks demo
+      { studentId: is21Students[3].id, streamId: streamNetworks.id, date: sixHoursAgo, weekNumber: 7, gradeType: 'PK1', score: 62, attendance: 'PRESENT', isLocked: false },
+      { studentId: is21Students[3].id, streamId: streamNetworks.id, date: sixHoursAgo, weekNumber: 15, gradeType: 'PK2', score: 44, attendance: 'PRESENT', isLocked: false },
+
+      // Student 6 (Dinara, УА-21-А) - Failed Exam in IFRS Accounting demo
+      { studentId: createdStudents[5].student.id, streamId: streamEcon.id, date: sixHoursAgo, weekNumber: 7, gradeType: 'PK1', score: 58, attendance: 'PRESENT', isLocked: false },
+      { studentId: createdStudents[5].student.id, streamId: streamEcon.id, date: sixHoursAgo, weekNumber: 15, gradeType: 'PK2', score: 54, attendance: 'PRESENT', isLocked: false },
+      { studentId: createdStudents[5].student.id, streamId: streamEcon.id, date: sixHoursAgo, weekNumber: 16, gradeType: 'EXAM', score: 36, attendance: 'PRESENT', isLocked: false },
 
       // Student 1 - Algorithms
       { studentId: is21Students[0].id, streamId: streamAlgoSub1.id, date: fourDaysAgo, weekNumber: 1, gradeType: 'CURRENT', score: 88, attendance: 'PRESENT', isLocked: true },
@@ -1214,7 +1224,7 @@ async function main() {
   const sampleCreditRows = [
     { studentId: is21Students[0].id, ro1: 95, ro2: 92, ro3: 94, ro4: 96, ro5: 93, avg: 94, credit: 95, final: 95, letter: 'A', gpa: 4.0, trad: 'Отлично' },
     { studentId: is21Students[1].id, ro1: 80, ro2: 84, ro3: 78, ro4: 82, ro5: 81, avg: 81, credit: 82, final: 82, letter: 'B', gpa: 3.0, trad: 'Хорошо' },
-    { studentId: is21Students[2].id, ro1: 65, ro2: 60, ro3: 62, ro4: 64, ro5: 64, avg: 63, credit: 62, final: 62, letter: 'C-', gpa: 1.67, trad: 'Удовлетворительно' },
+    { studentId: is21Students[2].id, ro1: 65, ro2: 60, ro3: 42, ro4: 64, ro5: 64, avg: 59, credit: 46, final: 46, letter: 'F', gpa: 0.0, trad: 'Неудовлетворительно' },
     { studentId: is21Students[3].id, ro1: 88, ro2: 85, ro3: 84, ro4: 87, ro5: 86, avg: 86, credit: 86, final: 86, letter: 'B+', gpa: 3.33, trad: 'Хорошо' },
   ];
   for (const r of sampleCreditRows) {
@@ -1243,7 +1253,7 @@ async function main() {
     data: [
       {
         streamId: streamWeb.id,
-        examDate: new Date(now.getTime() + 14 * 24 * 3600 * 1000),
+        examDate: new Date(now.getTime() + 6 * 24 * 3600 * 1000),
         startTime: '09:00',
         endTime: '12:00',
         building: 'Главный корпус',
@@ -1255,7 +1265,7 @@ async function main() {
       },
       {
         streamId: streamNetworks.id,
-        examDate: new Date(now.getTime() + 17 * 24 * 3600 * 1000),
+        examDate: new Date(now.getTime() + 9 * 24 * 3600 * 1000),
         startTime: '10:00',
         endTime: '12:00',
         building: 'Корпус Б',

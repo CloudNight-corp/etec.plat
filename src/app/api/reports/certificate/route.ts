@@ -1,8 +1,16 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
+import QRCode from 'qrcode';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { generateEnrollmentCertPdf } from '@/lib/reports';
+
+const PURPOSE_LABELS: Record<'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL', string> = {
+  PSC: 'для предъявления в НАО «Государственная корпорация «Правительство для граждан» (ЦОН)',
+  MILITARY: 'для предъявления в местные органы военного управления (военкомат)',
+  SOCIAL: 'для предъявления в органы социальной защиты населения',
+  GENERAL: 'для предъявления по месту требования',
+};
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -13,6 +21,8 @@ export async function GET(req: Request) {
   const purpose = (['PSC', 'MILITARY', 'SOCIAL', 'GENERAL'].includes(rawPurpose)
     ? rawPurpose
     : 'PSC') as 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
+  const format = searchParams.get('format') || 'pdf';
+  const isPreview = searchParams.get('preview') === '1' || format === 'preview';
 
   let studentId = searchParams.get('studentId') || '';
   if (user.role === 'STUDENT' && user.studentProfile) {
@@ -37,29 +47,60 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Студент не найден' }, { status: 404 });
   }
 
-  const code = `CERT-${new Date().getFullYear()}-${crypto
-    .randomBytes(4)
-    .toString('hex')
-    .toUpperCase()}`;
-  const appUrl = process.env.APP_URL || 'http://localhost:3000';
+  const code = isPreview
+    ? `CERT-${new Date().getFullYear()}-PREVIEW`
+    : `CERT-${new Date().getFullYear()}-${crypto
+        .randomBytes(4)
+        .toString('hex')
+        .toUpperCase()}`;
+  const appUrl = process.env.APP_URL || 'https://etec-platonus-kappa.vercel.app';
   const verifyUrl = `${appUrl}/verify/${code}`;
+  const issuedAt = new Date();
 
-  await prisma.documentVerification.create({
-    data: {
-      code,
-      docType: 'ENROLLMENT_CERT',
-      studentId: student.id,
-      issuedBy: user.id,
-      locale: 'ru',
-      payloadJson: {
+  if (format === 'preview') {
+    const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 160, margin: 1 });
+    return NextResponse.json({
+      preview: {
+        verificationCode: code,
+        verifyUrl,
+        qrDataUrl,
         purpose,
+        purposeText: PURPOSE_LABELS[purpose],
+        studentId: student.id,
         studentName: student.user.fullName,
         iin: student.user.iin,
-        groupName: student.group.name,
         course: student.course,
+        groupName: student.group.name,
+        specialtyCode: student.specialty.code,
+        specialtyNameRu: student.specialty.nameRu,
+        specialtyNameKk: student.specialty.nameKk,
+        fundingType: student.fundingType,
+        admissionYear: student.admissionYear,
+        issuedAt: issuedAt.toISOString(),
+        pdfPreviewUrl: `/api/reports/certificate?studentId=${student.id}&purpose=${purpose}&preview=1`,
+        pdfDownloadUrl: `/api/reports/certificate?studentId=${student.id}&purpose=${purpose}`,
       },
-    },
-  });
+    });
+  }
+
+  if (!isPreview) {
+    await prisma.documentVerification.create({
+      data: {
+        code,
+        docType: 'ENROLLMENT_CERT',
+        studentId: student.id,
+        issuedBy: user.id,
+        locale: 'ru',
+        payloadJson: {
+          purpose,
+          studentName: student.user.fullName,
+          iin: student.user.iin,
+          groupName: student.group.name,
+          course: student.course,
+        },
+      },
+    });
+  }
 
   const pdfBuffer = await generateEnrollmentCertPdf({
     verificationCode: code,
@@ -73,7 +114,7 @@ export async function GET(req: Request) {
     specialtyName: student.specialty.nameRu,
     fundingType: student.fundingType,
     admissionYear: student.admissionYear,
-    issuedAt: new Date(),
+    issuedAt,
   });
 
   return new NextResponse(new Uint8Array(pdfBuffer), {

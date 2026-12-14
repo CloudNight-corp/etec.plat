@@ -56,39 +56,62 @@ export default function AcademicCalendarPage() {
                 </td>
               </tr>
             ) : (
-              items.map((ev) => (
-                <tr key={ev.id}>
-                  <td className="p-3">
-                    <p className="font-bold text-slate-900">{ev.title}</p>
-                    {ev.description && (
-                      <p className="text-xs text-slate-500 mt-0.5">{ev.description}</p>
-                    )}
-                  </td>
-                  <td className="p-3 text-center">
-                    <Badge
-                      variant={
-                        ev.eventType === 'EXAM'
-                          ? 'destructive'
+              items.map((ev) => {
+                const nowTs = Date.now();
+                const startTs = new Date(ev.startDate).getTime();
+                const endTs = ev.endDate
+                  ? new Date(ev.endDate).getTime() + 24 * 3600 * 1000
+                  : startTs + 24 * 3600 * 1000;
+                const isActive = startTs <= nowTs && endTs >= nowTs;
+                const isSoon = startTs > nowTs && startTs <= nowTs + 14 * 24 * 3600 * 1000;
+                const urgent = ev.eventType === 'EXAM' || ev.eventType === 'PK';
+                return (
+                  <tr key={ev.id} className={isActive || isSoon ? 'bg-amber-50/30' : ''}>
+                    <td className="p-3">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {(isActive || isSoon) && (
+                          <span
+                            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+                              urgent
+                                ? 'bg-red-500/15 text-red-600 ring-1 ring-red-400/50'
+                                : 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-400/50'
+                            }`}
+                          >
+                            ! {isActive ? 'Идёт сейчас' : 'Скоро'}
+                          </span>
+                        )}
+                        <p className="font-bold text-slate-900">{ev.title}</p>
+                      </div>
+                      {ev.description && (
+                        <p className="text-xs text-slate-500 mt-0.5">{ev.description}</p>
+                      )}
+                    </td>
+                    <td className="p-3 text-center">
+                      <Badge
+                        variant={
+                          ev.eventType === 'EXAM'
+                            ? 'destructive'
+                            : ev.eventType === 'PK'
+                            ? 'default'
+                            : 'secondary'
+                        }
+                      >
+                        {ev.eventType === 'EXAM'
+                          ? 'Сессия'
                           : ev.eventType === 'PK'
-                          ? 'default'
-                          : 'secondary'
-                      }
-                    >
-                      {ev.eventType === 'EXAM'
-                        ? 'Сессия'
-                        : ev.eventType === 'PK'
-                        ? 'Рубеж. контроль'
-                        : 'Учебный период'}
-                    </Badge>
-                  </td>
-                  <td className="p-3 text-center font-semibold text-xs">
-                    {new Date(ev.startDate).toLocaleDateString('ru-RU')}
-                  </td>
-                  <td className="p-3 text-center font-semibold text-xs">
-                    {ev.endDate ? new Date(ev.endDate).toLocaleDateString('ru-RU') : '—'}
-                  </td>
-                </tr>
-              ))
+                          ? 'Рубеж. контроль'
+                          : 'Учебный период'}
+                      </Badge>
+                    </td>
+                    <td className="p-3 text-center font-semibold text-xs">
+                      {new Date(ev.startDate).toLocaleDateString('ru-RU')}
+                    </td>
+                    <td className="p-3 text-center font-semibold text-xs">
+                      {ev.endDate ? new Date(ev.endDate).toLocaleDateString('ru-RU') : '—'}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

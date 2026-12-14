@@ -3,6 +3,7 @@ import { AppShell } from '@/components/app-shell';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
 import { getDictionary } from '@/lib/i18n';
 import { prisma } from '@/lib/prisma';
+import { getSidebarAlertsForUser } from '@/lib/sidebar-alerts';
 
 export default async function PortalLayout({
   children,
@@ -17,19 +18,22 @@ export default async function PortalLayout({
   const locale = await getRequestLocale(user.preferredLocale);
   const dict = getDictionary(locale);
 
-  const unreadMailCount = await prisma.mailMessage.count({
-    where: {
-      status: 'SENT',
-      isRead: false,
-      OR: [
-        { recipientId: user.id },
-        { recipientRole: user.role },
-        ...(user.studentProfile
-          ? [{ recipientGroupId: user.studentProfile.groupId }]
-          : []),
-      ],
-    },
-  });
+  const [unreadMailCount, sidebarAlerts] = await Promise.all([
+    prisma.mailMessage.count({
+      where: {
+        status: 'SENT',
+        isRead: false,
+        OR: [
+          { recipientId: user.id },
+          { recipientRole: user.role },
+          ...(user.studentProfile
+            ? [{ recipientGroupId: user.studentProfile.groupId }]
+            : []),
+        ],
+      },
+    }),
+    getSidebarAlertsForUser(user),
+  ]);
 
   return (
     <AppShell
@@ -42,6 +46,7 @@ export default async function PortalLayout({
         login: user.login,
       }}
       unreadMailCount={unreadMailCount}
+      sidebarAlerts={sidebarAlerts}
       locale={locale}
       dict={dict}
     >

@@ -94,6 +94,7 @@ const updateServiceSchema = z.object({
   status: z.enum(['NEW', 'IN_PROGRESS', 'READY', 'REJECTED']),
   resultNote: z.string().optional(),
   attachAutoDoc: z.enum(['CERTIFICATE', 'TRANSCRIPT', 'NONE']).optional(),
+  purpose: z.enum(['PSC', 'MILITARY', 'SOCIAL', 'GENERAL']).optional(),
 });
 
 export async function PATCH(req: Request) {
@@ -114,7 +115,8 @@ export async function PATCH(req: Request) {
     let resultFileName = existing.resultFileName;
 
     if (parsed.attachAutoDoc === 'CERTIFICATE') {
-      resultFileKey = `/api/reports/certificate?studentId=${existing.studentId}&locale=ru`;
+      const purposeParam = parsed.purpose || 'PSC';
+      resultFileKey = `/api/reports/certificate?studentId=${existing.studentId}&purpose=${purposeParam}`;
       resultFileName = `Справка_с_места_учёбы_${existing.requestNumber}.pdf`;
     } else if (parsed.attachAutoDoc === 'TRANSCRIPT') {
       resultFileKey = `/api/reports/transcript?studentId=${existing.studentId}&locale=ru`;
