@@ -1,6 +1,12 @@
+import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { parseNobdCsv } from '../excel-import';
-import { evaluateStudentSummary } from '../statements-export';
+import {
+  evaluateStudentSummary,
+  generateGroupSummaryXlsx,
+  generateOrder130CreditXlsx,
+  generateOrder130ExamXlsx,
+} from '../statements-export';
 
 describe('evaluateStudentSummary (scholarship & debt rules)', () => {
   it('assigns ENHANCED scholarship (green) when grant student has all 5s (>=90)', () => {
@@ -136,5 +142,122 @@ describe('parseNobdCsv (UTF-16LE TAB-delimited NOBD export)', () => {
     expect(parsed[1].tuitionFee).toBe(500000);
     expect(parsed[1].studyLanguage).toBe('kk');
     expect(parsed[1].errors).toHaveLength(0);
+  });
+});
+
+describe('Order #130 & Group Summary Excel templates', () => {
+  it('generates Credit, Exam, and Summary workbooks matching exact official layouts', async () => {
+    const creditBuf = await generateOrder130CreditXlsx({
+      number: 'ВЗ-2026-001',
+      academicYear: '2026-2027',
+      subjectCode: 'ПМ 04',
+      subjectName: 'Разработка Web-приложений',
+      course: 2,
+      semester: 1,
+      groupName: 'ИС-21-А',
+      specialtyText: '06130100 Программное обеспечение',
+      teacherName: 'Сулейменова Дана Аскаровна',
+      examDate: new Date('2026-12-18'),
+      rows: [
+        {
+          index: 1,
+          fullName: 'Алибеков Арман Даниярович',
+          ro1: 95,
+          ro2: 92,
+          ro3: 94,
+          ro4: 96,
+          ro5: 93,
+          roAvg: 94,
+          creditScore: 95,
+          finalScore: 94.4,
+          letter: 'A-',
+          gpa: 3.67,
+          traditional: 'Отлично',
+        },
+      ],
+    });
+    const wbCredit = new ExcelJS.Workbook();
+    await wbCredit.xlsx.load(creditBuf as unknown as ArrayBuffer);
+    const wsC = wbCredit.getWorksheet('Лист1');
+    expect(wsC).toBeDefined();
+    expect(String(wsC?.getCell('A5').value)).toContain('Аралық бағалау ведомосы');
+    expect(wsC?.getCell('B17').value).toBe('Алибеков Арман Даниярович');
+    expect(wsC?.getCell('D17').value).toBe(95);
+
+    const examBuf = await generateOrder130ExamXlsx({
+      number: 'ВЭ-2026-001',
+      subjectCode: 'ПМ 04',
+      subjectName: 'Разработка Web-приложений',
+      course: 2,
+      semester: 1,
+      groupName: 'ИС-21-А',
+      specialtyText: '06130100 Программное обеспечение',
+      qualificationText: 'Техник-программист',
+      examinerName: 'Сулейменова Дана Аскаровна',
+      examDate: new Date('2026-12-22'),
+      rows: [
+        {
+          index: 1,
+          fullName: 'Алибеков Арман Даниярович',
+          admissionRating: 94,
+          ticketNumber: 'Б-04',
+          writtenScore: 96,
+          oralScore: 95,
+          examTotalScore: 95.5,
+          finalScore: 94.6,
+          letter: 'A-',
+          gpa: 3.67,
+        },
+      ],
+    });
+    const wbExam = new ExcelJS.Workbook();
+    await wbExam.xlsx.load(examBuf as unknown as ArrayBuffer);
+    const wsE = wbExam.getWorksheet('Лист1');
+    expect(wsE).toBeDefined();
+    expect(String(wsE?.getCell('E1').value)).toContain('№ 130');
+    expect(wsE?.getCell('E16').value).toBe('Алибеков Арман Даниярович');
+    expect(wsE?.getCell('D16').value).toBe('Б-04');
+
+    const summaryBuf = await generateGroupSummaryXlsx({
+      academicYear: '2026-2027',
+      groupName: 'ИС-21-А',
+      course: 2,
+      semester: 1,
+      periodLabel: 'За 1 учебный год',
+      subjects: [
+        {
+          streamId: 's1',
+          subjectCode: 'ПМ 04',
+          subjectName: 'Разработка Web-приложений',
+          hoursTotal: 150,
+          controlFormLabel: 'Экзамен',
+        },
+      ],
+      students: [
+        {
+          index: 1,
+          studentId: 'st1',
+          fullName: 'Алибеков Арман Даниярович',
+          fundingType: 'STATE_GRANT',
+          fundingSource: 'MB',
+          tuitionDebt: 0,
+          scoresByStream: { s1: { score: 95, letter: 'A', trad5: 5 } },
+          evaluation: evaluateStudentSummary({
+            fundingType: 'STATE_GRANT',
+            tuitionDebt: 0,
+            debtThreshold: 100000,
+            scores: [95],
+          }),
+        },
+      ],
+    });
+    const wbSum = new ExcelJS.Workbook();
+    await wbSum.xlsx.load(summaryBuf as unknown as ArrayBuffer);
+    const wsS = wbSum.getWorksheet('Лист1');
+    expect(wsS).toBeDefined();
+    expect(wsS?.getCell('A1').value).toBe('СВОДНАЯ ВЕДОМОСТЬ');
+    expect(wsS?.getCell('B10').value).toBe('Алибеков Арман Даниярович');
+    expect(wsS?.getCell('C10').value).toBe(95);
+    expect(wsS?.getCell('D10').value).toBe(5);
   });
 });

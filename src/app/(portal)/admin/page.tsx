@@ -183,10 +183,11 @@ export default function AdminPage() {
                 onChange={(e) => setRole(e.target.value)}
                 className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
               >
-                <option value="TEACHER">TEACHER (Преподаватель)</option>
-                <option value="CURATOR">CURATOR (Куратор)</option>
+                <option value="TEACHER">TEACHER (Преподаватель / Куратор)</option>
                 <option value="DEPT_HEAD">DEPT_HEAD (Зав. отделением)</option>
                 <option value="REGISTRAR">REGISTRAR (Офис-регистратор)</option>
+                <option value="DISPATCHER">DISPATCHER (Диспетчер расписания)</option>
+                <option value="DIRECTOR">DIRECTOR (Директор колледжа)</option>
                 <option value="PARENT">PARENT (Родитель)</option>
                 <option value="ADMIN">ADMIN (Суперадмин)</option>
               </select>

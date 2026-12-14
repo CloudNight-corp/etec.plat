@@ -147,9 +147,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     group: 'statements',
     labelKey: 'statements',
     shortLabel: () => 'Ведомости',
-    description: 'Экзаменационная и зачётная (ОН 1–5) ведомости Приказа №130, Сводная ведомость со стипендиями и долгами',
+    description: 'Зачётная (ОН 1–5) и экзаменационная ведомости Приказа №130, Сводная ведомость со стипендиями и запросом доступа',
     icon: 'FileSpreadsheet',
-    roles: ['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'CURATOR', 'ADMIN'],
+    roles: ['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'CURATOR', 'STUDENT', 'ADMIN'],
   },
   {
     href: '/finance',
@@ -158,7 +158,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Оплата',
     description: 'Баланс обучения, поступления, контроль задолженности > 100 000 ₸ и стипендии',
     icon: 'Wallet',
-    roles: ['STUDENT', 'PARENT', 'REGISTRAR', 'DIRECTOR', 'CURATOR', 'ADMIN'],
+    roles: ['STUDENT', 'PARENT', 'REGISTRAR', 'DIRECTOR', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/academic-debts',
@@ -167,7 +167,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Долги',
     description: 'Реестр академических задолженностей: несданные экзамены, РК1/РК2, недопуски и зачёты',
     icon: 'AlertTriangle',
-    roles: ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'CURATOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/transcript',
@@ -223,9 +223,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/curator',
     group: 'contingent',
     labelKey: 'curatorPanel',
-    description: 'Мониторинг курируемых групп, пропуски, академические и финансовые риски',
+    description: 'Мониторинг курируемых и учебных групп, пропуски, контакты родителей и объявления',
     icon: 'Users',
-    roles: ['CURATOR', 'DEPT_HEAD', 'ADMIN'],
+    roles: ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'],
   },
 
   // Services & Materials

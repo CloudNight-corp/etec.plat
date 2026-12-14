@@ -6,27 +6,102 @@ import {
   evaluateStudentSummary,
   generateGroupSummaryXlsx,
   scoreToTraditionalNumeric,
+  SUMMARY_PERIOD_LABELS,
+  SummaryPeriod,
 } from '@/lib/statements-export';
+
+const VALID_PERIODS: SummaryPeriod[] = [
+  'SEM1',
+  'SEM2',
+  'YEAR_1',
+  'YEARS_3',
+  'YEARS_4',
+  'ALL',
+];
+
+function parsePeriod(rawPeriod: string | null, rawSemester: string | null): SummaryPeriod {
+  if (rawPeriod && VALID_PERIODS.includes(rawPeriod as SummaryPeriod)) {
+    return rawPeriod as SummaryPeriod;
+  }
+  if (rawSemester === '2') return 'SEM2';
+  return 'SEM1';
+}
+
+function parseRequestMeta(comment: string | null): { period?: string; groupId?: string } {
+  if (!comment) return {};
+  try {
+    return JSON.parse(comment) as { period?: string; groupId?: string };
+  } catch {
+    return {};
+  }
+}
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (
-    !['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'CURATOR', 'ADMIN'].includes(
-      user.role
-    )
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
 
   const { searchParams } = new URL(req.url);
-  const groupId = searchParams.get('groupId');
-  const semester = Number(searchParams.get('semester') || 1);
+  let groupId = searchParams.get('groupId') || '';
+  const rawSemester = searchParams.get('semester');
+  const period = parsePeriod(searchParams.get('period'), rawSemester);
+  const semester = period === 'SEM2' ? 2 : 1;
   const format = searchParams.get('format') || 'json';
+
+  const isStaff = [
+    'TEACHER',
+    'REGISTRAR',
+    'DEPT_HEAD',
+    'DIRECTOR',
+    'CURATOR',
+    'ADMIN',
+  ].includes(user.role);
+
+  // Students MUST have Registrar-approved access request for Summary Statement!
+  if (user.role === 'STUDENT') {
+    if (!user.studentProfile) {
+      return NextResponse.json({ error: 'Профиль обучающегося не найден' }, { status: 403 });
+    }
+    groupId = user.studentProfile.groupId;
+
+    const approvedRequests = await prisma.serviceRequest.findMany({
+      where: {
+        studentId: user.studentProfile.id,
+        category: 'SUMMARY_ACCESS',
+        status: 'READY',
+      },
+    });
+
+    const hasApprovedAccess = approvedRequests.some((reqItem) => {
+      const meta = parseRequestMeta(reqItem.comment);
+      return meta.period === period || meta.period === 'ALL';
+    });
+
+    if (!hasApprovedAccess) {
+      return NextResponse.json(
+        {
+          error:
+            'Доступ к сводной ведомости закрыт. Отправьте запрос Офис-регистратору и дождитесь одобрения.',
+          code: 'ACCESS_APPROVAL_REQUIRED',
+        },
+        { status: 403 }
+      );
+    }
+  } else if (!isStaff) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
 
   if (!groupId) {
     return NextResponse.json({ error: 'groupId обязателен' }, { status: 400 });
   }
+
+  const streamWhere =
+    period === 'SEM1'
+      ? { semester: 1 }
+      : period === 'SEM2'
+      ? { semester: 2 }
+      : period === 'YEAR_1'
+      ? { academicYear: '2026-2027' }
+      : {}; // YEARS_3 / YEARS_4 / ALL include all available academic years for the group
 
   const [group, thresholdSetting] = await Promise.all([
     prisma.group.findUnique({
@@ -39,13 +114,17 @@ export async function GET(req: Request) {
           orderBy: { user: { fullName: 'asc' } },
         },
         streams: {
-          where: { semester },
+          where: streamWhere,
           include: {
             subject: true,
             grades: true,
             statements: { include: { rows: true } },
           },
-          orderBy: { subject: { nameRu: 'asc' } },
+          orderBy: [
+            { academicYear: 'asc' },
+            { semester: 'asc' },
+            { subject: { nameRu: 'asc' } },
+          ],
         },
       },
     }),
@@ -57,20 +136,37 @@ export async function GET(req: Request) {
   }
 
   const debtThreshold = Number(thresholdSetting?.value || 100000);
-  const academicYear = group.streams[0]?.academicYear || '2026-2027';
+  const years = Array.from(new Set(group.streams.map((s) => s.academicYear))).sort();
+  const academicYear =
+    years.length > 1
+      ? `${years[0]} — ${years[years.length - 1]}`
+      : years[0] || '2026-2027';
+  const periodLabel = SUMMARY_PERIOD_LABELS[period];
 
-  const subjects = group.streams.map((s) => ({
-    streamId: s.id,
-    subjectCode: s.subject.code,
-    subjectName: s.subject.nameRu,
-    hoursTotal: s.subject.hoursTotal,
-    controlFormLabel:
-      s.subject.controlForm === 'EXAM'
+  const subjects = group.streams.map((s) => {
+    const hasExamStmt = s.statements.some((sm) => sm.type === 'EXAM');
+    const hasCreditStmt = s.statements.some((sm) => sm.type === 'CREDIT');
+    return {
+      streamId: s.id,
+      subjectCode: s.subject.code,
+      subjectName:
+        period === 'SEM1' || period === 'SEM2'
+          ? s.subject.nameRu
+          : `${s.subject.nameRu} (${s.academicYear}, ${s.semester} сем.)`,
+      hoursTotal: s.subject.hoursTotal,
+      academicYear: s.academicYear,
+      semester: s.semester,
+      controlFormLabel: hasExamStmt
+        ? 'Экзамен'
+        : hasCreditStmt
+        ? 'Зачёт'
+        : s.subject.controlForm === 'EXAM'
         ? 'Экзамен'
         : s.subject.controlForm === 'DIFF_CREDIT'
         ? 'Диф. зачёт'
         : 'Практика',
-  }));
+    };
+  });
 
   const students = group.students.map((st, idx) => {
     const scoresByStream: Record<
@@ -80,13 +176,23 @@ export async function GET(req: Request) {
     const scoresArray: Array<number | null> = [];
 
     for (const stream of group.streams) {
-      // Prefer saved/approved statement row score, fallback to live Journal calculation
-      const stmtRow = stream.statements
-        .flatMap((sm) => sm.rows)
-        .find((r) => r.studentId === st.id && r.finalScore !== null);
+      // Strict hierarchy priority:
+      // 1) EXAM statement row (if exam was held & graded)
+      // 2) CREDIT statement row (always filled first)
+      // 3) Live Journal calculation fallback
+      const examStmt = stream.statements.find((sm) => sm.type === 'EXAM');
+      const creditStmt = stream.statements.find((sm) => sm.type === 'CREDIT');
 
-      let score: number | null = stmtRow?.finalScore ?? null;
-      let letter: string | null = stmtRow?.letter ?? null;
+      const examRow = examStmt?.rows.find(
+        (r) => r.studentId === st.id && r.finalScore !== null
+      );
+      const creditRow = creditStmt?.rows.find(
+        (r) => r.studentId === st.id && r.finalScore !== null
+      );
+      const preferredRow = examRow ?? creditRow;
+
+      let score: number | null = preferredRow?.finalScore ?? null;
+      let letter: string | null = preferredRow?.letter ?? null;
 
       if (score === null) {
         const stGrades = stream.grades.filter((g) => g.studentId === st.id);
@@ -125,6 +231,7 @@ export async function GET(req: Request) {
       groupName: group.name,
       course: group.course,
       semester,
+      periodLabel,
       subjects,
       students,
     });
@@ -133,7 +240,9 @@ export async function GET(req: Request) {
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="summary_${encodeURIComponent(group.name)}_sem${semester}.xlsx"`,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
+          `Svodnaya_vedomost_${group.name}_${period}.xlsx`
+        )}`,
       },
     });
   }
@@ -149,6 +258,8 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     academicYear,
+    period,
+    periodLabel,
     group: { id: group.id, name: group.name, course: group.course },
     semester,
     subjects,

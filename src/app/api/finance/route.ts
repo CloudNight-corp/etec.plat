@@ -41,12 +41,21 @@ export async function GET() {
     });
   }
 
-  if (!['REGISTRAR', 'ADMIN', 'DIRECTOR', 'CURATOR'].includes(user.role)) {
+  if (!['REGISTRAR', 'ADMIN', 'DIRECTOR', 'CURATOR', 'TEACHER'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const studentWhere =
-    user.role === 'CURATOR' ? { group: { curatorId: user.id } } : {};
+  const isTeacherOrCurator = user.role === 'CURATOR' || user.role === 'TEACHER';
+  const studentWhere = isTeacherOrCurator
+    ? {
+        group: {
+          OR: [
+            { curatorId: user.id },
+            { streams: { some: { teacherId: user.id } } },
+          ],
+        },
+      }
+    : {};
 
   const [students, recentPayments] = await Promise.all([
     prisma.student.findMany({
@@ -59,7 +68,18 @@ export async function GET() {
       orderBy: [{ tuitionDebt: 'desc' }, { user: { fullName: 'asc' } }],
     }),
     prisma.paymentRecord.findMany({
-      where: user.role === 'CURATOR' ? { student: { group: { curatorId: user.id } } } : {},
+      where: isTeacherOrCurator
+        ? {
+            student: {
+              group: {
+                OR: [
+                  { curatorId: user.id },
+                  { streams: { some: { teacherId: user.id } } },
+                ],
+              },
+            },
+          }
+        : {},
       include: {
         student: { include: { user: { select: { fullName: true } }, group: true } },
         recorder: { select: { fullName: true } },

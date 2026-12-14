@@ -120,17 +120,24 @@ export async function getCurrentUser() {
 
   if (!user || !user.isActive) return null;
 
+  // Teacher and Curator are unified into a single combined role (TEACHER).
+  const normalizeRole = (r: UserRole): UserRole => (r === 'CURATOR' ? 'TEACHER' : r);
+
   const availableRoles: UserRole[] = Array.from(
-    new Set<UserRole>([user.role, ...user.roleAssignments.map((a) => a.role)])
+    new Set<UserRole>([
+      normalizeRole(user.role),
+      ...user.roleAssignments.map((a) => normalizeRole(a.role)),
+    ])
   );
-  const activeRole: UserRole = availableRoles.includes(session.role)
-    ? session.role
-    : user.role;
+  const normalizedSessionRole = normalizeRole(session.role);
+  const activeRole: UserRole = availableRoles.includes(normalizedSessionRole)
+    ? normalizedSessionRole
+    : normalizeRole(user.role);
 
   return {
     ...user,
     role: activeRole,
-    primaryRole: user.role,
+    primaryRole: normalizeRole(user.role),
     availableRoles,
   };
 }

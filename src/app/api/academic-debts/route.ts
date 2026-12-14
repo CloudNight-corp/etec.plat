@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { getAcademicDebtsReport } from '@/lib/academic-debts';
 import { getCurrentUser } from '@/lib/auth';
 
-const ALLOWED_ROLES = ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'CURATOR', 'ADMIN'];
+const ALLOWED_ROLES = ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'TEACHER', 'CURATOR', 'ADMIN'];
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();

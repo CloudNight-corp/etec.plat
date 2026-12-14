@@ -171,9 +171,17 @@ export async function getSidebarAlertsForUser(user: {
   }
 
   if (['REGISTRAR', 'ADMIN'].includes(user.role)) {
-    const [openServices, submittedStatements] = await Promise.all([
-      prisma.serviceRequest.count({ where: { status: { in: ['NEW', 'IN_PROGRESS'] } } }),
+    const [openServices, submittedStatements, pendingSummaryAccess] = await Promise.all([
+      prisma.serviceRequest.count({
+        where: {
+          status: { in: ['NEW', 'IN_PROGRESS'] },
+          category: { not: 'SUMMARY_ACCESS' },
+        },
+      }),
       prisma.gradeStatement.count({ where: { status: 'SUBMITTED' } }),
+      prisma.serviceRequest.count({
+        where: { category: 'SUMMARY_ACCESS', status: 'NEW' },
+      }),
     ]);
     if (openServices > 0) {
       alerts['/services'] = {
@@ -181,7 +189,12 @@ export async function getSidebarAlertsForUser(user: {
         urgent: true,
       };
     }
-    if (submittedStatements > 0) {
+    if (pendingSummaryAccess > 0) {
+      alerts['/statements'] = {
+        label: `Запросов студентов на доступ к Сводной ведомости: ${pendingSummaryAccess}`,
+        urgent: true,
+      };
+    } else if (submittedStatements > 0) {
       alerts['/statements'] = {
         label: `Ведомостей на утверждении: ${submittedStatements}`,
         urgent: false,
@@ -189,7 +202,7 @@ export async function getSidebarAlertsForUser(user: {
     }
   }
 
-  if (['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'CURATOR', 'ADMIN'].includes(user.role)) {
+  if (['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'].includes(user.role)) {
     const [debtorsCount, academicSummary] = await Promise.all([
       prisma.student.count({ where: { status: 'ACTIVE', tuitionDebt: { gt: debtThreshold } } }),
       calculateAcademicDebtsSummary(),

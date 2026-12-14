@@ -9,6 +9,23 @@ export type ScholarshipTier =
   | 'PAID_OK'
   | 'PAID_DEBT';
 
+export type SummaryPeriod =
+  | 'SEM1'
+  | 'SEM2'
+  | 'YEAR_1'
+  | 'YEARS_3'
+  | 'YEARS_4'
+  | 'ALL';
+
+export const SUMMARY_PERIOD_LABELS: Record<SummaryPeriod, string> = {
+  SEM1: '1 семестр',
+  SEM2: '2 семестр',
+  YEAR_1: 'За 1 учебный год',
+  YEARS_3: 'За 3 года обучения',
+  YEARS_4: 'За 4 года обучения',
+  ALL: 'За весь период обучения',
+};
+
 export interface ScholarshipEvaluation {
   tier: ScholarshipTier;
   labelRu: string;
@@ -32,7 +49,7 @@ export function scoreToTraditionalNumeric(score: number | null): 5 | 4 | 3 | 2 |
 }
 
 /**
- * Evaluates a student's semester results for Group Summary & Scholarship color coding:
+ * Evaluates a student's results for Group Summary & Scholarship color coding:
  * - Grant (STATE_GRANT): all "5" (>=90) -> ENHANCED (green); no "3"/"2" (all >=70) -> STANDARD (white);
  *   any "3" or "2" (<70) -> LOST (brown).
  * - Paid (PAID): tuitionDebt > debtThreshold -> PAID_DEBT (red tint), else PAID_OK (light gray/white).
@@ -110,7 +127,7 @@ export function evaluateStudentSummary(params: {
     return {
       tier: 'LOST',
       labelRu: 'Лишение стипендии',
-      excelBgArgb: 'FFD7B899', // Brownish highlight per ETEC requirement
+      excelBgArgb: 'FFD7B899',
       count5,
       count4,
       count3,
@@ -126,7 +143,7 @@ export function evaluateStudentSummary(params: {
     return {
       tier: 'ENHANCED',
       labelRu: 'Повышенная стипендия (все «5»)',
-      excelBgArgb: 'FFDCFCE7', // Green highlight for all 5s
+      excelBgArgb: 'FFDCFCE7',
       count5,
       count4,
       count3,
@@ -141,7 +158,7 @@ export function evaluateStudentSummary(params: {
   return {
     tier: 'STANDARD',
     labelRu: 'Обычная стипендия',
-    excelBgArgb: 'FFFFFFFF', // White for standard scholarship
+    excelBgArgb: 'FFFFFFFF',
     count5,
     count4,
     count3,
@@ -208,159 +225,226 @@ export interface Order130ExamExportInput {
 }
 
 /**
- * Generates bilingual KK/RU Exam Statement matching ETEC "Образец_экзаменационной_ведомости.xlsx"
- * (Форма к Приказу МОН РК от 06.04.2020 №130).
+ * Generates bilingual KK/RU Exam Statement matching EXACTLY ETEC "Образец_экзаменационной_ведомости.xlsx"
+ * (Форма к Приказу МОН РК от 06.04.2020 №130, A..L, headers R13..R15, data R16..).
  */
 export async function generateOrder130ExamXlsx(
   input: Order130ExamExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'АИС ETEC Platonus';
-  const ws = wb.addWorksheet('Экзаменационная ведомость');
+  const ws = wb.addWorksheet('Лист1');
 
   ws.mergeCells('E1:L1');
   ws.getCell('E1').value =
-    'ҚР БҒМ 06.04.2020 ж. № 130 бұйрығының нысаны / Форма к Приказу МОН РК от 06.04.2020 года № 130';
-  ws.getCell('E1').alignment = { horizontal: 'right' };
-  ws.getCell('E1').font = { size: 9, italic: true };
+    'ҚР БҒМ 06.04.2020 ж. № 130 бұйрығының нысаны/\nФорма к Приказу МОН РК от 06.04.2020 года № 130';
+  ws.getCell('E1').alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
+  ws.getCell('E1').font = { name: 'Times New Roman', size: 9, italic: true };
+  ws.getRow(1).height = 26;
 
   ws.mergeCells('A2:L2');
   ws.getCell('A2').value =
-    'ҚАЗАҚСТАН РЕСПУБЛИКАСЫНЫҢ ОҚУ-АҒАРТУ МИНИСТРЛІГІ / МИНИСТЕРСТВО ПРОСВЕЩЕНИЯ РЕСПУБЛИКИ КАЗАХСТАН';
-  ws.getCell('A2').alignment = { horizontal: 'center' };
-  ws.getCell('A2').font = { bold: true, size: 10 };
+    'ҚАЗАҚСТАН РЕСПУБЛИКАСЫНЫҢ ОҚУ-АҒАРТУ МИНИСТРЛІГІ   /   МИНИСТЕРСТВО ПРОСВЕЩЕНИЯ РЕСПУБЛИКИ КАЗАХСТАН';
+  ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A2').font = { name: 'Times New Roman', bold: true, size: 10 };
 
   ws.mergeCells('A3:L3');
-  ws.getCell('A3').value = `Емтихан ведомосы / Экзаменационная ведомость № ${input.number}`;
-  ws.getCell('A3').alignment = { horizontal: 'center' };
-  ws.getCell('A3').font = { bold: true, size: 12 };
+  ws.getCell('A3').value =
+    'Емтихан ведомосы/Экзаменационная ведомость\n(білім алушыларды кредиттік және (немесе) модульдік оқыту технологиясы бойынша аралық аттестаттау үшін /\nдля промежуточной аттестации обучающихся по кредитной и (или) модульной технологии обучения)';
+  ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A3').font = { name: 'Times New Roman', bold: true, size: 10 };
+  ws.getRow(3).height = 38;
 
   ws.mergeCells('A4:L4');
   ws.getCell('A4').value =
-    '«Еуразия технико-экономикалық колледжі» мекемесі / Учреждение «Евразийский технико-экономический колледж»';
-  ws.getCell('A4').alignment = { horizontal: 'center' };
-  ws.getCell('A4').font = { bold: true, size: 10 };
+    '«Еуразия технико-экономикалық колледжі» мекемесі  /  Учреждение «Евразийский технико-экономический колледж»';
+  ws.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A4').font = { name: 'Times New Roman', bold: true, size: 10 };
+
+  ws.mergeCells('A5:L5');
+  ws.getCell('A5').value =
+    '(техникалық және кәсіптік, орта білімнен кейінгі білім беру ұйымының атауы /\nнаименование организации технического и профессионального, послесреднего образования)';
+  ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A5').font = { name: 'Times New Roman', italic: true, size: 8.5 };
+  ws.getRow(5).height = 24;
 
   ws.mergeCells('A6:L6');
-  ws.getCell('A6').value = `Модуль немесе пән / По дисциплине (модулю): [${input.subjectCode}] ${input.subjectName}`;
+  ws.getCell('A6').value =
+    `Емтихан ведомосы/Экзаменационная ведомость № ${input.number} (білім алушыларды аралық аттестаттау үшін / для промежуточной аттестации)`;
+  ws.getCell('A6').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A6').font = { name: 'Times New Roman', bold: true, size: 11 };
+
   ws.mergeCells('A7:L7');
-  ws.getCell('A7').value = `Курсы / курс: ${input.course}   |   Семестр: ${input.semester}   |   Тобы / группа: ${input.groupName}`;
+  ws.getCell('A7').value = `Модуль немесе пән бойынша модуль индексі/Индекс модуля, по дисциплине и (или) модулю: [${input.subjectCode}] ${input.subjectName}`;
+  ws.getCell('A7').font = { name: 'Times New Roman', size: 10 };
+
   ws.mergeCells('A8:L8');
-  ws.getCell('A8').value = `Мамандық / специальность: ${input.specialtyText}`;
+  ws.getCell('A8').value = `${input.course} курсы/курса     ${input.semester} семестр,     ${input.groupName} тобы/группы`;
+  ws.getCell('A8').font = { name: 'Times New Roman', size: 10 };
+
   ws.mergeCells('A9:L9');
-  ws.getCell('A9').value = `Біліктілік / квалификация: ${input.qualificationText}`;
+  ws.getCell('A9').value = `мамандық/специальность: ${input.specialtyText}`;
+  ws.getCell('A9').font = { name: 'Times New Roman', size: 10 };
+
   ws.mergeCells('A10:L10');
-  ws.getCell('A10').value = `Емтихан алушы / экзаменатор: ${input.examinerName}`;
+  ws.getCell('A10').value = `біліктілік/квалификация: ${input.qualificationText}`;
+  ws.getCell('A10').font = { name: 'Times New Roman', size: 10 };
 
-  // Multi-row header matching Order #130
-  ws.mergeCells('A12:A14');
-  ws.getCell('A12').value = '№ р/с\nп/п';
-  ws.mergeCells('B12:C13');
-  ws.getCell('B12').value = 'Емтиханға жіберу рейтингі /\nРейтинг допуска к экзамену';
-  ws.mergeCells('D12:D14');
-  ws.getCell('D12').value = 'Билет № /\nНомер билета';
-  ws.mergeCells('E12:E14');
-  ws.getCell('E12').value = 'Білім алушының Т.А.Ә. /\nФ.И.О. обучающегося';
-  ws.mergeCells('F12:K12');
-  ws.getCell('F12').value = 'Емтихандар бойынша бағалар / Оценки по экзаменам';
-  ws.mergeCells('L12:L14');
-  ws.getCell('L12').value = 'Емтихан алушының қолы /\nПодпись экзаменатора';
+  ws.mergeCells('A11:L11');
+  ws.getCell('A11').value = `емтихан алушы/экзаменатор: ${input.examinerName}`;
+  ws.getCell('A11').font = { name: 'Times New Roman', size: 10 };
 
-  ws.mergeCells('F13:G13');
-  ws.getCell('F13').value = 'Жазбаша / Письменно';
-  ws.mergeCells('H13:I13');
-  ws.getCell('H13').value = 'Ауызша / Устно';
-  ws.mergeCells('J13:K13');
-  ws.getCell('J13').value = 'Жалпы / Общая';
+  ws.mergeCells('A12:L12');
+  ws.getCell('A12').value =
+    '(тегі, аты, әкесінің аты болған жағдайда/фамилия, имя, отчество (при его наличии))';
+  ws.getCell('A12').alignment = { horizontal: 'center' };
+  ws.getCell('A12').font = { name: 'Times New Roman', italic: true, size: 8.5 };
 
-  ws.getCell('B14').value = 'Әріптік / Букв.';
-  ws.getCell('C14').value = 'Сандық / Цифр.';
-  ws.getCell('F14').value = 'Әріптік';
-  ws.getCell('G14').value = 'Сандық';
-  ws.getCell('H14').value = 'Әріптік';
-  ws.getCell('I14').value = 'Сандық';
-  ws.getCell('J14').value = 'Әріптік';
-  ws.getCell('K14').value = 'Сандық';
+  // Exact template multi-row header on rows 13..15
+  ws.mergeCells('A13:A15');
+  ws.getCell('A13').value = '№ р/с\nп/п';
+  ws.mergeCells('B13:C14');
+  ws.getCell('B13').value = 'Емтиханға жіберу рейтингі/\nРейтинг допуска к экзамену';
+  ws.mergeCells('D13:D15');
+  ws.getCell('D13').value = 'Емтихан билетінің нөмірі/\nНомер экзаменационного билета';
+  ws.mergeCells('E13:E15');
+  ws.getCell('E13').value =
+    'Емтихан алушының Т.А.Ә. (болған жағдайда)/\nФамилия, имя, отчество (при его наличии) экзаменующегося';
+  ws.mergeCells('F13:K13');
+  ws.getCell('F13').value = 'Емтихандар бойынша бағалар/\nОценки по экзаменам';
+  ws.mergeCells('L13:L15');
+  ws.getCell('L13').value = 'Емтихан алушының қолы/\nПодпись экзаменатора';
 
-  for (let r = 12; r <= 14; r++) {
+  ws.mergeCells('F14:G14');
+  ws.getCell('F14').value = 'Жазбаша/\nПисьменно';
+  ws.mergeCells('H14:I14');
+  ws.getCell('H14').value = 'Ауызша/\nУстно';
+  ws.mergeCells('J14:K14');
+  ws.getCell('J14').value = 'Жалпы/\nОбщая';
+
+  ws.getCell('B15').value = 'Әріптік/\nБуквенная';
+  ws.getCell('C15').value = 'Сандық эквивалент/\nЦифровая';
+  ws.getCell('F15').value = 'Әріптік/\nБуквенная';
+  ws.getCell('G15').value = 'Сандық эквивалент/\nЦифровая';
+  ws.getCell('H15').value = 'Әріптік/\nБуквенная';
+  ws.getCell('I15').value = 'Сандық эквивалент/\nЦифровая';
+  ws.getCell('J15').value = 'Әріптік/\nБуквенная';
+  ws.getCell('K15').value = 'Сандық эквивалент/\nЦифровая';
+
+  ws.getRow(13).height = 28;
+  ws.getRow(14).height = 24;
+  ws.getRow(15).height = 30;
+
+  for (let r = 13; r <= 15; r++) {
     for (let c = 1; c <= 12; c++) {
       const cell = ws.getRow(r).getCell(c);
-      cell.font = { bold: true, size: 8.5 };
+      cell.font = { name: 'Times New Roman', bold: true, size: 8.5 };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
       cell.border = thinBorders();
     }
   }
 
-  let currentRow = 15;
-  for (const r of input.rows) {
-    const rdMeta = r.admissionRating !== null ? scoreToGradeMeta(r.admissionRating) : null;
-    const wMeta = r.writtenScore !== null ? scoreToGradeMeta(r.writtenScore) : null;
-    const oMeta = r.oralScore !== null ? scoreToGradeMeta(r.oralScore) : null;
-    const totalMeta = r.finalScore !== null ? scoreToGradeMeta(r.finalScore) : null;
-
+  // Data rows starting at Row 16 (min 25 rows matching template 16..40)
+  const totalSlots = Math.max(25, input.rows.length);
+  let currentRow = 16;
+  for (let idx = 0; idx < totalSlots; idx++) {
+    const r = input.rows[idx];
     const row = ws.getRow(currentRow);
-    row.values = [
-      r.index,
-      rdMeta?.letter ?? '—',
-      rdMeta ? rdMeta.gpa.toFixed(2) : '—',
-      r.ticketNumber ?? '',
-      r.fullName,
-      wMeta?.letter ?? '',
-      wMeta ? wMeta.gpa.toFixed(2) : '',
-      oMeta?.letter ?? '',
-      oMeta ? oMeta.gpa.toFixed(2) : '',
-      r.letter ?? totalMeta?.letter ?? '',
-      r.gpa !== null ? r.gpa.toFixed(2) : totalMeta ? totalMeta.gpa.toFixed(2) : '',
-      '',
-    ];
-    row.eachCell({ includeEmpty: true }, (cell, col) => {
-      if (col > 12) return;
+    row.height = 19;
+
+    if (r) {
+      const rdMeta = r.admissionRating !== null ? scoreToGradeMeta(r.admissionRating) : null;
+      const wMeta = r.writtenScore !== null ? scoreToGradeMeta(r.writtenScore) : null;
+      const oMeta = r.oralScore !== null ? scoreToGradeMeta(r.oralScore) : null;
+      const totalMeta = r.finalScore !== null ? scoreToGradeMeta(r.finalScore) : null;
+
+      row.values = [
+        idx + 1,
+        rdMeta?.letter ?? '',
+        rdMeta ? rdMeta.gpa.toFixed(2) : '',
+        r.ticketNumber ?? '',
+        r.fullName,
+        wMeta?.letter ?? '',
+        wMeta ? wMeta.gpa.toFixed(2) : '',
+        oMeta?.letter ?? '',
+        oMeta ? oMeta.gpa.toFixed(2) : '',
+        r.letter ?? totalMeta?.letter ?? '',
+        r.gpa !== null ? r.gpa.toFixed(2) : totalMeta ? totalMeta.gpa.toFixed(2) : '',
+        '',
+      ];
+    } else {
+      row.values = [idx + 1, '', '', '', '', '', '', '', '', '', '', ''];
+    }
+
+    for (let c = 1; c <= 12; c++) {
+      const cell = row.getCell(c);
       cell.border = thinBorders();
-      cell.font = { size: 9 };
-      cell.alignment = { horizontal: col === 5 ? 'left' : 'center', vertical: 'middle' };
-    });
+      cell.font = { name: 'Times New Roman', size: 9.5 };
+      cell.alignment = { horizontal: c === 5 ? 'left' : 'center', vertical: 'middle' };
+    }
     currentRow++;
   }
 
+  // Footer matching rows 41..48 of template
   const counts = countLetterGroups(input.rows.map((r) => r.letter));
-  currentRow++;
   const dateStr = input.examDate
-    ? new Date(input.examDate).toLocaleDateString('ru-RU')
-    : '"____" ______________ 202___ ж./г.';
-  ws.getCell(`A${currentRow}`).value = `Күні / Дата: ${dateStr}`;
-  ws.getCell(`I${currentRow}`).value = 'Бағалардың саны / Количество оценок:';
-  ws.getCell(`I${currentRow}`).font = { bold: true, size: 9 };
+    ? `"${String(new Date(input.examDate).getDate()).padStart(2, '0')}" ${new Date(
+        input.examDate
+      ).toLocaleDateString('ru-RU', { month: 'long' })} ${new Date(
+        input.examDate
+      ).getFullYear()} ж./г.`
+    : '"____" ______________ 20___ ж./г.';
 
-  ws.getCell(`A${currentRow + 1}`).value = `Жазбаша / письменного: ${input.writtenStart || '___'} – ${input.writtenEnd || '___'}`;
-  ws.getCell(`I${currentRow + 1}`).value = `A, A-: ${counts.a}`;
+  ws.mergeCells(`A${currentRow}:L${currentRow}`);
+  ws.getCell(`A${currentRow}`).value = dateStr;
+  ws.getCell(`A${currentRow}`).font = { name: 'Times New Roman', size: 9.5 };
+  currentRow++;
 
-  ws.getCell(`A${currentRow + 2}`).value = `Ауызша / устного: ${input.oralStart || '___'} – ${input.oralEnd || '___'}`;
-  ws.getCell(`I${currentRow + 2}`).value = `B+, B, B-, C+: ${counts.bPlusToCPlus}`;
+  ws.getCell(`A${currentRow}`).value = 'Емтиханды өткізу уақыты/Время проведения экзаменов:';
+  ws.getCell(`I${currentRow}`).value = 'Бағалардың саны:/';
+  ws.getCell(`I${currentRow}`).font = { name: 'Times New Roman', bold: true, size: 9.5 };
+
+  ws.getCell(`A${currentRow + 1}`).value = `жазбаша/письменного   басталуы/начало ${input.writtenStart || '___'}   аяқталуы/окончание ${input.writtenEnd || '___'}`;
+  ws.getCell(`I${currentRow + 1}`).value = 'Количество оценок:';
+  ws.getCell(`I${currentRow + 1}`).font = { name: 'Times New Roman', bold: true, size: 9.5 };
+
+  ws.getCell(`A${currentRow + 2}`).value = `ауызша/устного   басталуы/начало ${input.oralStart || '___'}   аяқталуы/окончание ${input.oralEnd || '___'}`;
+  ws.getCell(`I${currentRow + 2}`).value = `А, А- ____________ ${counts.a};`;
 
   const hrs = input.totalDurationMinutes ? Math.floor(input.totalDurationMinutes / 60) : '___';
   const mins = input.totalDurationMinutes ? input.totalDurationMinutes % 60 : '___';
-  ws.getCell(`A${currentRow + 3}`).value = `Барлық сағат / Всего часов: ${hrs} ч. ${mins} мин.`;
-  ws.getCell(`I${currentRow + 3}`).value = `C, C-, D+, D: ${counts.cToD}`;
+  ws.getCell(`A${currentRow + 3}`).value = `Емтихан өткізуге арналған барлық сағат ${hrs} сағат ${mins} мин`;
+  ws.getCell(`I${currentRow + 3}`).value = `В+, В, В-, С+ ______ ${counts.bPlusToCPlus};`;
 
-  ws.getCell(`A${currentRow + 4}`).value = `Емтихан алушының қолы / Подпись экзаменатора: ________________ / ${input.examinerName}`;
-  ws.getCell(`I${currentRow + 4}`).value = `FX, F: ${counts.f}`;
+  ws.getCell(`A${currentRow + 4}`).value = `Всего часов на проведение экзаменов ${hrs} час ${mins} мин`;
+  ws.getCell(`I${currentRow + 4}`).value = `С, С-, D+, D _______ ${counts.cToD};`;
 
-  ws.getCell(`A${currentRow + 5}`).value = 'Офис-тіркеуші / Офис Регистратора: ________________ (қолы / подпись)';
+  ws.getCell(`A${currentRow + 5}`).value = `Емтихан алушының қолы/Подпись экзаменатора ____________ / ${input.examinerName} (қолы /подпись)`;
+  ws.getCell(`I${currentRow + 5}`).value = `F ________________ ${counts.f}.`;
+
+  ws.getCell(`A${currentRow + 6}`).value = 'Офис-тіркеуші/Офис Регистратора ______________ (қолы /подпись)';
+
+  for (let rr = currentRow; rr <= currentRow + 6; rr++) {
+    ws.getCell(`A${rr}`).font = { name: 'Times New Roman', size: 9.5 };
+    if (rr >= currentRow + 2 && rr <= currentRow + 5) {
+      ws.getCell(`I${rr}`).font = { name: 'Times New Roman', size: 9.5 };
+    }
+  }
 
   ws.columns = [
     { width: 6 },
-    { width: 9 },
-    { width: 9 },
     { width: 10 },
-    { width: 32 },
-    { width: 8 },
-    { width: 8 },
-    { width: 8 },
-    { width: 8 },
-    { width: 8 },
-    { width: 8 },
-    { width: 16 },
+    { width: 10 },
+    { width: 11 },
+    { width: 34 },
+    { width: 9 },
+    { width: 9 },
+    { width: 9 },
+    { width: 9 },
+    { width: 9 },
+    { width: 9 },
+    { width: 17 },
   ];
 
   const arr = await wb.xlsx.writeBuffer();
@@ -396,134 +480,191 @@ export interface Order130CreditExportInput {
 }
 
 /**
- * Generates bilingual KK/RU Credit/Intermediate Attestation Statement matching ETEC "Образец зачетной ведомости.xlsx"
- * (Форма к Приказу МОН РК от 06.04.2020 №130, ОН 1..5 / РО 1..5).
+ * Generates bilingual KK/RU Credit/Intermediate Attestation Statement matching EXACTLY
+ * ETEC "Образец зачетной ведомости.xlsx" (Приказ МОН РК №130, A..N, headers R14..R16, data R17..).
  */
 export async function generateOrder130CreditXlsx(
   input: Order130CreditExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'АИС ETEC Platonus';
-  const ws = wb.addWorksheet('Зачётная ведомость');
+  const ws = wb.addWorksheet('Лист1');
 
   ws.mergeCells('E1:N1');
   ws.getCell('E1').value =
-    'ҚР БҒМ 06.04.2020 ж. № 130 бұйрығының нысаны / Форма к Приказу МОН РК от 06.04.2020 года № 130';
-  ws.getCell('E1').alignment = { horizontal: 'right' };
-  ws.getCell('E1').font = { size: 9, italic: true };
+    'ҚР БҒМ 06.04.2020 ж. № 130 бұйрығының нысаны/\nФорма к Приказу МОН РК от 06.04.2020 года № 130';
+  ws.getCell('E1').alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
+  ws.getCell('E1').font = { name: 'Times New Roman', size: 9, italic: true };
+  ws.getRow(1).height = 26;
 
   ws.mergeCells('A2:N2');
   ws.getCell('A2').value =
-    'ҚАЗАҚСТАН РЕСПУБЛИКАСЫНЫҢ ОҚУ-АҒАРТУ МИНИСТРЛІГІ / МИНИСТЕРСТВО ПРОСВЕЩЕНИЯ РЕСПУБЛИКИ КАЗАХСТАН';
-  ws.getCell('A2').alignment = { horizontal: 'center' };
-  ws.getCell('A2').font = { bold: true, size: 10 };
+    'ҚАЗАҚСТАН РЕСПУБЛИКАСЫНЫҢ ОҚУ-АҒАРТУ МИНИСТРЛІГІ   /   МИНИСТЕРСТВО ПРОСВЕЩЕНИЯ РЕСПУБЛИКИ КАЗАХСТАН';
+  ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getCell('A2').font = { name: 'Times New Roman', bold: true, size: 10 };
 
   ws.mergeCells('A3:N3');
-  ws.getCell('A3').value = 'Алматы қалалық білім басқармасы / Управление образования города Алматы';
-  ws.getCell('A3').alignment = { horizontal: 'center' };
+  ws.getCell('A3').value = 'Алматы қалалық білім басқармасы\nУправление образования города Алматы';
+  ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A3').font = { name: 'Times New Roman', size: 9.5 };
+  ws.getRow(3).height = 26;
 
   ws.mergeCells('A4:N4');
   ws.getCell('A4').value =
-    '«Еуразия технико-экономикалық колледжі» мекемесі / Учреждение «Евразийский технико-экономический колледж»';
-  ws.getCell('A4').alignment = { horizontal: 'center' };
-  ws.getCell('A4').font = { bold: true };
+    '«Еуразия технико-экономикалық колледжі» мекемесі  /  Учреждение «Евразийский технико-экономический колледж»\n(техникалық және кәсіптік, орта білімнен кейінгі білім беру ұйымының атауы / наименование организации технического и профессионального, послесреднего образования)';
+  ws.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A4').font = { name: 'Times New Roman', bold: true, size: 9.5 };
+  ws.getRow(4).height = 34;
 
   ws.mergeCells('A5:N5');
-  ws.getCell('A5').value = `Аралық бағалау ведомосы / Ведомость промежуточной аттестации № ${input.number}`;
-  ws.getCell('A5').alignment = { horizontal: 'center' };
-  ws.getCell('A5').font = { bold: true, size: 12 };
+  ws.getCell('A5').value = `Аралық бағалау ведомосы/\nВедомость промежуточной аттестации\n№ ${input.number}`;
+  ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  ws.getCell('A5').font = { name: 'Times New Roman', bold: true, size: 11 };
+  ws.getRow(5).height = 38;
 
   ws.mergeCells('A6:N6');
-  ws.getCell('A6').value = `${input.academicYear} оқу жылы / учебный год`;
+  ws.getCell('A6').value = `${input.academicYear} оқу жылы/учебный год`;
   ws.getCell('A6').alignment = { horizontal: 'center' };
+  ws.getCell('A6').font = { name: 'Times New Roman', size: 10 };
 
   ws.mergeCells('A7:N7');
-  ws.getCell('A7').value = `Пән / предмет: [${input.subjectCode}] ${input.subjectName}`;
+  ws.getCell('A7').value = `Пән/ предмет: [${input.subjectCode}] ${input.subjectName}`;
   ws.mergeCells('A8:N8');
-  ws.getCell('A8').value = `Курс: ${input.course}   |   Семестр: ${input.semester}   |   Топ / группа: ${input.groupName}`;
+  ws.getCell('A8').value = `Курс: ${input.course}`;
   ws.mergeCells('A9:N9');
-  ws.getCell('A9').value = `Мамандық / специальность: ${input.specialtyText}`;
+  ws.getCell('A9').value = `Семестр: ${input.semester}`;
   ws.mergeCells('A10:N10');
-  ws.getCell('A10').value = `Пән мұғалімі / Преподаватель: ${input.teacherName}`;
+  ws.getCell('A10').value = `Топ/ группа: ${input.groupName}`;
+  ws.mergeCells('A11:N11');
+  ws.getCell('A11').value = `Мамандық/ специальность: ${input.specialtyText}`;
+  ws.mergeCells('A12:N12');
+  ws.getCell('A12').value = `Пән мұғалімі/ Преподаватель: ${input.teacherName}`;
+  ws.mergeCells('A13:N13');
+  ws.getCell('A13').value =
+    '(тегі, аты, әкесінің аты болған жағдайда/фамилия, имя, отчество (при его наличии))';
+  ws.getCell('A13').alignment = { horizontal: 'center' };
 
-  ws.mergeCells('A12:A13');
-  ws.getCell('A12').value = '№ р/с\nп/п';
-  ws.mergeCells('B12:C13');
-  ws.getCell('B12').value = 'Білім алушының Т.А.Ә. /\nФ.И.О. обучающегося';
-  ws.mergeCells('D12:J12');
-  ws.getCell('D12').value = 'Оқу нәтижесі / Результат обучения';
-  ws.mergeCells('K12:N12');
-  ws.getCell('K12').value = 'Қорытынды бағалау / Итоговая оценка';
+  for (let rr = 7; rr <= 12; rr++) {
+    ws.getCell(`A${rr}`).font = { name: 'Times New Roman', size: 10 };
+  }
+  ws.getCell('A13').font = { name: 'Times New Roman', italic: true, size: 8.5 };
+
+  // Exact template headers R14..R16
+  ws.mergeCells('A14:A16');
+  ws.getCell('A14').value = '№ р/с\nп/п';
+  ws.mergeCells('B14:C16');
+  ws.getCell('B14').value =
+    'Емтихан алушының Т.А.Ә.\n(болған жағдайда)/\nФамилия, имя, отчество\n(при его наличии) экзаменующегося';
+  ws.mergeCells('D14:J14');
+  ws.getCell('D14').value = 'Оқу нәтижесі/\nРезультат обучения';
+  ws.mergeCells('K14:N14');
+  ws.getCell('K14').value = 'Қорытынды бағалау/\nИтоговая оценка';
 
   const subHeaders = [
-    'ОН 1 / РО 1',
-    'ОН 2 / РО 2',
-    'ОН 3 / РО 3',
-    'ОН 4 / РО 4',
-    'ОН 5 / РО 5',
-    'Орташа балл /\nСредний балл',
-    'Аралық бағалау /\nЗачёт',
+    'ОН 1/\nРО 1',
+    'ОН 2/\nРО 2',
+    'ОН 3/\nРО 3',
+    'ОН 4/\nРО 4',
+    'ОН 5/\nРО 5',
+    'Орташа балл/\nСредний балл',
+    'Аралық бағалау/\nПромежуточная аттестация\n(зачёт)',
     'Балл',
-    'Әріптік /\nБуквенная',
-    'Цифрлық /\nЦифровая',
-    'Дәстүрлі /\nТрадиционная',
+    'Әріптік/\nБуквенная',
+    'Цифрлық/\nцифровая',
+    'Дәстүрлі/\nТрадиционная',
   ];
   subHeaders.forEach((h, idx) => {
-    ws.getCell(13, 4 + idx).value = h;
+    const col = 4 + idx;
+    ws.mergeCells(15, col, 16, col);
+    ws.getCell(15, col).value = h;
   });
 
-  for (let r = 12; r <= 13; r++) {
+  ws.getRow(14).height = 26;
+  ws.getRow(15).height = 26;
+  ws.getRow(16).height = 26;
+
+  for (let r = 14; r <= 16; r++) {
     for (let c = 1; c <= 14; c++) {
       const cell = ws.getRow(r).getCell(c);
-      cell.font = { bold: true, size: 8.5 };
+      cell.font = { name: 'Times New Roman', bold: true, size: 8.5 };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
       cell.border = thinBorders();
     }
   }
 
-  let cur = 14;
-  for (const r of input.rows) {
+  // Data rows starting at Row 17 (min 25 numbered rows matching template 17..41)
+  const totalSlots = Math.max(25, input.rows.length);
+  let cur = 17;
+  for (let idx = 0; idx < totalSlots; idx++) {
+    const r = input.rows[idx];
     ws.mergeCells(`B${cur}:C${cur}`);
     const row = ws.getRow(cur);
-    row.getCell(1).value = r.index;
-    row.getCell(2).value = r.fullName;
-    row.getCell(4).value = r.ro1 ?? '';
-    row.getCell(5).value = r.ro2 ?? '';
-    row.getCell(6).value = r.ro3 ?? '';
-    row.getCell(7).value = r.ro4 ?? '';
-    row.getCell(8).value = r.ro5 ?? '';
-    row.getCell(9).value = r.roAvg !== null ? r.roAvg.toFixed(1) : '';
-    row.getCell(10).value = r.creditScore ?? '';
-    row.getCell(11).value = r.finalScore !== null ? r.finalScore.toFixed(1) : '';
-    row.getCell(12).value = r.letter ?? '';
-    row.getCell(13).value = r.gpa !== null ? r.gpa.toFixed(2) : '';
-    row.getCell(14).value = r.traditional ?? '';
+    row.height = 19;
+    row.getCell(1).value = idx + 1;
+
+    if (r) {
+      row.getCell(2).value = r.fullName;
+      row.getCell(4).value = r.ro1 ?? '';
+      row.getCell(5).value = r.ro2 ?? '';
+      row.getCell(6).value = r.ro3 ?? '';
+      row.getCell(7).value = r.ro4 ?? '';
+      row.getCell(8).value = r.ro5 ?? '';
+      row.getCell(9).value = r.roAvg !== null ? r.roAvg.toFixed(1) : '';
+      row.getCell(10).value = r.creditScore ?? '';
+      row.getCell(11).value = r.finalScore !== null ? r.finalScore.toFixed(1) : '';
+      row.getCell(12).value = r.letter ?? '';
+      row.getCell(13).value = r.gpa !== null ? r.gpa.toFixed(2) : '';
+      row.getCell(14).value = r.traditional ?? '';
+    }
 
     for (let c = 1; c <= 14; c++) {
       const cell = row.getCell(c);
       cell.border = thinBorders();
-      cell.font = { size: 9 };
+      cell.font = { name: 'Times New Roman', size: 9.5 };
       cell.alignment = { horizontal: c === 2 ? 'left' : 'center', vertical: 'middle' };
     }
     cur++;
   }
 
+  // Footer matching rows 43..50
   const counts = countLetterGroups(input.rows.map((r) => r.letter));
   cur++;
-  ws.getCell(`B${cur}`).value = `Пән мұғалімі / Преподаватель: ________________ / ${input.teacherName}`;
-  ws.getCell(`K${cur}`).value = 'Бағалардың саны / Количество оценок:';
-  ws.getCell(`K${cur}`).font = { bold: true, size: 9 };
+  ws.getCell(`B${cur}`).value = `Пән мұғалімі/ Преподаватель: _________________ ${input.teacherName}`;
+  ws.getCell(`K${cur}`).value = 'Бағалардың саны:/';
+  ws.getCell(`K${cur}`).font = { name: 'Times New Roman', bold: true, size: 9.5 };
 
-  ws.getCell(`B${cur + 1}`).value = 'Оқу бөлімінің басшысы / Зав. учебного отдела: ________________';
-  ws.getCell(`K${cur + 1}`).value = `A, A-: ${counts.a}`;
-  ws.getCell(`K${cur + 2}`).value = `B+, B, B-, C+: ${counts.bPlusToCPlus}`;
-  ws.getCell(`K${cur + 3}`).value = `C, C-, D+, D: ${counts.cToD}`;
-  ws.getCell(`K${cur + 4}`).value = `FX, F: ${counts.f}`;
+  ws.mergeCells(`E${cur + 1}:G${cur + 1}`);
+  ws.getCell(`E${cur + 1}`).value = '(подпись)';
+  ws.getCell(`E${cur + 1}`).alignment = { horizontal: 'center' };
+  ws.getCell(`K${cur + 1}`).value = 'Количество оценок:';
+  ws.getCell(`K${cur + 1}`).font = { name: 'Times New Roman', bold: true, size: 9.5 };
+
+  ws.getCell(`B${cur + 2}`).value = 'Оқу бөлімінің басшысы/';
+  ws.getCell(`K${cur + 2}`).value = `А, А- ____________ ${counts.a};`;
+
+  ws.getCell(`B${cur + 3}`).value = 'Зав. учебного отдела: ____________________';
+  ws.getCell(`K${cur + 3}`).value = `В+, В, В-, С+ ______ ${counts.bPlusToCPlus};`;
+
+  ws.getCell(`C${cur + 4}`).value = '(подпись)';
+  ws.getCell(`K${cur + 4}`).value = `С, С-, D+, D _______ ${counts.cToD};`;
+
+  ws.getCell(`K${cur + 5}`).value = `F ________________ ${counts.f}.`;
+
   const dateStr = input.examDate
-    ? new Date(input.examDate).toLocaleDateString('ru-RU')
-    : '"____" ______________ 202___ ж./г.';
-  ws.getCell(`B${cur + 3}`).value = `Бағалау уақыты / Время проведения зачета: ${dateStr}`;
+    ? `"${String(new Date(input.examDate).getDate()).padStart(2, '0')}" "${new Date(
+        input.examDate
+      ).toLocaleDateString('ru-RU', { month: 'long' })}" ${new Date(
+        input.examDate
+      ).getFullYear()} ж./г.`
+    : '"____"   "________________" 202___ж./г.';
+  ws.getCell(`B${cur + 6}`).value = 'Бағалау уақыты/';
+  ws.getCell(`B${cur + 7}`).value = `Время проведения зачета:  ${dateStr}`;
+
+  for (let rr = cur; rr <= cur + 7; rr++) {
+    if (ws.getCell(`B${rr}`).value) ws.getCell(`B${rr}`).font = { name: 'Times New Roman', size: 9.5 };
+    if (rr >= cur + 2 && rr <= cur + 5) ws.getCell(`K${rr}`).font = { name: 'Times New Roman', size: 9.5 };
+  }
 
   ws.columns = [
     { width: 6 },
@@ -535,7 +676,7 @@ export async function generateOrder130CreditXlsx(
     { width: 9 },
     { width: 9 },
     { width: 11 },
-    { width: 11 },
+    { width: 13 },
     { width: 9 },
     { width: 9 },
     { width: 9 },
@@ -552,6 +693,8 @@ export interface GroupSummarySubjectCol {
   subjectName: string;
   hoursTotal: number;
   controlFormLabel: string;
+  academicYear?: string;
+  semester?: number;
 }
 
 export interface GroupSummaryStudentRow {
@@ -561,7 +704,10 @@ export interface GroupSummaryStudentRow {
   fundingType: 'STATE_GRANT' | 'PAID';
   fundingSource: string;
   tuitionDebt: number;
-  scoresByStream: Record<string, { score: number | null; letter: string | null; trad5: number | null }>;
+  scoresByStream: Record<
+    string,
+    { score: number | null; letter: string | null; trad5: number | null }
+  >;
   evaluation: ScholarshipEvaluation;
 }
 
@@ -570,170 +716,290 @@ export interface GroupSummaryExportInput {
   groupName: string;
   course: number;
   semester: number;
+  periodLabel?: string;
   subjects: GroupSummarySubjectCol[];
   students: GroupSummaryStudentRow[];
 }
 
 /**
- * Generates bilingual KK/RU Group Summary Sheet matching ETEC "Образец сводной ведомости.xlsx"
- * with automatic scholarship row coloring (green=enhanced, white=standard, brown=lost, red=paid debt > 100k).
+ * Generates bilingual KK/RU Group Summary Sheet matching EXACTLY ETEC "Образец сводной ведомости.xlsx":
+ * - Paired 2 columns per subject (15 subject slots minimum -> C..AF / exact merges C6:D6, C7:D7, C9:D9)
+ * - Right individual stats block: "5", "4", "3" (#FFFBE3D6) + % Үлгерімі, % Білім сапасы, Орта баллы (#FFDCEAF7) + Scholarship/Payment column
+ * - Minimum 25 numbered student rows with ETEC scholarship & debt > 100,000 KZT color coding
+ * - Bottom per-subject summary rows ("5","4","3" in #FFFBE3D6; %, %, avg in #FFDCEAF7) + signatures.
  */
 export async function generateGroupSummaryXlsx(
   input: GroupSummaryExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'АИС ETEC Platonus';
-  const ws = wb.addWorksheet('Сводная ведомость');
+  const ws = wb.addWorksheet('Лист1');
 
-  const subjCount = Math.max(1, input.subjects.length);
-  const startStatsCol = 3 + subjCount; // 1=№, 2=ФИО, 3..(2+N)=subjects, then 7 stats cols
-  const lastCol = startStatsCol + 6;
+  const subjSlots = Math.max(15, input.subjects.length);
+  const firstSubjCol = 3; // C
+  const lastSubjCol = firstSubjCol + subjSlots * 2 - 1; // 2 cols per subject (e.g. 15 -> 3..32)
+  const startStatsCol = lastSubjCol + 1; // "5", "4", "3", %Үлгер, %Сапа, Орта балл
+  const scholarshipCol = startStatsCol + 6; // Extra status column
+  const lastCol = scholarshipCol;
 
+  // Row 1: Title
   ws.mergeCells(1, 1, 1, lastCol);
-  ws.getCell(1, 1).value = 'СВОДНАЯ ВЕДОМОСТЬ / ЖИЫНТЫҚ ВЕДОМОСТЬ';
-  ws.getCell(1, 1).font = { bold: true, size: 13 };
-  ws.getCell(1, 1).alignment = { horizontal: 'center' };
+  ws.getCell(1, 1).value = 'СВОДНАЯ ВЕДОМОСТЬ';
+  ws.getCell(1, 1).font = { name: 'Times New Roman', bold: true, size: 14 };
+  ws.getCell(1, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 24;
 
-  ws.mergeCells(2, 1, 2, lastCol);
-  ws.getCell(2, 1).value = `Оқу жылы / Учебный год: ${input.academicYear}   |   Топ / Группа: ${input.groupName}   |   Курс: ${input.course}, Семестр: ${input.semester}`;
-  ws.getCell(2, 1).font = { bold: true, size: 10 };
+  // Rows 2..4: Meta
+  ws.mergeCells(2, 1, 2, 7);
+  ws.getCell(2, 1).value = `Оқу жылы/ Учебный год: ${input.academicYear}`;
+  ws.getCell(2, 1).font = { name: 'Times New Roman', bold: true, size: 10 };
 
-  // Header rows (rows 4..6)
-  ws.mergeCells(4, 1, 6, 1);
-  ws.getCell(4, 1).value = '№';
-  ws.mergeCells(4, 2, 4, 2);
-  ws.getCell(4, 2).value = 'Білім алушының Т.А.Ә. / Ф.И.О.';
-  ws.getCell(5, 2).value = 'Кол-во часов:';
-  ws.getCell(6, 2).value = 'Форма контроля:';
+  ws.mergeCells(3, 1, 3, 5);
+  ws.getCell(3, 1).value = `Топ/ Группа: ${input.groupName}`;
+  ws.getCell(3, 1).font = { name: 'Times New Roman', bold: true, size: 10 };
 
-  input.subjects.forEach((subj, i) => {
-    const col = 3 + i;
-    ws.getCell(4, col).value = `${i + 1}. ${subj.subjectName}`;
-    ws.getCell(5, col).value = subj.hoursTotal;
-    ws.getCell(6, col).value = subj.controlFormLabel;
-  });
+  ws.mergeCells(4, 1, 4, 9);
+  ws.getCell(4, 1).value = `Курс: ${input.course}      семестр / период: ${
+    input.periodLabel || `${input.semester} семестр`
+  }`;
+  ws.getCell(4, 1).font = { name: 'Times New Roman', bold: true, size: 10 };
 
-  const statHeaders = [
-    '"5"',
-    '"4"',
-    '"3"',
-    '% Үлгерімі',
-    '% Білім сапасы',
-    'Орта баллы',
-    'Стипендия / Статус оплаты',
-  ];
-  statHeaders.forEach((h, idx) => {
-    ws.mergeCells(4, startStatsCol + idx, 6, startStatsCol + idx);
-    ws.getCell(4, startStatsCol + idx).value = h;
-  });
+  // Rows 5..7: Multi-row header
+  ws.mergeCells(5, 1, 7, 1);
+  ws.getCell(5, 1).value = '№';
+  ws.mergeCells(5, 2, 7, 2);
+  ws.getCell(5, 2).value = 'Білім алушының Т.А.Ә.';
 
-  for (let r = 4; r <= 6; r++) {
-    for (let c = 1; c <= lastCol; c++) {
-      const cell = ws.getCell(r, c);
-      cell.font = { bold: true, size: 8.5 };
-      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      cell.border = thinBorders();
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: {
-          argb:
-            c >= startStatsCol && c <= startStatsCol + 2
-              ? 'FFFFF7ED'
-              : c > startStatsCol + 2
-              ? 'FFFEF3C7'
-              : 'FFF8FAFC',
-        },
-      };
-    }
+  ws.mergeCells(5, firstSubjCol, 5, lastSubjCol);
+  ws.getCell(5, firstSubjCol).value = 'Пән атаулары/ Название предмета';
+
+  ws.mergeCells(5, startStatsCol, 6, startStatsCol + 5);
+  ws.getCell(5, startStatsCol).value =
+    'Білім алушының жеке үлгерімі/\nИндивидуальная оценка обучающегося';
+
+  ws.mergeCells(5, scholarshipCol, 7, scholarshipCol);
+  ws.getCell(5, scholarshipCol).value = 'Стипендия /\nСтатус оплаты';
+
+  for (let i = 0; i < subjSlots; i++) {
+    const c1 = firstSubjCol + i * 2;
+    const c2 = c1 + 1;
+    const subj = input.subjects[i];
+    ws.mergeCells(6, c1, 6, c2);
+    ws.getCell(6, c1).value = i + 1;
+
+    ws.mergeCells(7, c1, 7, c2);
+    ws.getCell(7, c1).value = subj ? subj.subjectName : '';
+
+    ws.mergeCells(8, c1, 8, c2);
+    ws.getCell(8, c1).value = subj ? subj.hoursTotal : '';
+
+    ws.mergeCells(9, c1, 9, c2);
+    ws.getCell(9, c1).value = subj ? subj.controlFormLabel : '';
   }
 
-  let rowNum = 7;
-  for (const st of input.students) {
+  ws.getCell(7, startStatsCol).value = '"5"';
+  ws.getCell(7, startStatsCol + 1).value = '"4"';
+  ws.getCell(7, startStatsCol + 2).value = '"3"';
+  ws.getCell(7, startStatsCol + 3).value = '% Үлгерімі';
+  ws.getCell(7, startStatsCol + 4).value = '% Білім сапасы';
+  ws.getCell(7, startStatsCol + 5).value = 'Орта баллы';
+
+  ws.getCell(8, 2).value = 'Кол-во часов:';
+  ws.getCell(9, 2).value = 'Форма контроля:';
+
+  ws.getRow(5).height = 24;
+  ws.getRow(6).height = 18;
+  ws.getRow(7).height = 54;
+  ws.getRow(8).height = 18;
+  ws.getRow(9).height = 20;
+
+  for (let r = 5; r <= 9; r++) {
+    for (let c = 1; c <= lastCol; c++) {
+      const cell = ws.getCell(r, c);
+      cell.font = { name: 'Times New Roman', bold: true, size: r === 7 && c >= firstSubjCol && c <= lastSubjCol ? 8 : 8.5 };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      cell.border = thinBorders();
+
+      if (r === 7 && c >= startStatsCol && c <= startStatsCol + 2) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFBE3D6' } };
+      } else if (r === 7 && c >= startStatsCol + 3 && c <= startStatsCol + 5) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCEAF7' } };
+      } else {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+      }
+    }
+  }
+  ws.getCell(8, 2).alignment = { horizontal: 'right', vertical: 'middle' };
+  ws.getCell(9, 2).alignment = { horizontal: 'right', vertical: 'middle' };
+
+  // Data rows starting at Row 10 (min 25 numbered rows matching template R10..R34)
+  const totalStudentSlots = Math.max(25, input.students.length);
+  let rowNum = 10;
+  for (let idx = 0; idx < totalStudentSlots; idx++) {
+    const st = input.students[idx];
     const row = ws.getRow(rowNum);
-    row.getCell(1).value = st.index;
-    row.getCell(2).value = st.fullName;
+    row.height = 19;
+    row.getCell(1).value = idx + 1;
 
-    input.subjects.forEach((subj, idx) => {
-      const val = st.scoresByStream[subj.streamId];
-      row.getCell(3 + idx).value =
-        val && val.score !== null ? `${Math.round(val.score)} (${val.trad5 ?? ''})` : '—';
-    });
+    if (st) {
+      row.getCell(2).value = st.fullName;
+      for (let i = 0; i < subjSlots; i++) {
+        const subj = input.subjects[i];
+        const c1 = firstSubjCol + i * 2;
+        const c2 = c1 + 1;
+        if (subj) {
+          const val = st.scoresByStream[subj.streamId];
+          row.getCell(c1).value = val && val.score !== null ? Math.round(val.score) : '';
+          row.getCell(c2).value = val && val.trad5 !== null ? val.trad5 : '';
+        }
+      }
+      row.getCell(startStatsCol).value = st.evaluation.count5;
+      row.getCell(startStatsCol + 1).value = st.evaluation.count4;
+      row.getCell(startStatsCol + 2).value = st.evaluation.count3;
+      row.getCell(startStatsCol + 3).value = `${st.evaluation.passPercent}%`;
+      row.getCell(startStatsCol + 4).value = `${st.evaluation.qualityPercent}%`;
+      row.getCell(startStatsCol + 5).value = st.evaluation.avgScore ?? '';
+      row.getCell(scholarshipCol).value = st.evaluation.labelRu;
+    }
 
-    row.getCell(startStatsCol).value = st.evaluation.count5;
-    row.getCell(startStatsCol + 1).value = st.evaluation.count4;
-    row.getCell(startStatsCol + 2).value = st.evaluation.count3;
-    row.getCell(startStatsCol + 3).value = `${st.evaluation.passPercent}%`;
-    row.getCell(startStatsCol + 4).value = `${st.evaluation.qualityPercent}%`;
-    row.getCell(startStatsCol + 5).value = st.evaluation.avgScore ?? '—';
-    row.getCell(startStatsCol + 6).value = st.evaluation.labelRu;
-
+    const bgArgb = st ? st.evaluation.excelBgArgb : 'FFFFFFFF';
     for (let c = 1; c <= lastCol; c++) {
       const cell = row.getCell(c);
       cell.border = thinBorders();
-      cell.font = { size: 9, bold: c === 2 || c === lastCol };
-      cell.alignment = { horizontal: c === 2 || c === lastCol ? 'left' : 'center', vertical: 'middle' };
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: st.evaluation.excelBgArgb },
+      cell.font = {
+        name: 'Times New Roman',
+        size: 9,
+        bold: Boolean(st && (c === 2 || c === scholarshipCol)),
       };
+      cell.alignment = {
+        horizontal: c === 2 || c === scholarshipCol ? 'left' : 'center',
+        vertical: 'middle',
+      };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
     }
     rowNum++;
   }
 
-  // Per-subject summary footer (matching Образец сводной ведомости.xlsx R35..R41)
-  ws.mergeCells(rowNum, 1, rowNum, lastCol);
-  ws.getCell(rowNum, 1).value =
-    'Әр пән бойынша топтың оқу үлгерімі / Успеваемость группы по каждому предмету';
-  ws.getCell(rowNum, 1).font = { bold: true, size: 9 };
-  ws.getCell(rowNum, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+  // Footer section matching template R35..R41
+  const summaryTitleRow = rowNum;
+  ws.mergeCells(summaryTitleRow, 1, summaryTitleRow, lastSubjCol);
+  ws.getCell(summaryTitleRow, 1).value =
+    'Әр пән бойынша топтың оқу үлгерімі/Успеваемость группы по каждому предмету';
+  ws.getCell(summaryTitleRow, 1).font = { name: 'Times New Roman', bold: true, size: 9.5 };
+  ws.getCell(summaryTitleRow, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getCell(summaryTitleRow, 1).border = thinBorders();
+
+  ws.mergeCells(summaryTitleRow, startStatsCol, summaryTitleRow + 3, lastCol);
+  ws.getCell(summaryTitleRow, startStatsCol).value = 'Жалпы топ бойынша / Итого по группе';
+  ws.getCell(summaryTitleRow, startStatsCol).font = { name: 'Times New Roman', bold: true, size: 9 };
+  ws.getCell(summaryTitleRow, startStatsCol).alignment = { horizontal: 'center', vertical: 'middle' };
+  for (let rr = summaryTitleRow; rr <= summaryTitleRow + 3; rr++) {
+    for (let cc = startStatsCol; cc <= lastCol; cc++) {
+      ws.getCell(rr, cc).border = thinBorders();
+    }
+  }
+
   rowNum++;
+
+  // Compute group-wide averages for right block
+  const allScores = input.students.flatMap((st) =>
+    input.subjects
+      .map((s) => st.scoresByStream[s.streamId]?.score ?? null)
+      .filter((v): v is number => v !== null)
+  );
+  const g5 = allScores.filter((s) => s >= 90).length;
+  const g4 = allScores.filter((s) => s >= 70 && s < 90).length;
+  const g3 = allScores.filter((s) => s >= 50 && s < 70).length;
+  const gTot = allScores.length;
+  const groupPassPct = gTot > 0 ? Math.round(((g5 + g4 + g3) / gTot) * 1000) / 10 : 0;
+  const groupQualPct = gTot > 0 ? Math.round(((g5 + g4) / gTot) * 1000) / 10 : 0;
+  const groupAvg =
+    gTot > 0 ? Math.round((allScores.reduce((a, b) => a + b, 0) / gTot) * 10) / 10 : null;
 
   const footerLabels = ['"5"', '"4"', '"3"', '% Үлгерімі', '% Білім сапасы', 'Орта баллы'];
   footerLabels.forEach((lbl, fIdx) => {
-    const r = ws.getRow(rowNum + fIdx);
-    r.getCell(2).value = lbl;
-    r.getCell(2).font = { bold: true, size: 9 };
-    r.getCell(2).border = thinBorders();
+    const r = rowNum + fIdx;
+    const isPeach = fIdx < 3;
+    const fillArgb = isPeach ? 'FFFBE3D6' : 'FFDCEAF7';
 
-    input.subjects.forEach((subj, sIdx) => {
-      const scores = input.students
-        .map((st) => st.scoresByStream[subj.streamId]?.score ?? null)
-        .filter((v): v is number => v !== null);
-      const c5 = scores.filter((s) => s >= 90).length;
-      const c4 = scores.filter((s) => s >= 70 && s < 90).length;
-      const c3 = scores.filter((s) => s >= 50 && s < 70).length;
-      const tot = scores.length;
-      const cell = r.getCell(3 + sIdx);
-      if (fIdx === 0) cell.value = c5;
-      else if (fIdx === 1) cell.value = c4;
-      else if (fIdx === 2) cell.value = c3;
-      else if (fIdx === 3) cell.value = tot > 0 ? `${Math.round(((c5 + c4 + c3) / tot) * 100)}%` : '—';
-      else if (fIdx === 4) cell.value = tot > 0 ? `${Math.round(((c5 + c4) / tot) * 100)}%` : '—';
-      else cell.value = tot > 0 ? Math.round((scores.reduce((a, b) => a + b, 0) / tot) * 10) / 10 : '—';
+    ws.mergeCells(r, 1, r, 2);
+    ws.getCell(r, 1).value = lbl;
+    ws.getCell(r, 1).font = { name: 'Times New Roman', bold: true, size: 9 };
+    ws.getCell(r, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell(r, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
+    ws.getCell(r, 1).border = thinBorders();
+    ws.getCell(r, 2).border = thinBorders();
+
+    for (let i = 0; i < subjSlots; i++) {
+      const c1 = firstSubjCol + i * 2;
+      const c2 = c1 + 1;
+      ws.mergeCells(r, c1, r, c2);
+      const subj = input.subjects[i];
+      const cell = ws.getCell(r, c1);
+
+      if (subj) {
+        const scores = input.students
+          .map((st) => st.scoresByStream[subj.streamId]?.score ?? null)
+          .filter((v): v is number => v !== null);
+        const c5 = scores.filter((s) => s >= 90).length;
+        const c4 = scores.filter((s) => s >= 70 && s < 90).length;
+        const c3 = scores.filter((s) => s >= 50 && s < 70).length;
+        const tot = scores.length;
+
+        if (fIdx === 0) cell.value = c5;
+        else if (fIdx === 1) cell.value = c4;
+        else if (fIdx === 2) cell.value = c3;
+        else if (fIdx === 3) cell.value = tot > 0 ? `${Math.round(((c5 + c4 + c3) / tot) * 1000) / 10}%` : '';
+        else if (fIdx === 4) cell.value = tot > 0 ? `${Math.round(((c5 + c4) / tot) * 1000) / 10}%` : '';
+        else cell.value = tot > 0 ? Math.round((scores.reduce((a, b) => a + b, 0) / tot) * 10) / 10 : '';
+      }
+
+      cell.font = { name: 'Times New Roman', size: 9, bold: !isPeach };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
       cell.border = thinBorders();
-      cell.alignment = { horizontal: 'center' };
-      cell.font = { size: 9 };
-    });
+      ws.getCell(r, c2).border = thinBorders();
+    }
+
+    if (fIdx >= 3) {
+      ws.mergeCells(r, startStatsCol, r, lastCol);
+      const rc = ws.getCell(r, startStatsCol);
+      if (fIdx === 3) rc.value = `${groupPassPct}%`;
+      else if (fIdx === 4) rc.value = `${groupQualPct}%`;
+      else rc.value = groupAvg ?? '';
+      rc.font = { name: 'Times New Roman', bold: true, size: 9.5 };
+      rc.alignment = { horizontal: 'center', vertical: 'middle' };
+      rc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCEAF7' } };
+      for (let cc = startStatsCol; cc <= lastCol; cc++) {
+        ws.getCell(r, cc).border = thinBorders();
+      }
+    }
   });
 
-  const sigRow = rowNum + footerLabels.length + 2;
-  ws.getCell(sigRow, 2).value = 'Зав. отделением: ________________________';
-  ws.getCell(sigRow + 1, 2).value = 'Офис-регистратор: ________________________';
+  const sigRow = rowNum + footerLabels.length + 1;
+  ws.getCell(sigRow, 2).value = 'Зав. отделением:';
+  ws.getCell(sigRow, 2).font = { name: 'Times New Roman', bold: true, size: 10 };
+  ws.mergeCells(sigRow, 3, sigRow, 8);
+  ws.getCell(sigRow, 3).value = '___________________________';
 
+  ws.getCell(sigRow + 1, 2).value = 'Офис-регистратор:';
+  ws.getCell(sigRow + 1, 2).font = { name: 'Times New Roman', bold: true, size: 10 };
+  ws.mergeCells(sigRow + 1, 3, sigRow + 1, 8);
+  ws.getCell(sigRow + 1, 3).value = '___________________________';
+
+  // Column widths
   ws.getColumn(1).width = 5;
   ws.getColumn(2).width = 30;
-  for (let i = 0; i < subjCount; i++) {
-    ws.getColumn(3 + i).width = 14;
+  for (let i = 0; i < subjSlots * 2; i++) {
+    ws.getColumn(firstSubjCol + i).width = 5.5;
   }
-  ws.getColumn(startStatsCol).width = 7;
-  ws.getColumn(startStatsCol + 1).width = 7;
-  ws.getColumn(startStatsCol + 2).width = 7;
-  ws.getColumn(startStatsCol + 3).width = 11;
-  ws.getColumn(startStatsCol + 4).width = 12;
-  ws.getColumn(startStatsCol + 5).width = 11;
-  ws.getColumn(startStatsCol + 6).width = 28;
+  ws.getColumn(startStatsCol).width = 6;
+  ws.getColumn(startStatsCol + 1).width = 6;
+  ws.getColumn(startStatsCol + 2).width = 6;
+  ws.getColumn(startStatsCol + 3).width = 10;
+  ws.getColumn(startStatsCol + 4).width = 11;
+  ws.getColumn(startStatsCol + 5).width = 10;
+  ws.getColumn(scholarshipCol).width = 26;
 
   const arr = await wb.xlsx.writeBuffer();
   return Buffer.from(arr);

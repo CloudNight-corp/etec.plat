@@ -2,13 +2,22 @@
 
 import {
   AlertTriangle,
+  ArrowRight,
+  CalendarClock,
   CheckCircle2,
+  Clock,
   Download,
+  Eye,
   FileSpreadsheet,
+  KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   Save,
   Send,
+  ShieldCheck,
+  Sparkles,
+  XCircle,
 } from 'lucide-react';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -17,12 +26,25 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
+type SummaryPeriod = 'SEM1' | 'SEM2' | 'YEAR_1' | 'YEARS_3' | 'YEARS_4' | 'ALL';
+
+const PERIOD_OPTIONS: Array<{ value: SummaryPeriod; label: string }> = [
+  { value: 'SEM1', label: '1 семестр' },
+  { value: 'SEM2', label: '2 семестр' },
+  { value: 'YEAR_1', label: 'За 1 учебный год' },
+  { value: 'YEARS_3', label: 'За 3 года обучения' },
+  { value: 'YEARS_4', label: 'За 4 года обучения' },
+  { value: 'ALL', label: 'За весь период обучения' },
+];
+
 interface StatementListItem {
   id: string;
   number: string;
   type: 'EXAM' | 'CREDIT';
   status: 'DRAFT' | 'SUBMITTED' | 'APPROVED';
   examDate: string | null;
+  deadline: string | null;
+  filledRowsCount: number;
   stream: {
     id: string;
     code: string;
@@ -33,6 +55,16 @@ interface StatementListItem {
     teacher: { fullName: string };
   };
   _count: { rows: number };
+}
+
+interface StreamItem {
+  id: string;
+  code: string;
+  subject: { nameRu: string };
+  group: { name: string };
+  creditDeadline: string | null;
+  examDeadline: string | null;
+  hasCreditStatement: boolean;
 }
 
 interface StatementRowItem {
@@ -72,6 +104,7 @@ interface StatementDetail {
   writtenEnd: string | null;
   oralStart: string | null;
   oralEnd: string | null;
+  totalDurationMinutes: number | null;
   stream: {
     code: string;
     semester: number;
@@ -85,6 +118,8 @@ interface StatementDetail {
 
 interface SummaryData {
   academicYear: string;
+  period: SummaryPeriod;
+  periodLabel: string;
   group: { id: string; name: string; course: number };
   semester: number;
   subjects: Array<{
@@ -101,7 +136,10 @@ interface SummaryData {
     fundingType: 'STATE_GRANT' | 'PAID';
     fundingSource: string;
     tuitionDebt: number;
-    scoresByStream: Record<string, { score: number | null; letter: string | null; trad5: number | null }>;
+    scoresByStream: Record<
+      string,
+      { score: number | null; letter: string | null; trad5: number | null }
+    >;
     evaluation: {
       tier: string;
       labelRu: string;
@@ -124,6 +162,26 @@ interface SummaryData {
   };
 }
 
+interface AccessRequestItem {
+  id: string;
+  requestNumber: string;
+  period: SummaryPeriod;
+  periodLabel: string;
+  reason: string | null;
+  status: 'NEW' | 'IN_PROGRESS' | 'READY' | 'REJECTED';
+  resultNote: string | null;
+  handlerName: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  student?: {
+    id: string;
+    fullName: string;
+    iin: string;
+    groupId: string;
+    groupName: string;
+  };
+}
+
 function tierRowClass(tier: string) {
   if (tier === 'ENHANCED') return 'bg-emerald-50/90';
   if (tier === 'LOST') return 'bg-amber-100/80';
@@ -132,62 +190,273 @@ function tierRowClass(tier: string) {
   return 'bg-white';
 }
 
+function formatDeadlineBadge(iso: string | null) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffDays = Math.ceil((d.getTime() - Date.now()) / (24 * 3600 * 1000));
+  const formatted = d.toLocaleDateString('ru-RU');
+  if (diffDays < 0) {
+    return { label: `Дедлайн истёк (${formatted})`, variant: 'destructive' as const };
+  }
+  if (diffDays <= 5) {
+    return { label: `Дедлайн: ${formatted} (${diffDays} дн.)`, variant: 'warning' as const };
+  }
+  return { label: `Дедлайн: ${formatted}`, variant: 'outline' as const };
+}
+
+function SummaryMatrixView({
+  summary,
+  downloadUrl,
+}: {
+  summary: SummaryData;
+  downloadUrl: string;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <div>
+          <p className="text-sm font-bold text-slate-900">
+            Сводная ведомость — Группа {summary.group.name} ({summary.group.course} курс)
+          </p>
+          <p className="text-xs text-slate-500">
+            Период: <strong>{summary.periodLabel}</strong> • Учебный год: {summary.academicYear} • Дисциплин: {summary.subjects.length}
+          </p>
+        </div>
+        <a
+          href={downloadUrl}
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-etec-600 px-4 text-xs font-bold text-white hover:bg-etec-700 transition"
+        >
+          <Download className="h-4 w-4" />
+          Скачать Сводную ведомость (.xlsx)
+        </a>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+          <p className="text-xs font-semibold text-emerald-800">
+            Повышенная стипендия (все «5»)
+          </p>
+          <p className="text-2xl font-extrabold text-emerald-900 mt-1">
+            {summary.stats.enhancedCount}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3">
+          <p className="text-xs font-semibold text-slate-600">
+            Обычная стипендия (без «3»)
+          </p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">
+            {summary.stats.standardCount}
+          </p>
+        </div>
+        <div className="rounded-xl border border-amber-300 bg-amber-100/70 p-3">
+          <p className="text-xs font-semibold text-amber-900">
+            Лишение стипендии (есть «3» / долг)
+          </p>
+          <p className="text-2xl font-extrabold text-amber-950 mt-1">
+            {summary.stats.lostCount}
+          </p>
+        </div>
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+          <p className="text-xs font-semibold text-red-800">
+            Платники с долгом &gt; {summary.stats.debtThreshold.toLocaleString('ru-RU')} ₸
+          </p>
+          <p className="text-2xl font-extrabold text-red-900 mt-1">
+            {summary.stats.paidDebtCount}
+          </p>
+        </div>
+      </div>
+
+      <Card className="border-slate-200 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 border-b text-slate-700">
+              <tr>
+                <th className="p-2.5 text-left">№</th>
+                <th className="p-2.5 text-left min-w-[180px]">Білім алушының Т.А.Ә.</th>
+                {summary.subjects.map((sub) => (
+                  <th key={sub.streamId} className="p-2 text-center min-w-[95px]">
+                    <p className="font-bold line-clamp-2">{sub.subjectName}</p>
+                    <p className="text-[10px] text-slate-400 font-normal">
+                      {sub.hoursTotal}ч • {sub.controlFormLabel}
+                    </p>
+                  </th>
+                ))}
+                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;5&quot;</th>
+                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;4&quot;</th>
+                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;3&quot;</th>
+                <th className="p-2 text-center bg-[#DCEAF7]/80">% Үлгер.</th>
+                <th className="p-2 text-center bg-[#DCEAF7]/80">% Сапа</th>
+                <th className="p-2 text-center bg-[#DCEAF7]/80">Ср. балл</th>
+                <th className="p-2.5 text-left min-w-[180px]">Стипендия / Оплата</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {summary.students.map((st) => (
+                <tr key={st.studentId} className={tierRowClass(st.evaluation.tier)}>
+                  <td className="p-2.5">{st.index}</td>
+                  <td className="p-2.5 font-bold text-slate-900">{st.fullName}</td>
+                  {summary.subjects.map((sub) => {
+                    const sc = st.scoresByStream[sub.streamId];
+                    return (
+                      <td key={sub.streamId} className="p-2 text-center font-semibold">
+                        {sc && sc.score !== null ? (
+                          <span>
+                            {Math.round(sc.score)}{' '}
+                            <span className="text-slate-500">({sc.trad5})</span>
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="p-2 text-center font-bold">{st.evaluation.count5}</td>
+                  <td className="p-2 text-center font-bold">{st.evaluation.count4}</td>
+                  <td className="p-2 text-center font-bold">{st.evaluation.count3}</td>
+                  <td className="p-2 text-center">{st.evaluation.passPercent}%</td>
+                  <td className="p-2 text-center">{st.evaluation.qualityPercent}%</td>
+                  <td className="p-2 text-center font-bold">
+                    {st.evaluation.avgScore ?? '—'}
+                  </td>
+                  <td className="p-2.5 font-bold text-xs">{st.evaluation.labelRu}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 export default function StatementsPage() {
   const [role, setRole] = React.useState('');
+  const [loadingInit, setLoadingInit] = React.useState(true);
+
+  // Staff statements state
   const [statements, setStatements] = React.useState<StatementListItem[]>([]);
-  const [streams, setStreams] = React.useState<
-    Array<{ id: string; code: string; subject: { nameRu: string }; group: { name: string } }>
-  >([]);
+  const [streams, setStreams] = React.useState<StreamItem[]>([]);
   const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course: number }>>([]);
   const [debtThreshold, setDebtThreshold] = React.useState(100000);
   const [debtHardBlock, setDebtHardBlock] = React.useState(false);
+  const [deadlines, setDeadlines] = React.useState<{
+    creditDefault: string | null;
+    examDefault: string | null;
+  }>({ creditDefault: null, examDefault: null });
 
+  // Create form (Step 1 CREDIT default!)
   const [newStreamId, setNewStreamId] = React.useState('');
-  const [newType, setNewType] = React.useState<'EXAM' | 'CREDIT'>('EXAM');
+  const [newType, setNewType] = React.useState<'CREDIT' | 'EXAM'>('CREDIT');
 
+  // Dept Head deadlines form
+  const [dlStreamId, setDlStreamId] = React.useState('ALL');
+  const [dlCredit, setDlCredit] = React.useState('');
+  const [dlExam, setDlExam] = React.useState('');
+  const [dlSaving, setDlSaving] = React.useState(false);
+
+  // Statement editor state
   const [selectedStmt, setSelectedStmt] = React.useState<StatementDetail | null>(null);
+  const [selectedDeadline, setSelectedDeadline] = React.useState<string | null>(null);
   const [editRows, setEditRows] = React.useState<StatementRowItem[]>([]);
+  const [editExamDate, setEditExamDate] = React.useState('');
+  const [editWrittenStart, setEditWrittenStart] = React.useState('');
+  const [editWrittenEnd, setEditWrittenEnd] = React.useState('');
+  const [editOralStart, setEditOralStart] = React.useState('');
+  const [editOralEnd, setEditOralEnd] = React.useState('');
   const [saving, setSaving] = React.useState(false);
 
-  // Summary tab state
+  // Summary generator state (on-demand!)
   const [sumGroupId, setSumGroupId] = React.useState('');
-  const [sumSemester, setSumSemester] = React.useState(1);
+  const [sumPeriod, setSumPeriod] = React.useState<SummaryPeriod>('YEAR_1');
   const [summary, setSummary] = React.useState<SummaryData | null>(null);
+  const [generatingSummary, setGeneratingSummary] = React.useState(false);
+
+  // Student access request state & Registrar queue
+  const [studentGroup, setStudentGroup] = React.useState<{
+    id: string;
+    name: string;
+    course: number;
+  } | null>(null);
+  const [accessRequests, setAccessRequests] = React.useState<AccessRequestItem[]>([]);
+  const [reqPeriod, setReqPeriod] = React.useState<SummaryPeriod>('YEAR_1');
+  const [reqReason, setReqReason] = React.useState('');
+  const [reqSubmitting, setReqSubmitting] = React.useState(false);
 
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
 
-  const loadList = React.useCallback(async () => {
-    const res = await fetch('/api/statements', { cache: 'no-store' });
+  const loadAccessRequests = React.useCallback(async () => {
+    const res = await fetch('/api/statements/access', { cache: 'no-store' });
     if (!res.ok) return;
     const j = await res.json();
-    setRole(j.role || '');
-    setStatements(j.statements || []);
-    setStreams(j.streams || []);
-    setGroups(j.groups || []);
-    setDebtThreshold(j.debtThreshold || 100000);
-    setDebtHardBlock(Boolean(j.debtHardBlock));
-    if (!newStreamId && j.streams?.[0]) setNewStreamId(j.streams[0].id);
-    if (!sumGroupId && j.groups?.[0]) setSumGroupId(j.groups[0].id);
-  }, [newStreamId, sumGroupId]);
+    setAccessRequests(j.requests || []);
+    if (j.group) setStudentGroup(j.group);
+  }, []);
+
+  const loadList = React.useCallback(async () => {
+    setLoadingInit(true);
+    try {
+      const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+      const meJson = meRes.ok ? await meRes.json() : null;
+      const activeRole = meJson?.user?.role || '';
+      setRole(activeRole);
+
+      if (activeRole === 'STUDENT') {
+        await loadAccessRequests();
+        return;
+      }
+
+      const res = await fetch('/api/statements', { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        setStatements(j.statements || []);
+        setStreams(j.streams || []);
+        setGroups(j.groups || []);
+        setDebtThreshold(j.debtThreshold || 100000);
+        setDebtHardBlock(Boolean(j.debtHardBlock));
+        const dls = j.deadlines || { creditDefault: null, examDefault: null };
+        setDeadlines(dls);
+        setDlCredit((prev) => prev || (dls.creditDefault ? dls.creditDefault.slice(0, 10) : ''));
+        setDlExam((prev) => prev || (dls.examDefault ? dls.examDefault.slice(0, 10) : ''));
+        if (!newStreamId && j.streams?.[0]) setNewStreamId(j.streams[0].id);
+        if (!sumGroupId && j.groups?.[0]) setSumGroupId(j.groups[0].id);
+      }
+
+      if (['REGISTRAR', 'ADMIN', 'DEPT_HEAD', 'DIRECTOR'].includes(activeRole)) {
+        await loadAccessRequests();
+      }
+    } finally {
+      setLoadingInit(false);
+    }
+  }, [loadAccessRequests, newStreamId, sumGroupId]);
 
   React.useEffect(() => {
     void loadList();
   }, [loadList]);
 
-  const loadSummary = React.useCallback(async (gId: string, sem: number) => {
-    if (!gId) return;
-    const res = await fetch(`/api/statements/summary?groupId=${gId}&semester=${sem}`, {
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      setSummary(await res.json());
+  async function generateSummary(targetGroupId: string, period: SummaryPeriod) {
+    if (!targetGroupId) return;
+    setError('');
+    setGeneratingSummary(true);
+    try {
+      const res = await fetch(
+        `/api/statements/summary?groupId=${encodeURIComponent(
+          targetGroupId
+        )}&period=${encodeURIComponent(period)}`,
+        { cache: 'no-store' }
+      );
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Не удалось сформировать сводную ведомость');
+        setSummary(null);
+        return;
+      }
+      setSummary(j);
+    } finally {
+      setGeneratingSummary(false);
     }
-  }, []);
-
-  React.useEffect(() => {
-    if (sumGroupId) void loadSummary(sumGroupId, sumSemester);
-  }, [sumGroupId, sumSemester, loadSummary]);
+  }
 
   async function openStatement(id: string) {
     setError('');
@@ -196,7 +465,13 @@ export default function StatementsPage() {
     if (res.ok) {
       const j = await res.json();
       setSelectedStmt(j.statement);
+      setSelectedDeadline(j.deadline || null);
       setEditRows(j.statement.rows || []);
+      setEditExamDate(j.statement.examDate ? j.statement.examDate.slice(0, 10) : '');
+      setEditWrittenStart(j.statement.writtenStart || '');
+      setEditWrittenEnd(j.statement.writtenEnd || '');
+      setEditOralStart(j.statement.oralStart || '');
+      setEditOralEnd(j.statement.oralEnd || '');
     }
   }
 
@@ -215,9 +490,42 @@ export default function StatementsPage() {
       setError(j.error || 'Ошибка создания ведомости');
       return;
     }
-    setNotice('Ведомость синхронизирована с журналом.');
+    setNotice(
+      newType === 'CREDIT'
+        ? 'Зачётная ведомость (Шаг 1) сформирована. Заполните оценки и скачайте Excel.'
+        : 'Экзаменационная ведомость (Шаг 2) сформирована с учётом рейтинга допуска.'
+    );
     await loadList();
     if (j.statementId) await openStatement(j.statementId);
+  }
+
+  async function saveDeadlines(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setDlSaving(true);
+    try {
+      const res = await fetch('/api/statements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SET_DEADLINES',
+          applyAllStreams: dlStreamId === 'ALL',
+          streamId: dlStreamId === 'ALL' ? undefined : dlStreamId,
+          creditDeadline: dlCredit || null,
+          examDeadline: dlExam || null,
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Не удалось сохранить дедлайны');
+        return;
+      }
+      setNotice('Дедлайны Зачётной и Экзаменационной ведомостей сохранены, преподаватели уведомлены.');
+      await loadList();
+    } finally {
+      setDlSaving(false);
+    }
   }
 
   function updateCell(rowId: string, field: keyof StatementRowItem, raw: string) {
@@ -243,6 +551,11 @@ export default function StatementsPage() {
         body: JSON.stringify({
           statementId: selectedStmt.id,
           action,
+          examDate: editExamDate || undefined,
+          writtenStart: editWrittenStart || undefined,
+          writtenEnd: editWrittenEnd || undefined,
+          oralStart: editOralStart || undefined,
+          oralEnd: editOralEnd || undefined,
           rows:
             action === 'SAVE_ROWS' || action === 'SUBMIT'
               ? editRows.map((r) => ({
@@ -268,27 +581,254 @@ export default function StatementsPage() {
       }
       setNotice(
         action === 'APPROVE'
-          ? 'Ведомость утверждена Офис-регистратором.'
+          ? 'Ведомость утверждена.'
           : action === 'SUBMIT'
           ? 'Ведомость сдана на проверку Офис-регистратору.'
           : action === 'REOPEN'
           ? 'Ведомость возвращена в черновик.'
-          : 'Данные ведомости сохранены и пересчитаны.'
+          : 'Данные ведомости сохранены и пересчитаны. Теперь можно скачать заполненный Excel!'
       );
       await loadList();
       await openStatement(selectedStmt.id);
-      if (sumGroupId) await loadSummary(sumGroupId, sumSemester);
     } finally {
       setSaving(false);
     }
   }
 
-  const canCreate = ['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  async function requestStudentAccess(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setReqSubmitting(true);
+    try {
+      const res = await fetch('/api/statements/access', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ period: reqPeriod, reason: reqReason }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Не удалось отправить запрос');
+        return;
+      }
+      setReqReason('');
+      setNotice(
+        'Запрос отправлен Офис-регистратору. После одобрения вы сможете просмотреть и скачать Сводную ведомость здесь.'
+      );
+      await loadAccessRequests();
+    } finally {
+      setReqSubmitting(false);
+    }
+  }
+
+  async function decideAccessRequest(id: string, decision: 'APPROVE' | 'REJECT') {
+    setError('');
+    setNotice('');
+    const res = await fetch('/api/statements/access', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, decision }),
+    });
+    const j = await res.json();
+    if (!res.ok) {
+      setError(j.error || 'Ошибка обработки запроса');
+      return;
+    }
+    setNotice(
+      decision === 'APPROVE'
+        ? 'Доступ к Сводной ведомости одобрен, студенту отправлено уведомление.'
+        : 'Запрос студента отклонён.'
+    );
+    await loadAccessRequests();
+  }
+
+  if (loadingInit) {
+    return (
+      <div className="py-16 text-center text-sm text-slate-500">
+        Загрузка модуля ведомостей...
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STUDENT VIEW — Access Request to Registrar for Summary Statement
+  // =========================================================================
+  if (role === 'STUDENT') {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+            <FileSpreadsheet className="h-6 w-6 text-etec-600" />
+            Сводная ведомость (доступ по запросу)
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Для просмотра и скачивания сводной ведомости вашей группы{' '}
+            {studentGroup ? <strong>{studentGroup.name}</strong> : ''} необходимо отправить запрос Офис-регистратору и дождаться одобрения.
+          </p>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+            {notice}
+          </div>
+        )}
+
+        <Card className="border-etec-200">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <KeyRound className="h-5 w-5 text-etec-600" />
+              Запросить доступ у Офис-регистратора
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={requestStudentAccess}
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+            >
+              <select
+                value={reqPeriod}
+                onChange={(e) => setReqPeriod(e.target.value as SummaryPeriod)}
+                className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
+              >
+                {PERIOD_OPTIONS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <Input
+                value={reqReason}
+                onChange={(e) => setReqReason(e.target.value)}
+                placeholder="Комментарий (необязательно: для сверки оценок / стипендии)"
+                className="lg:col-span-2 bg-white"
+              />
+              <Button type="submit" disabled={reqSubmitting}>
+                <Send className="h-4 w-4" />
+                {reqSubmitting ? 'Отправка...' : 'Запросить доступ'}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+
+        <Card className="border-slate-200 overflow-hidden">
+          <CardHeader className="pb-3 border-b border-slate-100">
+            <CardTitle className="text-base">Мои запросы на доступ к Сводной ведомости</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {accessRequests.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <Lock className="h-8 w-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">
+                  Доступ к сводной ведомости пока не открыт
+                </p>
+                <p className="text-xs text-slate-500">
+                  Выберите нужный период выше и нажмите «Запросить доступ».
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {accessRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-slate-500">
+                          {req.requestNumber}
+                        </span>
+                        <span className="font-bold text-sm text-slate-900">
+                          {req.periodLabel}
+                        </span>
+                        <Badge
+                          variant={
+                            req.status === 'READY'
+                              ? 'success'
+                              : req.status === 'REJECTED'
+                              ? 'destructive'
+                              : 'warning'
+                          }
+                        >
+                          {req.status === 'READY'
+                            ? 'Доступ одобрен'
+                            : req.status === 'REJECTED'
+                            ? 'Отклонено'
+                            : 'Ожидает Офис-регистратора'}
+                        </Badge>
+                      </div>
+                      {req.resultNote && (
+                        <p className="text-xs text-slate-600">{req.resultNote}</p>
+                      )}
+                      <p className="text-[11px] text-slate-400">
+                        Запрос от {new Date(req.createdAt).toLocaleString('ru-RU')}
+                      </p>
+                    </div>
+
+                    {req.status === 'READY' && studentGroup && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={generatingSummary}
+                          onClick={() => void generateSummary(studentGroup.id, req.period)}
+                        >
+                          <Eye className="h-4 w-4 text-etec-600" />
+                          Посмотреть ведомость
+                        </Button>
+                        <Button size="sm" asChild>
+                          <a
+                            href={`/api/statements/summary?groupId=${encodeURIComponent(
+                              studentGroup.id
+                            )}&period=${encodeURIComponent(req.period)}&format=xlsx`}
+                          >
+                            <Download className="h-4 w-4" />
+                            Скачать Excel
+                          </a>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {summary && studentGroup && (
+          <SummaryMatrixView
+            summary={summary}
+            downloadUrl={`/api/statements/summary?groupId=${encodeURIComponent(
+              studentGroup.id
+            )}&period=${encodeURIComponent(summary.period)}&format=xlsx`}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STAFF VIEW — Hierarchy (1. Credit -> 2. Exam -> 3. Auto Summary) + Deadlines + Access Approvals
+  // =========================================================================
+  const canCreate = ['TEACHER', 'CURATOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const canApprove = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  const canSetDeadlines = ['DEPT_HEAD', 'ADMIN'].includes(role);
+  const canApproveAccess = ['REGISTRAR', 'ADMIN'].includes(role);
+
+  const selectedStreamObj = streams.find((s) => s.id === newStreamId);
+  const examBlockedForStream =
+    newType === 'EXAM' && selectedStreamObj && !selectedStreamObj.hasCreditStatement;
+
   const canEditRows =
     canCreate &&
     selectedStmt &&
     (selectedStmt.status !== 'APPROVED' || role === 'ADMIN');
+
+  const pendingAccessCount = accessRequests.filter((r) => r.status === 'NEW').length;
 
   return (
     <div className="space-y-6">
@@ -296,22 +836,145 @@ export default function StatementsPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
             <FileSpreadsheet className="h-6 w-6 text-etec-600" />
-            Ведомости (Приказ МОН РК №130) и Сводная ведомость
+            Иерархия ведомостей (Приказ МОН РК №130)
           </h1>
           <p className="text-sm text-slate-600">
-            Экзаменационная и зачётная (ОН 1–5) ведомости в связке с Журналом, автосборка Сводной ведомости, расчёт стипендий и контроль долга &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+            Ввод данных на сайте и экспорт в официальные шаблоны Excel: 1. Зачётная → 2. Экзаменационная → 3. Автоматическая Сводная ведомость
           </p>
         </div>
         {debtHardBlock && (
           <Badge variant="destructive" className="text-xs">
-            Включена жёсткая блокировка экзамена при долге &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+            Жёсткая блокировка экзамена при долге &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
           </Badge>
         )}
       </div>
 
+      {/* Visual 3-Step Statement Hierarchy Strip */}
+      <div className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-etec-700">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-etec-600 text-[11px] text-white">
+                1
+              </span>
+              Зачётная ведомость
+            </span>
+            <Badge variant="secondary" className="text-[10px]">Вручную • Обязательно</Badge>
+          </div>
+          <p className="text-xs text-slate-600">
+            Заполняется первой для всех потоков в конце семестра / РК (ОН 1–5 и зачёт).
+          </p>
+          {deadlines.creditDefault && (
+            <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1 pt-0.5">
+              <Clock className="h-3.5 w-3.5 text-etec-600" />
+              Дедлайн (Зав. отд.): {new Date(deadlines.creditDefault).toLocaleDateString('ru-RU')}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] text-white">
+                2
+              </span>
+              Экзаменационная
+            </span>
+            <Badge variant="outline" className="text-[10px]">Вручную • После Шага 1</Badge>
+          </div>
+          <p className="text-xs text-slate-600">
+            Открывается только после Зачётной (если предусмотрен экзамен). Рейтинг допуска подтягивается автоматически.
+          </p>
+          {deadlines.examDefault && (
+            <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1 pt-0.5">
+              <Clock className="h-3.5 w-3.5 text-etec-600" />
+              Дедлайн (Зав. отд.): {new Date(deadlines.examDefault).toLocaleDateString('ru-RU')}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-[11px] text-white">
+                3
+              </span>
+              Сводная ведомость
+            </span>
+            <Badge variant="success" className="text-[10px]">Автоматически</Badge>
+          </div>
+          <p className="text-xs text-slate-600">
+            Собирается по запросу за семестр, 1 год, 3 или 4 года на основе Зачётных и Экзаменационных ведомостей.
+          </p>
+        </div>
+      </div>
+
+      {/* Dept Head Deadlines Management Panel */}
+      {canSetDeadlines && (
+        <Card className="border-amber-200/80 bg-amber-50/30">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <CalendarClock className="h-5 w-5 text-etec-600" />
+              Управление дедлайнами ведомостей (Зав. отделением)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={saveDeadlines}
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end"
+            >
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Область применения</label>
+                <select
+                  value={dlStreamId}
+                  onChange={(e) => setDlStreamId(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
+                >
+                  <option value="ALL">Все потоки колледжа</option>
+                  {streams.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      [{s.group.name}] {s.subject.nameRu}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">
+                  1. Дедлайн Зачётной ведомости
+                </label>
+                <Input
+                  type="date"
+                  value={dlCredit}
+                  onChange={(e) => setDlCredit(e.target.value)}
+                  className="bg-white"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">
+                  2. Дедлайн Экзаменационной ведомости
+                </label>
+                <Input
+                  type="date"
+                  value={dlExam}
+                  onChange={(e) => setDlExam(e.target.value)}
+                  className="bg-white"
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={dlSaving}>
+                <Save className="h-4 w-4" />
+                {dlSaving ? 'Сохранение...' : 'Установить дедлайны'}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
-          {error}
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-700">
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+          <span>{error}</span>
         </div>
       )}
       {notice && (
@@ -323,23 +986,33 @@ export default function StatementsPage() {
       <Tabs defaultValue="sheets">
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="sheets">
-            Экзаменационные и зачётные ведомости ({statements.length})
+            1–2. Зачётные и Экзаменационные ({statements.length})
           </TabsTrigger>
           <TabsTrigger value="summary">
-            Сводная ведомость группы + Стипендии и долги
+            3. Сводная ведомость (1 год / 3–4 года)
           </TabsTrigger>
+          {['REGISTRAR', 'ADMIN', 'DEPT_HEAD', 'DIRECTOR'].includes(role) && (
+            <TabsTrigger value="access" className="gap-1.5">
+              Запросы студентов на доступ
+              {pendingAccessCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[10px] font-black text-white">
+                  {pendingAccessCount}
+                </span>
+              )}
+            </TabsTrigger>
+          )}
         </TabsList>
 
-        {/* TAB 1: EXAM & CREDIT STATEMENTS */}
+        {/* TAB 1: MANUAL STATEMENTS (1. CREDIT -> 2. EXAM) */}
         <TabsContent value="sheets" className="space-y-4">
           {canCreate && (
             <Card className="border-slate-200">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">
-                  Создать или синхронизировать ведомость из Журнала
+                  Создать / заполнить ведомость (Шаг 1: Зачётная → Шаг 2: Экзаменационная)
                 </CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-3">
                 <form
                   onSubmit={createOrSyncStatement}
                   className="flex flex-wrap items-center gap-3"
@@ -347,104 +1020,156 @@ export default function StatementsPage() {
                   <select
                     value={newStreamId}
                     onChange={(e) => setNewStreamId(e.target.value)}
-                    className="h-10 flex-1 min-w-[240px] rounded-lg border border-input bg-white px-3 text-sm"
+                    className="h-10 flex-1 min-w-[240px] rounded-xl border border-input bg-white px-3 text-sm"
                   >
                     {streams.map((s) => (
                       <option key={s.id} value={s.id}>
-                        [{s.group.name}] {s.subject.nameRu} ({s.code})
+                        [{s.group.name}] {s.subject.nameRu} ({s.code}){' '}
+                        {s.hasCreditStatement ? '✓ Зачётная есть' : '• Нужна Зачётная'}
                       </option>
                     ))}
                   </select>
                   <select
                     value={newType}
-                    onChange={(e) => setNewType(e.target.value as 'EXAM' | 'CREDIT')}
-                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
+                    onChange={(e) => setNewType(e.target.value as 'CREDIT' | 'EXAM')}
+                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
                   >
-                    <option value="EXAM">Экзаменационная (Приказ №130)</option>
-                    <option value="CREDIT">Зачётная / ОН 1–5 (Приказ №130)</option>
+                    <option value="CREDIT">1. Зачётная ведомость (ОН 1–5) — сначала</option>
+                    <option value="EXAM">2. Экзаменационная ведомость — после зачётной</option>
                   </select>
-                  <Button type="submit">
+                  <Button type="submit" disabled={Boolean(examBlockedForStream)}>
                     <Plus className="h-4 w-4 mr-1" />
-                    Сформировать / Синхронизировать
+                    Сформировать / Открыть
                   </Button>
                 </form>
+
+                {examBlockedForStream && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    <span className="flex items-center gap-2 font-medium">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                      По выбранному потоку ещё не заполнена <strong>Зачётная ведомость (Шаг 1)</strong>. Сначала создайте и заполните её, затем откроется Экзаменационная ведомость.
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs shrink-0"
+                      onClick={() => setNewType('CREDIT')}
+                    >
+                      Выбрать Зачётную
+                      <ArrowRight className="h-3 w-3" />
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
 
           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-            {statements.map((st) => (
-              <Card
-                key={st.id}
-                onClick={() => openStatement(st.id)}
-                className={`cursor-pointer transition border ${
-                  selectedStmt?.id === st.id
-                    ? 'border-etec-500 ring-2 ring-etec-100'
-                    : 'border-slate-200 hover:border-etec-300'
-                }`}
-              >
-                <CardContent className="p-4 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {st.number}
-                    </Badge>
-                    <Badge
-                      variant={
-                        st.status === 'APPROVED'
-                          ? 'success'
+            {statements.map((st) => {
+              const dl = formatDeadlineBadge(st.deadline);
+              return (
+                <Card
+                  key={st.id}
+                  onClick={() => openStatement(st.id)}
+                  className={`cursor-pointer transition border ${
+                    selectedStmt?.id === st.id
+                      ? 'border-etec-500 ring-2 ring-etec-100'
+                      : 'border-slate-200 hover:border-etec-300'
+                  }`}
+                >
+                  <CardContent className="p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Badge
+                          variant={st.type === 'CREDIT' ? 'secondary' : 'outline'}
+                          className="text-[10px] font-bold"
+                        >
+                          {st.type === 'CREDIT' ? 'Шаг 1 • Зачётная' : 'Шаг 2 • Экзамен'}
+                        </Badge>
+                        <span className="font-mono text-[11px] font-bold text-slate-500">
+                          {st.number}
+                        </span>
+                      </div>
+                      <Badge
+                        variant={
+                          st.status === 'APPROVED'
+                            ? 'success'
+                            : st.status === 'SUBMITTED'
+                            ? 'default'
+                            : 'secondary'
+                        }
+                      >
+                        {st.status === 'APPROVED'
+                          ? 'Утверждена'
                           : st.status === 'SUBMITTED'
-                          ? 'default'
-                          : 'secondary'
-                      }
-                    >
-                      {st.status === 'APPROVED'
-                        ? 'Утверждена'
-                        : st.status === 'SUBMITTED'
-                        ? 'Сдана'
-                        : 'Черновик'}
-                    </Badge>
-                  </div>
-                  <p className="font-bold text-sm text-slate-900 line-clamp-1">
-                    {st.stream.subject.nameRu}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Группа: <strong>{st.stream.group.name}</strong> •{' '}
-                    {st.type === 'EXAM' ? 'Экзаменационная' : 'Зачётная (ОН 1–5)'}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Преподаватель: {st.stream.teacher.fullName} • Строк: {st._count.rows}
-                  </p>
-                </CardContent>
-              </Card>
-            ))}
+                          ? 'Сдана'
+                          : 'Черновик'}
+                      </Badge>
+                    </div>
+                    <p className="font-bold text-sm text-slate-900 line-clamp-1">
+                      {st.stream.subject.nameRu}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Группа: <strong>{st.stream.group.name}</strong> • Заполнено:{' '}
+                      <strong>
+                        {st.filledRowsCount}/{st._count.rows}
+                      </strong>
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Преподаватель: {st.stream.teacher.fullName}
+                    </p>
+                    {dl && (
+                      <div className="pt-1">
+                        <Badge variant={dl.variant} className="text-[10px]">
+                          {dl.label}
+                        </Badge>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
 
           {selectedStmt && (
             <Card className="border-etec-200">
               <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
-                  <CardTitle className="text-base">
-                    {selectedStmt.type === 'EXAM'
-                      ? 'Экзаменационная ведомость'
-                      : 'Зачётная ведомость (ОН 1–5)'}{' '}
-                    № {selectedStmt.number} — {selectedStmt.stream.group.name}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge variant={selectedStmt.type === 'CREDIT' ? 'secondary' : 'outline'}>
+                      {selectedStmt.type === 'CREDIT'
+                        ? 'Шаг 1 • Зачётная ведомость (ОН 1–5)'
+                        : 'Шаг 2 • Экзаменационная ведомость'}
+                    </Badge>
+                    {selectedDeadline && (
+                      <Badge
+                        variant={formatDeadlineBadge(selectedDeadline)?.variant || 'outline'}
+                      >
+                        {formatDeadlineBadge(selectedDeadline)?.label}
+                      </Badge>
+                    )}
+                  </div>
+                  <CardTitle className="text-base mt-1.5">
+                    № {selectedStmt.number} — Группа {selectedStmt.stream.group.name}
                   </CardTitle>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     [{selectedStmt.stream.subject.code}] {selectedStmt.stream.subject.nameRu} •{' '}
                     {selectedStmt.stream.teacher.fullName}
                   </p>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`/api/statements/export?statementId=${selectedStmt.id}&format=xlsx`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    XLSX (Приказ №130)
+                    Скачать Excel (образец №130)
                   </a>
                   <a
                     href={`/api/statements/export?statementId=${selectedStmt.id}&format=pdf`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
                   >
                     <Download className="h-3.5 w-3.5" />
                     PDF
@@ -496,6 +1221,65 @@ export default function StatementsPage() {
                 </div>
               </CardHeader>
 
+              {/* Metadata inputs (Exam / Credit Date & Exam Time slots for Excel template) */}
+              {canEditRows && (
+                <div className="border-b border-slate-100 bg-slate-50/60 px-5 py-3 flex flex-wrap items-end gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-500">
+                      {selectedStmt.type === 'CREDIT' ? 'Дата проведения зачёта' : 'Дата экзамена'}
+                    </label>
+                    <Input
+                      type="date"
+                      value={editExamDate}
+                      onChange={(e) => setEditExamDate(e.target.value)}
+                      className="h-8 w-40 bg-white text-xs"
+                    />
+                  </div>
+                  {selectedStmt.type === 'EXAM' && (
+                    <>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-slate-500">
+                          Письменно (с – до)
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="time"
+                            value={editWrittenStart}
+                            onChange={(e) => setEditWrittenStart(e.target.value)}
+                            className="h-8 w-28 bg-white text-xs"
+                          />
+                          <Input
+                            type="time"
+                            value={editWrittenEnd}
+                            onChange={(e) => setEditWrittenEnd(e.target.value)}
+                            className="h-8 w-28 bg-white text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-slate-500">
+                          Устно (с – до)
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="time"
+                            value={editOralStart}
+                            onChange={(e) => setEditOralStart(e.target.value)}
+                            className="h-8 w-28 bg-white text-xs"
+                          />
+                          <Input
+                            type="time"
+                            value={editOralEnd}
+                            onChange={(e) => setEditOralEnd(e.target.value)}
+                            className="h-8 w-28 bg-white text-xs"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               <CardContent className="p-0 overflow-x-auto">
                 {selectedStmt.type === 'EXAM' ? (
                   <table className="w-full text-xs">
@@ -503,7 +1287,7 @@ export default function StatementsPage() {
                       <tr>
                         <th className="p-2.5 text-left">№</th>
                         <th className="p-2.5 text-left">ФИО обучающегося</th>
-                        <th className="p-2.5 text-center">РД (из Журнала)</th>
+                        <th className="p-2.5 text-center">РД (из Зачётной / Журнала)</th>
                         <th className="p-2.5 text-center">№ билета</th>
                         <th className="p-2.5 text-center">Письменно</th>
                         <th className="p-2.5 text-center">Устно</th>
@@ -647,15 +1431,21 @@ export default function StatementsPage() {
           )}
         </TabsContent>
 
-        {/* TAB 2: GROUP SUMMARY SHEET WITH SCHOLARSHIPS & DEBTS */}
+        {/* TAB 2: ON-DEMAND AUTOMATIC SUMMARY STATEMENT (1 YEAR / 3-4 YEARS) */}
         <TabsContent value="summary" className="space-y-4">
           <Card className="border-slate-200">
-            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-etec-600" />
+                Генерация Сводной ведомости по запросу (на основе Зачётной и Экзаменационной)
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <select
                   value={sumGroupId}
                   onChange={(e) => setSumGroupId(e.target.value)}
-                  className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold"
+                  className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
                 >
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -664,125 +1454,138 @@ export default function StatementsPage() {
                   ))}
                 </select>
                 <select
-                  value={sumSemester}
-                  onChange={(e) => setSumSemester(Number(e.target.value))}
-                  className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
+                  value={sumPeriod}
+                  onChange={(e) => setSumPeriod(e.target.value as SummaryPeriod)}
+                  className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
                 >
-                  <option value={1}>1 семестр</option>
-                  <option value={2}>2 семестр</option>
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
-              </div>
-              {sumGroupId && (
-                <a
-                  href={`/api/statements/summary?groupId=${sumGroupId}&semester=${sumSemester}&format=xlsx`}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-etec-600 px-4 text-xs font-bold text-white hover:bg-etec-700"
+                <Button
+                  type="button"
+                  disabled={!sumGroupId || generatingSummary}
+                  onClick={() => void generateSummary(sumGroupId, sumPeriod)}
                 >
-                  <Download className="h-4 w-4" />
-                  Скачать Сводную ведомость (.xlsx)
-                </a>
-              )}
+                  <Sparkles className="h-4 w-4" />
+                  {generatingSummary
+                    ? 'Формирование...'
+                    : 'Сгенерировать сводную ведомость'}
+                </Button>
+              </div>
             </CardContent>
           </Card>
 
-          {summary && (
-            <>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                  <p className="text-xs font-semibold text-emerald-800">
-                    Повышенная стипендия (все «5»)
-                  </p>
-                  <p className="text-2xl font-extrabold text-emerald-900 mt-1">
-                    {summary.stats.enhancedCount}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-3">
-                  <p className="text-xs font-semibold text-slate-600">
-                    Обычная стипендия (без «3»)
-                  </p>
-                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
-                    {summary.stats.standardCount}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-amber-300 bg-amber-100/70 p-3">
-                  <p className="text-xs font-semibold text-amber-900">
-                    Лишение стипендии (есть «3» / долг)
-                  </p>
-                  <p className="text-2xl font-extrabold text-amber-950 mt-1">
-                    {summary.stats.lostCount}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-                  <p className="text-xs font-semibold text-red-800">
-                    Платники с долгом &gt; {summary.stats.debtThreshold.toLocaleString('ru-RU')} ₸
-                  </p>
-                  <p className="text-2xl font-extrabold text-red-900 mt-1">
-                    {summary.stats.paidDebtCount}
-                  </p>
-                </div>
-              </div>
-
-              <Card className="border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 border-b text-slate-700">
-                      <tr>
-                        <th className="p-2.5 text-left">№</th>
-                        <th className="p-2.5 text-left min-w-[180px]">Білім алушының Т.А.Ә.</th>
-                        {summary.subjects.map((sub) => (
-                          <th key={sub.streamId} className="p-2 text-center min-w-[95px]">
-                            <p className="font-bold line-clamp-2">{sub.subjectName}</p>
-                            <p className="text-[10px] text-slate-400 font-normal">
-                              {sub.hoursTotal}ч • {sub.controlFormLabel}
-                            </p>
-                          </th>
-                        ))}
-                        <th className="p-2 text-center bg-orange-50/70">&quot;5&quot;</th>
-                        <th className="p-2 text-center bg-orange-50/70">&quot;4&quot;</th>
-                        <th className="p-2 text-center bg-orange-50/70">&quot;3&quot;</th>
-                        <th className="p-2 text-center bg-amber-50/70">% Үлгер.</th>
-                        <th className="p-2 text-center bg-amber-50/70">% Сапа</th>
-                        <th className="p-2 text-center bg-amber-50/70">Ср. балл</th>
-                        <th className="p-2.5 text-left min-w-[180px]">Стипендия / Оплата</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {summary.students.map((st) => (
-                        <tr key={st.studentId} className={tierRowClass(st.evaluation.tier)}>
-                          <td className="p-2.5">{st.index}</td>
-                          <td className="p-2.5 font-bold text-slate-900">{st.fullName}</td>
-                          {summary.subjects.map((sub) => {
-                            const sc = st.scoresByStream[sub.streamId];
-                            return (
-                              <td key={sub.streamId} className="p-2 text-center font-semibold">
-                                {sc && sc.score !== null ? (
-                                  <span>
-                                    {Math.round(sc.score)}{' '}
-                                    <span className="text-slate-500">({sc.trad5})</span>
-                                  </span>
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                            );
-                          })}
-                          <td className="p-2 text-center font-bold">{st.evaluation.count5}</td>
-                          <td className="p-2 text-center font-bold">{st.evaluation.count4}</td>
-                          <td className="p-2 text-center font-bold">{st.evaluation.count3}</td>
-                          <td className="p-2 text-center">{st.evaluation.passPercent}%</td>
-                          <td className="p-2 text-center">{st.evaluation.qualityPercent}%</td>
-                          <td className="p-2 text-center font-bold">
-                            {st.evaluation.avgScore ?? '—'}
-                          </td>
-                          <td className="p-2.5 font-bold text-xs">{st.evaluation.labelRu}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            </>
+          {!summary ? (
+            <Card className="border-dashed border-slate-300 bg-slate-50/50">
+              <CardContent className="py-12 text-center space-y-2">
+                <FileSpreadsheet className="h-9 w-9 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700">
+                  Выберите группу и период (семестр, 1 год, 3 года или 4 года)
+                </p>
+                <p className="text-xs text-slate-500">
+                  Нажмите «Сгенерировать сводную ведомость» — система автоматически соберёт оценки из Зачётных и Экзаменационных ведомостей и подготовит Excel-файл по образцу ЕТЭК.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <SummaryMatrixView
+              summary={summary}
+              downloadUrl={`/api/statements/summary?groupId=${encodeURIComponent(
+                summary.group.id
+              )}&period=${encodeURIComponent(summary.period)}&format=xlsx`}
+            />
           )}
         </TabsContent>
+
+        {/* TAB 3: REGISTRAR APPROVAL QUEUE FOR STUDENT SUMMARY ACCESS */}
+        {['REGISTRAR', 'ADMIN', 'DEPT_HEAD', 'DIRECTOR'].includes(role) && (
+          <TabsContent value="access" className="space-y-4">
+            <Card className="border-slate-200 overflow-hidden">
+              <CardHeader className="border-b border-slate-100 pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-etec-600" />
+                  Запросы студентов на просмотр и скачивание Сводной ведомости
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0">
+                {accessRequests.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    Запросов от студентов на доступ к Сводной ведомости пока нет.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {accessRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-bold text-slate-500">
+                              {req.requestNumber}
+                            </span>
+                            <span className="font-bold text-sm text-slate-900">
+                              {req.student?.fullName}
+                            </span>
+                            <Badge variant="outline">{req.student?.groupName}</Badge>
+                            <Badge
+                              variant={
+                                req.status === 'READY'
+                                  ? 'success'
+                                  : req.status === 'REJECTED'
+                                  ? 'destructive'
+                                  : 'warning'
+                              }
+                            >
+                              {req.status === 'READY'
+                                ? 'Одобрено'
+                                : req.status === 'REJECTED'
+                                ? 'Отклонено'
+                                : 'Ожидает решения'}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-slate-700">
+                            Период: <strong>{req.periodLabel}</strong>
+                            {req.reason ? ` • Причина: ${req.reason}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            ИИН: {req.student?.iin} • Подано:{' '}
+                            {new Date(req.createdAt).toLocaleString('ru-RU')}
+                          </p>
+                        </div>
+
+                        {canApproveAccess && req.status === 'NEW' && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              size="sm"
+                              className="bg-emerald-600 hover:bg-emerald-700"
+                              onClick={() => void decideAccessRequest(req.id, 'APPROVE')}
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                              Одобрить доступ
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-red-600 border-red-200 hover:bg-red-50"
+                              onClick={() => void decideAccessRequest(req.id, 'REJECT')}
+                            >
+                              <XCircle className="h-4 w-4" />
+                              Отклонить
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

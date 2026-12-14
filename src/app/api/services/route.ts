@@ -13,7 +13,7 @@ export async function GET() {
     const st = user.studentProfile;
     if (!st) return NextResponse.json({ role: user.role, requests: [] });
     const requests = await prisma.serviceRequest.findMany({
-      where: { studentId: st.id },
+      where: { studentId: st.id, category: { not: 'SUMMARY_ACCESS' } },
       include: { handler: { select: { fullName: true } } },
       orderBy: { createdAt: 'desc' },
     });
@@ -25,6 +25,7 @@ export async function GET() {
   }
 
   const requests = await prisma.serviceRequest.findMany({
+    where: { category: { not: 'SUMMARY_ACCESS' } },
     include: {
       student: {
         include: {

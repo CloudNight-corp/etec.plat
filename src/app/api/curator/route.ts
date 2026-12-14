@@ -9,12 +9,20 @@ export async function GET() {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   const groups = await prisma.group.findMany({
-    where: user.role === 'CURATOR' ? { curatorId: user.id } : undefined,
+    where:
+      user.role === 'TEACHER' || user.role === 'CURATOR'
+        ? {
+            OR: [
+              { curatorId: user.id },
+              { streams: { some: { teacherId: user.id } } },
+            ],
+          }
+        : undefined,
     include: {
       specialty: true,
       students: {
@@ -96,7 +104,7 @@ export async function POST(req: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

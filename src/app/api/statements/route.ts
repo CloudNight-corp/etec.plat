@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
+import { notifyRoleGroup } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 
 const ALLOWED_VIEW_ROLES = [
@@ -14,14 +15,21 @@ const ALLOWED_VIEW_ROLES = [
   'ADMIN',
 ];
 
-async function getDebtPolicy() {
-  const [thresholdSetting, blockSetting] = await Promise.all([
-    prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
-    prisma.systemSetting.findUnique({ where: { key: 'debt_hard_block_exam' } }),
-  ]);
+async function getPoliciesAndDeadlines() {
+  const [thresholdSetting, blockSetting, creditDlSetting, examDlSetting] =
+    await Promise.all([
+      prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
+      prisma.systemSetting.findUnique({ where: { key: 'debt_hard_block_exam' } }),
+      prisma.systemSetting.findUnique({ where: { key: 'credit_statement_deadline' } }),
+      prisma.systemSetting.findUnique({ where: { key: 'exam_statement_deadline' } }),
+    ]);
   return {
     debtThreshold: Number(thresholdSetting?.value || 100000),
     debtHardBlock: blockSetting?.value === 'true',
+    deadlines: {
+      creditDefault: creditDlSetting?.value || null,
+      examDefault: examDlSetting?.value || null,
+    },
   };
 }
 
@@ -34,7 +42,7 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const statementId = searchParams.get('id');
-  const policy = await getDebtPolicy();
+  const policy = await getPoliciesAndDeadlines();
 
   if (statementId) {
     const statement = await prisma.gradeStatement.findUnique({
@@ -62,14 +70,20 @@ export async function GET(req: Request) {
     if (!statement) {
       return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
     }
-    return NextResponse.json({ statement, ...policy });
+    const deadline =
+      statement.type === 'CREDIT'
+        ? statement.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
+        : statement.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
+
+    return NextResponse.json({ statement, deadline, ...policy });
   }
 
-  const streamWhere = user.role === 'TEACHER' ? { teacherId: user.id } : {};
+  const isTeacher = user.role === 'TEACHER' || user.role === 'CURATOR';
+  const streamWhere = isTeacher ? { teacherId: user.id } : {};
 
   const [statements, streams, groups] = await Promise.all([
     prisma.gradeStatement.findMany({
-      where: user.role === 'TEACHER' ? { stream: { teacherId: user.id } } : {},
+      where: isTeacher ? { stream: { teacherId: user.id } } : {},
       include: {
         stream: {
           include: {
@@ -79,8 +93,9 @@ export async function GET(req: Request) {
           },
         },
         _count: { select: { rows: true } },
+        rows: { select: { finalScore: true } },
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ type: 'desc' }, { updatedAt: 'desc' }],
     }),
     prisma.stream.findMany({
       where: streamWhere,
@@ -92,16 +107,52 @@ export async function GET(req: Request) {
       orderBy: { code: 'asc' },
     }),
     prisma.group.findMany({
+      where: isTeacher
+        ? {
+            OR: [
+              { curatorId: user.id },
+              { streams: { some: { teacherId: user.id } } },
+            ],
+          }
+        : undefined,
       include: { specialty: true },
       orderBy: { name: 'asc' },
     }),
   ]);
 
+  // Build map of which streams already have a filled/submitted Credit Statement (Step 1 of hierarchy)
+  const creditReadyByStream: Record<string, boolean> = {};
+  for (const st of statements) {
+    if (st.type === 'CREDIT') {
+      const hasAnyScore = st.rows.some((r) => r.finalScore !== null);
+      creditReadyByStream[st.streamId] =
+        st.status === 'SUBMITTED' || st.status === 'APPROVED' || hasAnyScore;
+    }
+  }
+
+  const enrichedStatements = statements.map(({ rows, ...st }) => {
+    const deadline =
+      st.type === 'CREDIT'
+        ? st.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
+        : st.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
+    return {
+      ...st,
+      filledRowsCount: rows.filter((r) => r.finalScore !== null).length,
+      deadline,
+    };
+  });
+
   return NextResponse.json({
     role: user.role,
-    statements,
-    streams,
+    statements: enrichedStatements,
+    streams: streams.map((s) => ({
+      ...s,
+      creditDeadline: s.pk2Deadline?.toISOString() || policy.deadlines.creditDefault,
+      examDeadline: s.examDeadline?.toISOString() || policy.deadlines.examDefault,
+      hasCreditStatement: Boolean(creditReadyByStream[s.id]),
+    })),
     groups,
+    creditReadyByStream,
     ...policy,
   });
 }
@@ -114,17 +165,20 @@ const createStatementSchema = z.object({
 
 /**
  * Creates (or syncs existing) Order #130 Statement from Journal grades for a stream.
+ * Enforces strict hierarchy:
+ * 1. CREDIT (Зачётная ведомость) MUST be created & filled first.
+ * 2. EXAM (Экзаменационная ведомость) can only be created AFTER CREDIT exists for the stream.
  */
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['TEACHER', 'CURATOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   try {
     const parsed = createStatementSchema.parse(await req.json());
-    const policy = await getDebtPolicy();
+    const policy = await getPoliciesAndDeadlines();
 
     const stream = await prisma.stream.findUnique({
       where: { id: parsed.streamId },
@@ -139,14 +193,39 @@ export async function POST(req: Request) {
           },
         },
         grades: true,
+        statements: { include: { rows: true } },
       },
     });
 
     if (!stream) {
       return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
     }
-    if (user.role === 'TEACHER' && stream.teacherId !== user.id) {
+    if (
+      (user.role === 'TEACHER' || user.role === 'CURATOR') &&
+      stream.teacherId !== user.id
+    ) {
       return NextResponse.json({ error: 'Нет доступа к чужому потоку' }, { status: 403 });
+    }
+
+    // Strict Hierarchy Check: Step 1 (CREDIT) -> Step 2 (EXAM)
+    const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
+    if (parsed.type === 'EXAM') {
+      const creditHasScores =
+        existingCredit &&
+        (existingCredit.status === 'SUBMITTED' ||
+          existingCredit.status === 'APPROVED' ||
+          existingCredit.rows.some((r) => r.finalScore !== null || r.roAvg !== null));
+
+      if (!existingCredit || !creditHasScores) {
+        return NextResponse.json(
+          {
+            error:
+              'Нарушение иерархии ведомостей: сначала необходимо создать и заполнить Зачётную ведомость (Шаг 1) по этому потоку, и только затем открывать Экзаменационную ведомость (Шаг 2).',
+            code: 'CREDIT_REQUIRED_FIRST',
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const students = stream.group.students.filter(
@@ -176,10 +255,20 @@ export async function POST(req: Request) {
       },
     });
 
-    // Sync rows from journal for any missing students (and refresh admissionRating / debt flag)
+    // Map credit statement scores to pull into EXAM admission rating automatically
+    const creditRowByStudent = new Map(
+      (existingCredit?.rows ?? []).map((r) => [r.studentId, r])
+    );
+
     for (const st of students) {
       const stGrades = stream.grades.filter((g) => g.studentId === st.id);
       const summary = calculateStreamSummary(stGrades, stream.subject.controlForm);
+      const creditRow = creditRowByStudent.get(st.id);
+      const admissionRating =
+        parsed.type === 'EXAM'
+          ? creditRow?.finalScore ?? creditRow?.roAvg ?? summary.rd
+          : summary.rd;
+
       const blockedByDebt =
         st.fundingType === 'PAID' && st.tuitionDebt > policy.debtThreshold;
 
@@ -191,15 +280,15 @@ export async function POST(req: Request) {
           },
         },
         update: {
-          admissionRating: summary.rd,
+          admissionRating,
           blockedByDebt,
         },
         create: {
           statementId: statement.id,
           studentId: st.id,
-          admissionRating: summary.rd,
-          examTotalScore: summary.exam,
-          creditScore: parsed.type === 'CREDIT' ? summary.exam : null,
+          admissionRating,
+          examTotalScore: parsed.type === 'EXAM' ? summary.exam : null,
+          creditScore: parsed.type === 'CREDIT' ? summary.rd ?? summary.exam : null,
           finalScore: summary.finalScore,
           letter: summary.letter,
           gpa: summary.gpa,
@@ -217,8 +306,16 @@ export async function POST(req: Request) {
 }
 
 const patchStatementSchema = z.object({
-  statementId: z.string().min(1),
-  action: z.enum(['SAVE_ROWS', 'SUBMIT', 'APPROVE', 'REOPEN']).default('SAVE_ROWS'),
+  statementId: z.string().optional(),
+  action: z
+    .enum(['SAVE_ROWS', 'SUBMIT', 'APPROVE', 'REOPEN', 'SET_DEADLINES'])
+    .default('SAVE_ROWS'),
+  // For SET_DEADLINES (DEPT_HEAD / ADMIN)
+  streamId: z.string().optional(),
+  applyAllStreams: z.boolean().optional(),
+  creditDeadline: z.string().nullable().optional(),
+  examDeadline: z.string().nullable().optional(),
+  // For statement editing
   examDate: z.string().optional(),
   writtenStart: z.string().optional(),
   writtenEnd: z.string().optional(),
@@ -247,13 +344,93 @@ const patchStatementSchema = z.object({
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['TEACHER', 'CURATOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   try {
     const parsed = patchStatementSchema.parse(await req.json());
-    const policy = await getDebtPolicy();
+    const policy = await getPoliciesAndDeadlines();
+
+    // Dept Head sets deadlines for Credit & Exam statements
+    if (parsed.action === 'SET_DEADLINES') {
+      if (!['DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json(
+          { error: 'Устанавливать дедлайны ведомостей может только Зав. отделением' },
+          { status: 403 }
+        );
+      }
+
+      const creditDate = parsed.creditDeadline ? new Date(parsed.creditDeadline) : null;
+      const examDate = parsed.examDeadline ? new Date(parsed.examDeadline) : null;
+
+      if (creditDate && examDate && examDate < creditDate) {
+        return NextResponse.json(
+          {
+            error:
+              'Дедлайн Экзаменационной ведомости не может быть раньше дедлайна Зачётной ведомости.',
+          },
+          { status: 400 }
+        );
+      }
+
+      if (parsed.applyAllStreams || !parsed.streamId) {
+        if (parsed.creditDeadline !== undefined) {
+          await prisma.systemSetting.upsert({
+            where: { key: 'credit_statement_deadline' },
+            update: { value: parsed.creditDeadline || '' },
+            create: {
+              key: 'credit_statement_deadline',
+              value: parsed.creditDeadline || '',
+              description: 'Дедлайн сдачи Зачётной ведомости (Зав. отделением)',
+            },
+          });
+        }
+        if (parsed.examDeadline !== undefined) {
+          await prisma.systemSetting.upsert({
+            where: { key: 'exam_statement_deadline' },
+            update: { value: parsed.examDeadline || '' },
+            create: {
+              key: 'exam_statement_deadline',
+              value: parsed.examDeadline || '',
+              description: 'Дедлайн сдачи Экзаменационной ведомости (Зав. отделением)',
+            },
+          });
+        }
+        await prisma.stream.updateMany({
+          data: {
+            ...(parsed.creditDeadline !== undefined ? { pk2Deadline: creditDate } : {}),
+            ...(parsed.examDeadline !== undefined ? { examDeadline: examDate } : {}),
+          },
+        });
+      } else {
+        await prisma.stream.update({
+          where: { id: parsed.streamId },
+          data: {
+            ...(parsed.creditDeadline !== undefined ? { pk2Deadline: creditDate } : {}),
+            ...(parsed.examDeadline !== undefined ? { examDeadline: examDate } : {}),
+          },
+        });
+      }
+
+      await notifyRoleGroup(
+        ['TEACHER'],
+        'Установлены дедлайны ведомостей (Зав. отделением)',
+        `Зачётная ведомость: ${
+          creditDate ? creditDate.toLocaleDateString('ru-RU') : 'не задан'
+        } • Экзаменационная ведомость: ${
+          examDate ? examDate.toLocaleDateString('ru-RU') : 'не задан'
+        }.`,
+        '/statements',
+        'STATEMENT_DEADLINE'
+      );
+
+      return NextResponse.json({ ok: true });
+    }
+
+    if (!parsed.statementId) {
+      return NextResponse.json({ error: 'statementId обязателен' }, { status: 400 });
+    }
 
     const stmt = await prisma.gradeStatement.findUnique({
       where: { id: parsed.statementId },
@@ -285,7 +462,7 @@ export async function PATCH(req: Request) {
     }
 
     if (parsed.action === 'REOPEN') {
-      if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
+      if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
       await prisma.gradeStatement.update({
@@ -330,7 +507,12 @@ export async function PATCH(req: Request) {
         let examTotal: number | null = r.examTotalScore ?? null;
 
         if (stmt.type === 'EXAM') {
-          if (r.writtenScore !== null && r.writtenScore !== undefined && r.oralScore !== null && r.oralScore !== undefined) {
+          if (
+            r.writtenScore !== null &&
+            r.writtenScore !== undefined &&
+            r.oralScore !== null &&
+            r.oralScore !== undefined
+          ) {
             examTotal = round2((r.writtenScore + r.oralScore) / 2);
           } else if (examTotal === null && (r.writtenScore ?? r.oralScore) !== null) {
             examTotal = r.writtenScore ?? r.oralScore ?? null;
