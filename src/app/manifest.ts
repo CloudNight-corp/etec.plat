@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       'Автоматизированная информационная система управления учебным процессом ЕТЭК',
     start_url: '/dashboard',
     display: 'standalone',
-    background_color: '#FFF7ED',
-    theme_color: '#EA580C',
+    background_color: '#F3F5F8',
+    theme_color: '#182840',
     orientation: 'portrait-primary',
     icons: [
       {
