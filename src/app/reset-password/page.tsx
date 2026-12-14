@@ -4,6 +4,7 @@ import { CheckCircle2, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
+import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -38,8 +39,14 @@ function ResetPasswordInner() {
   }
 
   return (
-    <div className="min-h-screen bg-etec-50/50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md border-etec-200 shadow-lg">
+    <div className="min-h-screen bg-[#F3F5F8] flex flex-col">
+      <div className="h-14 bg-[#182840] px-6 flex items-center">
+        <Link href="/login">
+          <EtecSpaceLogo variant="dark" subtitle="ЕТЭК · г. Алматы" />
+        </Link>
+      </div>
+      <div className="flex-1 flex items-center justify-center p-4">
+        <Card className="w-full max-w-md border-slate-200/90">
         <CardHeader>
           <CardTitle>Установка нового пароля</CardTitle>
           <CardDescription>Одноразовый 15-минутный токен подтверждения</CardDescription>
@@ -80,6 +87,7 @@ function ResetPasswordInner() {
           )}
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 }

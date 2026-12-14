@@ -23,7 +23,7 @@ export default async function SitemapPage() {
             {dict.nav.sitemap}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Все модули АИС «ETEC Platonus», доступные для активной роли
+            Все модули etecSpace, доступные для активной роли
           </p>
         </div>
         <Badge variant="default" className="text-xs px-3 py-1">

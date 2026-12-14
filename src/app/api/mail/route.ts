@@ -118,7 +118,7 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!CAN_COMPOSE_ROLES.includes(user.role)) {
     return NextResponse.json(
-      { error: 'Отправка писем доступна только сотрудникам (как в Platonus)' },
+      { error: 'Отправка писем доступна только сотрудникам' },
       { status: 403 }
     );
   }

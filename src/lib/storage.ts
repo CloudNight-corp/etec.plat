@@ -29,7 +29,7 @@ function getS3Config() {
   return {
     endpoint,
     region: process.env.S3_REGION || 'us-east-1',
-    bucket: process.env.S3_BUCKET || 'etec-platonus',
+    bucket: process.env.S3_BUCKET || 'etecspace',
     accessKeyId: process.env.S3_ACCESS_KEY || 'minioadmin',
     secretAccessKey: process.env.S3_SECRET_KEY || 'minioadmin',
   };
@@ -65,7 +65,7 @@ async function ensureBucket(client: S3Client, bucket: string) {
 
 function getLocalBaseDir(): string {
   if (process.env.VERCEL && !process.env.LOCAL_STORAGE_DIR) {
-    return path.join(os.tmpdir(), 'etec-platonus-uploads');
+    return path.join(os.tmpdir(), 'etecspace-uploads');
   }
   const rel = process.env.LOCAL_STORAGE_DIR || '.data/uploads';
   return path.isAbsolute(rel) ? rel : path.join(process.cwd(), rel);

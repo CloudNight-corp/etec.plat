@@ -1,7 +1,8 @@
-import { CheckCircle2, GraduationCap, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
+import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { prisma } from '@/lib/prisma';
 
 export default async function VerifyDocumentPage({
@@ -26,19 +27,14 @@ export default async function VerifyDocumentPage({
   });
 
   return (
-    <div className="min-h-screen bg-etec-50/50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-lg border-etec-200 shadow-xl">
-        <CardHeader className="bg-gradient-to-r from-etec-600 to-orange-500 text-white rounded-t-xl">
-          <div className="flex items-center gap-3">
-            <GraduationCap className="h-8 w-8" />
-            <div>
-              <CardTitle className="text-white text-lg">
-                АИС «ETEC Platonus» • QR Верификация
-              </CardTitle>
-              <p className="text-xs text-orange-100">
-                Евразийский технико-экономический колледж (ЕТЭК), г. Алматы
-              </p>
-            </div>
+    <div className="min-h-screen bg-[#F3F5F8] flex items-center justify-center p-4">
+      <Card className="w-full max-w-lg border-slate-200/90 overflow-hidden">
+        <CardHeader className="bg-[#182840] text-white">
+          <div className="flex items-center justify-between gap-3">
+            <EtecSpaceLogo
+              variant="dark"
+              subtitle="QR-верификация документов · ЕТЭК, г. Алматы"
+            />
           </div>
         </CardHeader>
         <CardContent className="p-6 space-y-4">
@@ -97,7 +93,7 @@ export default async function VerifyDocumentPage({
             href="/login"
             className="block text-center text-xs font-semibold text-etec-600 hover:underline pt-2"
           >
-            Перейти в портал АИС «ETEC Platonus»
+            Перейти в портал etecSpace
           </Link>
         </CardContent>
       </Card>

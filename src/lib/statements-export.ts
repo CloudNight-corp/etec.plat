@@ -232,7 +232,7 @@ export async function generateOrder130ExamXlsx(
   input: Order130ExamExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'АИС ETEC Platonus';
+  wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Лист1');
 
   ws.mergeCells('E1:L1');
@@ -487,7 +487,7 @@ export async function generateOrder130CreditXlsx(
   input: Order130CreditExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'АИС ETEC Platonus';
+  wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Лист1');
 
   ws.mergeCells('E1:N1');
@@ -732,7 +732,7 @@ export async function generateGroupSummaryXlsx(
   input: GroupSummaryExportInput
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'АИС ETEC Platonus';
+  wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Лист1');
 
   const subjSlots = Math.max(15, input.subjects.length);

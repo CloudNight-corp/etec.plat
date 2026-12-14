@@ -1,4 +1,4 @@
-const CACHE_NAME = 'etec-platonus-v1';
+const CACHE_NAME = 'etecspace-v1';
 const APP_SHELL = ['/', '/login', '/dashboard', '/offline.html'];
 
 self.addEventListener('install', (event) => {
@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'АИС «ETEC Platonus»',
+    title: 'etecSpace',
     body: 'Новое системное уведомление',
     url: '/dashboard',
   };

@@ -881,7 +881,7 @@ model Applicant {
   phone             String?
   email             String?
   applicationType   String          @default("Очная форма на базе 9 кл.") @map("application_type")
-  submissionMethod  String          @default("АИС ETEC Platonus") @map("submission_method")
+  submissionMethod  String          @default("etecSpace") @map("submission_method")
   specialtyId       String          @map("specialty_id")
   studyLanguage     Locale          @default(ru) @map("study_language")
   fundingType       FundingType     @default(STATE_GRANT) @map("funding_type")

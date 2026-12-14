@@ -14,7 +14,7 @@ export async function sendPasswordResetEmail(
   const port = Number(process.env.SMTP_PORT || 587);
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS?.trim();
-  const from = process.env.SMTP_FROM || 'ETEC Platonus <noreply@etec.edu.kz>';
+  const from = process.env.SMTP_FROM || 'etecSpace <noreply@etec.edu.kz>';
 
   if (!host || !user || !pass) {
     console.info(`[MAILER DEV] Password reset link for ${toEmail}: ${resetUrl}`);
@@ -34,10 +34,10 @@ export async function sendPasswordResetEmail(
   await transporter.sendMail({
     from,
     to: toEmail,
-    subject: 'Сброс пароля — АИС «ETEC Platonus»',
+    subject: 'Сброс пароля — etecSpace',
     html: `
       <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; border: 1px solid #fed7aa; border-radius: 12px; padding: 24px;">
-        <h2 style="color: #ea580c; margin-top: 0;">АИС «ETEC Platonus»</h2>
+        <h2 style="color: #ea580c; margin-top: 0;">etecSpace</h2>
         <p>Здравствуйте, <strong>${fullName}</strong>!</p>
         <p>Вы запросили восстановление пароля. Одноразовая ссылка действительна в течение <strong>15 минут</strong>:</p>
         <p style="margin: 24px 0;">

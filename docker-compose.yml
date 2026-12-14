@@ -6,14 +6,14 @@ services:
     container_name: etec_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: etec_platonus
+      POSTGRES_DB: etecspace
       POSTGRES_USER: ${POSTGRES_USER:-etec}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-etec_strong_password_2026}
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./backups:/backups
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-etec} -d etec_platonus"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-etec} -d etecspace"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -56,14 +56,14 @@ services:
       minio:
         condition: service_started
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-etec}:${POSTGRES_PASSWORD:-etec_strong_password_2026}@postgres:5432/etec_platonus?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-etec}:${POSTGRES_PASSWORD:-etec_strong_password_2026}@postgres:5432/etecspace?schema=public
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_REGION: us-east-1
-      S3_BUCKET: etec-platonus
+      S3_BUCKET: etecspace
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin_strong_2026}
-      APP_URL: ${APP_URL:-https://platonus.etec.edu.kz}
+      APP_URL: ${APP_URL:-https://space.etec.edu.kz}
       JWT_SECRET: ${JWT_SECRET:-change_this_in_production}
       NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
@@ -82,7 +82,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-etec}:${POSTGRES_PASSWORD:-etec_strong_password_2026}@postgres:5432/etec_platonus?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-etec}:${POSTGRES_PASSWORD:-etec_strong_password_2026}@postgres:5432/etecspace?schema=public
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}

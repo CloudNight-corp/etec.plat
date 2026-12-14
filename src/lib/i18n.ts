@@ -8,7 +8,7 @@ export const dictionaries = {
       collegeShort: 'ЕТЭК',
       collegeFull: 'Евразийский технико-экономический колледж',
       city: 'г. Алматы, Республика Казахстан',
-      systemName: 'АИС «ETEC Platonus»',
+      systemName: 'etecSpace',
       subtitle: 'Автоматизированная информационная система управления учебным процессом ТиПО',
     },
     common: {
@@ -98,7 +98,7 @@ export const dictionaries = {
       },
     },
     auth: {
-      loginTitle: 'Вход в АИС «ETEC Platonus»',
+      loginTitle: 'Вход в etecSpace',
       loginSubtitle: 'Введите ИИН (12 цифр) или логин и пароль',
       identifierLabel: 'ИИН (12 цифр) или Логин',
       identifierPlaceholder: 'Например, 060515550123 или student1',
@@ -235,7 +235,7 @@ export const dictionaries = {
       collegeShort: 'ЕТЭК',
       collegeFull: 'Еуразиялық техникалық-экономикалық колледж',
       city: 'Алматы қ., Қазақстан Республикасы',
-      systemName: 'ААЖ «ETEC Platonus»',
+      systemName: 'etecSpace',
       subtitle: 'ТжКБ оқу процесін басқарудың автоматтандырылған ақпараттық жүйесі',
     },
     common: {
@@ -325,7 +325,7 @@ export const dictionaries = {
       },
     },
     auth: {
-      loginTitle: 'ААЖ «ETEC Platonus» жүйесіне кіру',
+      loginTitle: 'etecSpace жүйесіне кіру',
       loginSubtitle: 'ЖСН (12 сан) немесе логин мен құпия сөзді енгізіңіз',
       identifierLabel: 'ЖСН (12 сан) немесе Логин',
       identifierPlaceholder: 'Мысалы, 060515550123 немесе student1',
@@ -462,7 +462,7 @@ export const dictionaries = {
       collegeShort: 'ETEC',
       collegeFull: 'Eurasian Technical and Economic College',
       city: 'Almaty, Republic of Kazakhstan',
-      systemName: 'AIS «ETEC Platonus»',
+      systemName: 'etecSpace',
       subtitle: 'Automated Information System for TVET Academic Process Management',
     },
     common: {
@@ -552,7 +552,7 @@ export const dictionaries = {
       },
     },
     auth: {
-      loginTitle: 'Sign in to AIS «ETEC Platonus»',
+      loginTitle: 'Sign in to etecSpace',
       loginSubtitle: 'Enter your 12-digit IIN or login and password',
       identifierLabel: 'IIN (12 digits) or Login',
       identifierPlaceholder: 'e.g. 060515550123 or student1',

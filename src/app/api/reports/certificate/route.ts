@@ -53,7 +53,7 @@ export async function GET(req: Request) {
         .randomBytes(4)
         .toString('hex')
         .toUpperCase()}`;
-  const appUrl = process.env.APP_URL || 'https://etec-platonus-kappa.vercel.app';
+  const appUrl = process.env.APP_URL || new URL(req.url).origin;
   const verifyUrl = `${appUrl}/verify/${code}`;
   const issuedAt = new Date();
 

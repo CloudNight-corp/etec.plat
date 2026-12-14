@@ -22,7 +22,7 @@ export async function GET(req: Request) {
 
   if (format === 'xlsx') {
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'АИС ETEC Platonus';
+    wb.creator = 'etecSpace';
     const ws = wb.addWorksheet('Академ. задолженности');
 
     ws.mergeCells('A1:I1');

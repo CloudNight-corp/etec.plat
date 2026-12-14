@@ -57,7 +57,7 @@ export default function GpaCalculatorPage() {
             GPA калькулятор (ТиПО РК)
           </h1>
           <p className="text-sm text-slate-600">
-            Расчёт средневзвешенного балла GPA по официальной 100-балльной шкале МОН РК (как в Platonus)
+            Расчёт средневзвешенного балла GPA по официальной 100-балльной шкале МОН РК
           </p>
         </div>
         <Button onClick={addRow}>

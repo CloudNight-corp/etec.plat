@@ -54,7 +54,7 @@ export function PwaRegister({
             <Smartphone className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs font-bold text-slate-900">PWA • ETEC Platonus</p>
+            <p className="text-xs font-bold text-slate-900">PWA • etecSpace</p>
             <p className="text-[11px] text-slate-600">
               {deferredPrompt ? installLabel : iosHint}
             </p>

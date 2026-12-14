@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'АИС «ETEC Platonus»',
-    short_name: 'ETEC Platonus',
+    name: 'etecSpace',
+    short_name: 'etecSpace',
     description:
       'Автоматизированная информационная система управления учебным процессом ЕТЭК',
     start_url: '/dashboard',

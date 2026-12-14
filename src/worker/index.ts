@@ -38,7 +38,7 @@ async function tick() {
   }
 }
 
-console.info('[Worker] АИС «ETEC Platonus» Node.js background worker started.');
+console.info('[Worker] etecSpace Node.js background worker started.');
 void tick();
 const interval = setInterval(() => {
   void tick();

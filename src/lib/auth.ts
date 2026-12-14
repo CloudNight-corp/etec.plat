@@ -17,7 +17,7 @@ export interface SessionPayload {
 
 function getJwtSecret(): Uint8Array {
   const secret =
-    process.env.JWT_SECRET || 'etec-platonus-dev-secret-key-2026-almaty';
+    process.env.JWT_SECRET || 'etecspace-dev-secret-key-2026-almaty';
   return new TextEncoder().encode(secret);
 }
 

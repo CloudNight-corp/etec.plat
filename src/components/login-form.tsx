@@ -1,21 +1,13 @@
 'use client';
 
 import { startAuthentication } from '@simplewebauthn/browser';
-import {
-  Fingerprint,
-  GraduationCap,
-  KeyRound,
-  Lock,
-  LogIn,
-  ShieldCheck,
-  UserCheck,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, ScanFace } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import * as React from 'react';
+import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Dictionary } from '@/lib/i18n';
 import { AppLocale } from '@/lib/utils';
@@ -41,10 +33,15 @@ export function LoginForm({
   const router = useRouter();
   const [identifier, setIdentifier] = React.useState('');
   const [password, setPassword] = React.useState('');
+  const [rememberMe, setRememberMe] = React.useState(true);
   const [pinMode, setPinMode] = React.useState(false);
-  const [pin, setPin] = React.useState('');
+  const [pinDigits, setPinDigits] = React.useState<string[]>(['', '', '', '']);
+  const [demoOpen, setDemoOpen] = React.useState(false);
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const pinRefs = React.useRef<Array<HTMLInputElement | null>>([]);
+
+  const pin = pinDigits.join('');
 
   async function handlePasswordLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -62,7 +59,11 @@ export function LoginForm({
         return;
       }
       if (typeof window !== 'undefined') {
-        localStorage.setItem('etec_last_identifier', identifier);
+        if (rememberMe) {
+          localStorage.setItem('etec_last_identifier', identifier);
+        } else {
+          localStorage.removeItem('etec_last_identifier');
+        }
       }
       router.push('/dashboard');
       router.refresh();
@@ -76,6 +77,10 @@ export function LoginForm({
   async function handlePinLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (pin.length !== 4) {
+      setError('Введите 4-значный PIN-код');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch('/api/auth/pin', {
@@ -85,7 +90,7 @@ export function LoginForm({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Неверный PIN');
+        setError(data.error || 'Неверный PIN-код');
         return;
       }
       router.push('/dashboard');
@@ -98,7 +103,7 @@ export function LoginForm({
   async function handleBiometricLogin() {
     setError('');
     if (!identifier.trim()) {
-      setError('Укажите ИИН или логин для биометрического входа');
+      setError('Укажите ИИН или логин для входа по Face ID / Touch ID');
       return;
     }
     setLoading(true);
@@ -132,245 +137,353 @@ export function LoginForm({
     }
   }
 
+  function handlePinBoxChange(index: number, val: string) {
+    const digit = val.replace(/\D/g, '').slice(-1);
+    setPinDigits((prev) => {
+      const next = [...prev];
+      next[index] = digit;
+      return next;
+    });
+    if (digit && index < 3) {
+      pinRefs.current[index + 1]?.focus();
+    }
+  }
+
+  function handlePinKeyDown(index: number, e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Backspace' && !pinDigits[index] && index > 0) {
+      pinRefs.current[index - 1]?.focus();
+    }
+  }
+
   React.useEffect(() => {
     const saved = localStorage.getItem('etec_last_identifier');
     if (saved) setIdentifier(saved);
   }, []);
 
   return (
-    <div
-      className="min-h-screen bg-[#F8FAFC] bg-architectural-grid flex flex-col justify-between p-4 md:p-8 relative overflow-hidden"
-      style={{
-        backgroundImage:
-          'radial-gradient(circle at 88% 12%, rgba(234, 88, 12, 0.065), transparent 38%), radial-gradient(rgba(15, 23, 42, 0.05) 1px, transparent 1px)',
-        backgroundSize: '100% 100%, 24px 24px',
-      }}
-    >
-      <div className="mx-auto flex w-full max-w-6xl items-center justify-between animate-fade-up">
-        <div className="flex items-center gap-3">
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
-            <GraduationCap className="h-5 w-5" />
-            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-etec-500 ring-2 ring-[#F8FAFC]" />
-          </div>
-          <div>
-            <p className="font-display text-sm font-extrabold tracking-tight text-slate-900">
-              ETEC <span className="text-etec-600">Platonus</span>
-            </p>
-            <p className="text-xs text-slate-500">{dict.brand.city}</p>
+    <div className="min-h-screen flex flex-col bg-[#F3F5F8] text-[#182840]">
+      {/* Desktop Two-Tier Institutional Header */}
+      <div className="hidden lg:block">
+        <div className="bg-[#182840] text-white">
+          <div className="mx-auto flex h-9 max-w-[1160px] items-center justify-between px-6 text-[11px]">
+            <span className="text-slate-300">
+              {dict.brand.collegeFull} · г. Алматы
+            </span>
+            <LanguageSwitcher currentLocale={locale} variant="dark-full" />
           </div>
         </div>
-        <LanguageSwitcher currentLocale={locale} />
+        <div className="bg-white border-b border-slate-200/90">
+          <div className="mx-auto flex h-16 max-w-[1160px] items-center px-6">
+            <EtecSpaceLogo
+              variant="light"
+              subtitle="Автоматизированная информационная система колледжа"
+            />
+          </div>
+        </div>
       </div>
 
-      <div className="mx-auto my-8 grid w-full max-w-6xl gap-8 lg:grid-cols-12 items-center">
-        <div className="lg:col-span-6 space-y-6 animate-fade-up">
-          <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/80 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-etec-500" />
-            ТиПО РК • Приказ №130 • 100-балльная шкала
-          </div>
+      {/* Mobile Compact Dark Navy Header (PWA style) */}
+      <div className="lg:hidden bg-[#182840] text-white px-4 h-14 flex items-center justify-between">
+        <EtecSpaceLogo variant="dark" />
+        <LanguageSwitcher currentLocale={locale} variant="dark-inline" />
+      </div>
 
-          <div className="space-y-3">
-            <h1 className="font-display text-3xl font-extrabold tracking-tight text-slate-900 md:text-[40px] md:leading-[1.12]">
-              {dict.brand.collegeFull}
-            </h1>
-            <p className="text-sm sm:text-base leading-relaxed text-slate-500 max-w-xl">
-              {dict.brand.subtitle}. Единый портал для дирекции, офис-регистратора,
-              диспетчера, преподавателей, кураторов, студентов и родителей.
-            </p>
-          </div>
+      {/* Main Content */}
+      <main className="flex-1 flex items-center justify-center px-4 py-8 lg:py-14">
+        <div className="w-full max-w-[1040px] grid gap-10 lg:grid-cols-12 items-start lg:items-center">
+          {/* Desktop Left Column — Institutional Overview */}
+          <div className="hidden lg:block lg:col-span-6 space-y-6 pr-6 animate-fade-up">
+            <div className="space-y-3">
+              <h1 className="font-display text-[32px] font-extrabold tracking-tight text-[#182840] leading-[1.18]">
+                Вход в информационную систему колледжа
+              </h1>
+              <p className="text-sm leading-relaxed text-slate-500 max-w-md">
+                Управление учебным процессом ТиПО: расписание, электронный журнал по
+                100-балльной шкале, ведомости по Приказу №130, справки и обращения.
+              </p>
+            </div>
 
-          <Card className="border-slate-200/80 bg-white/90 backdrop-blur-xs">
-            <CardHeader className="pb-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <UserCheck className="h-3.5 w-3.5 text-etec-600" />
-                  Быстрый вход по демо-ролям
-                </CardTitle>
-                <span className="text-[11px] text-slate-400">
-                  Пароль: <code className="font-semibold text-slate-700">Etec2026!</code>
+            <div className="divide-y divide-slate-200/80 border-t border-b border-slate-200/80 text-xs">
+              <div className="grid grid-cols-12 py-3.5 gap-3">
+                <span className="col-span-4 text-slate-400 font-medium">
+                  Пользователи
+                </span>
+                <span className="col-span-8 text-slate-700 leading-relaxed">
+                  Дирекция, офис-регистратор, диспетчер, преподаватели, кураторы,
+                  студенты, родители
                 </span>
               </div>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              {DEMO_ACCOUNTS.map((acc) => (
+              <div className="grid grid-cols-12 py-3.5 gap-3">
+                <span className="col-span-4 text-slate-400 font-medium">
+                  Нормативная база
+                </span>
+                <span className="col-span-8 text-slate-700 leading-relaxed">
+                  ТиПО РК · Приказ МОН РК №130 · 100-балльная шкала оценивания
+                </span>
+              </div>
+              <div className="grid grid-cols-12 py-3.5 gap-3">
+                <span className="col-span-4 text-slate-400 font-medium">
+                  Поддержка
+                </span>
+                <span className="col-span-8 text-slate-700 leading-relaxed">
+                  Офис-регистратор колледжа · +7 (727) 300-00-00 · support@etec.edu.kz
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile Title Header */}
+          <div className="lg:hidden space-y-1">
+            <h1 className="font-display text-2xl font-extrabold text-[#182840]">
+              Вход в систему
+            </h1>
+            <p className="text-xs text-slate-500">{dict.brand.collegeFull}</p>
+          </div>
+
+          {/* Right Column — Crisp White Auth Card */}
+          <div className="lg:col-span-6 flex lg:justify-end animate-fade-up-delay">
+            <div className="w-full max-w-[420px] rounded-xl border border-slate-200/90 bg-white shadow-[0_4px_20px_-6px_rgba(24,40,64,0.08)] p-6 sm:p-7 space-y-5">
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-[#182840]">
+                  Авторизация
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Используйте ИИН или логин, выданный колледжем
+                </p>
+              </div>
+
+              {/* Clean Underline Tabs */}
+              <div className="flex items-center gap-6 border-b border-slate-200/90">
                 <button
-                  key={acc.role}
                   type="button"
                   onClick={() => {
                     setPinMode(false);
-                    setIdentifier(acc.login);
-                    setPassword('Etec2026!');
                     setError('');
                   }}
-                  className="group flex flex-col items-start rounded-xl border border-slate-200/80 bg-slate-50/60 px-2.5 py-2 text-left transition-all hover:border-slate-300 hover:bg-white hover:shadow-xs"
+                  className={`pb-2.5 text-xs font-semibold transition-colors border-b-2 -mb-px ${
+                    !pinMode
+                      ? 'border-[#D95B16] text-[#182840]'
+                      : 'border-transparent text-slate-400 hover:text-[#182840]'
+                  }`}
                 >
-                  <span className="text-xs font-semibold text-slate-800 group-hover:text-etec-700 transition-colors">
-                    {acc.label}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                    {acc.login}
-                  </span>
+                  По паролю
                 </button>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card className="lg:col-span-6 border-slate-200/80 bg-white shadow-[0_12px_40px_-12px_rgba(15,23,42,0.10)] animate-fade-up-delay">
-          <CardHeader className="pb-4">
-            <CardTitle className="font-display text-2xl font-extrabold text-slate-900">
-              {dict.auth.loginTitle}
-            </CardTitle>
-            <CardDescription>{dict.auth.loginSubtitle}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="flex gap-1 rounded-xl bg-slate-100/90 p-1 border border-slate-200/60">
-              <button
-                type="button"
-                onClick={() => {
-                  setPinMode(false);
-                  setError('');
-                }}
-                className={`flex-1 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-all ${
-                  !pinMode
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Lock className="mr-1.5 inline h-3.5 w-3.5" />
-                {dict.auth.passwordLabel}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPinMode(true);
-                  setError('');
-                }}
-                className={`flex-1 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-all ${
-                  pinMode
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <KeyRound className="mr-1.5 inline h-3.5 w-3.5" />
-                4-digit PIN (PWA)
-              </button>
-            </div>
-
-            {error && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-                {error}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinMode(true);
+                    setError('');
+                  }}
+                  className={`pb-2.5 text-xs font-semibold transition-colors border-b-2 -mb-px ${
+                    pinMode
+                      ? 'border-[#D95B16] text-[#182840]'
+                      : 'border-transparent text-slate-400 hover:text-[#182840]'
+                  }`}
+                >
+                  По PIN-коду
+                </button>
               </div>
-            )}
 
-            {!pinMode ? (
-              <form onSubmit={handlePasswordLogin} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-sm font-semibold text-slate-700">
-                    {dict.auth.identifierLabel}
-                  </label>
-                  <Input
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={dict.auth.identifierPlaceholder}
-                    required
-                    autoComplete="username"
-                  />
+              {error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                  {error}
                 </div>
+              )}
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-semibold text-slate-700">
-                      {dict.auth.passwordLabel}
+              {!pinMode ? (
+                <form onSubmit={handlePasswordLogin} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#182840]">
+                      ИИН или логин
+                    </label>
+                    <Input
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="12 цифр или логин"
+                      required
+                      autoComplete="username"
+                      className="h-10 rounded-lg border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#182840]">
+                      Пароль
+                    </label>
+                    <Input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Введите пароль"
+                      required
+                      autoComplete="current-password"
+                      className="h-10 rounded-lg border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <label className="inline-flex items-center gap-2 text-slate-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 accent-[#182840]"
+                      />
+                      Запомнить меня
                     </label>
                     <Link
                       href="/forgot-password"
-                      className="text-xs font-semibold text-etec-600 hover:underline"
+                      className="font-semibold text-[#D95B16] hover:underline"
                     >
                       {dict.auth.forgotPassword}
                     </Link>
                   </div>
-                  <Input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    autoComplete="current-password"
-                  />
-                </div>
 
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  <LogIn className="h-4 w-4" />
-                  {loading ? dict.common.loading : dict.auth.loginButton}
-                </Button>
-              </form>
-            ) : (
-              <form onSubmit={handlePinLogin} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-sm font-semibold text-slate-700">
-                    {dict.auth.identifierLabel}
-                  </label>
-                  <Input
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={dict.auth.identifierPlaceholder}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-sm font-semibold text-slate-700">
-                    4-значный PIN-код
-                  </label>
-                  <Input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    pattern="\d{4}"
-                    value={pin}
-                    onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="text-center text-xl tracking-[0.6em] font-bold"
-                    required
-                  />
-                </div>
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  <KeyRound className="h-4 w-4" />
-                  {dict.auth.pinLogin}
-                </Button>
-              </form>
-            )}
+                  <div className="space-y-2.5 pt-1">
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="w-full h-10 bg-[#182840] hover:bg-[#223552] text-white"
+                      disabled={loading}
+                    >
+                      {loading ? dict.common.loading : 'Войти'}
+                    </Button>
 
-            <div className="relative py-1">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-2 text-slate-400">PWA WebAuthn</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      className="w-full h-10 border-slate-200 text-[#182840] hover:bg-slate-50"
+                      onClick={handleBiometricLogin}
+                      disabled={loading}
+                    >
+                      <ScanFace className="h-4 w-4 text-slate-500" />
+                      Войти по Face ID / Touch ID
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handlePinLogin} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#182840]">
+                      ИИН или логин
+                    </label>
+                    <Input
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="12 цифр или логин"
+                      required
+                      className="h-10 rounded-lg border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#182840]">
+                      Введите PIN-код
+                    </label>
+                    <div className="grid grid-cols-4 gap-2.5">
+                      {pinDigits.map((digit, idx) => (
+                        <input
+                          key={idx}
+                          ref={(el) => {
+                            pinRefs.current[idx] = el;
+                          }}
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={1}
+                          value={digit}
+                          onChange={(e) => handlePinBoxChange(idx, e.target.value)}
+                          onKeyDown={(e) => handlePinKeyDown(idx, e)}
+                          className="h-12 w-full rounded-lg border border-slate-200 bg-white text-center text-xl font-extrabold text-[#182840] focus:border-[#182840] focus:outline-none focus:ring-2 focus:ring-[#182840]/15"
+                          aria-label={`Цифра ${idx + 1}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 pt-1">
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="w-full h-10 bg-[#182840] hover:bg-[#223552] text-white"
+                      disabled={loading}
+                    >
+                      {loading ? dict.common.loading : 'Войти'}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      className="w-full h-10 border-slate-200 text-[#182840] hover:bg-slate-50"
+                      onClick={handleBiometricLogin}
+                      disabled={loading}
+                    >
+                      <ScanFace className="h-4 w-4 text-slate-500" />
+                      Face ID / Touch ID
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {/* Collapsible Demo Access Accordion */}
+              <div className="border-t border-slate-100 pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => setDemoOpen((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-semibold text-slate-500 hover:text-[#182840] transition"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {demoOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                    Демонстрационный доступ ({DEMO_ACCOUNTS.length} ролей)
+                  </span>
+                  {demoOpen && (
+                    <span className="font-mono text-[11px] text-slate-400">
+                      Etec2026!
+                    </span>
+                  )}
+                </button>
+
+                {demoOpen && (
+                  <div className="mt-3 grid grid-cols-2 gap-1.5">
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.role}
+                        type="button"
+                        onClick={() => {
+                          setPinMode(false);
+                          setIdentifier(acc.login);
+                          setPassword('Etec2026!');
+                          setError('');
+                        }}
+                        className="flex flex-col items-start rounded-md border border-slate-200/80 bg-[#F7F9FC] px-2.5 py-2 text-left transition hover:border-[#D95B16]/50 hover:bg-white"
+                      >
+                        <span className="text-[11px] font-semibold text-[#182840] leading-tight">
+                          {acc.label}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          {acc.login}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
+          </div>
+        </div>
+      </main>
 
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={handleBiometricLogin}
-              disabled={loading}
-            >
-              <Fingerprint className="h-4 w-4 text-etec-600" />
-              {dict.auth.biometricLogin}
-            </Button>
-
-            <div className="flex items-center justify-center gap-2 text-xs text-slate-500 pt-1">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>Защищено HTTPS + bcrypt + RBAC</span>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <footer className="mx-auto w-full max-w-5xl text-center text-xs text-slate-500">
-        © 2026 {dict.brand.collegeFull} ({dict.brand.collegeShort}) • {dict.brand.systemName}
+      {/* Clean White Institutional Footer */}
+      <footer className="bg-white border-t border-slate-200/90">
+        <div className="mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 max-w-[1160px] px-6 py-3.5 text-[11px] text-slate-400">
+          <span>© 2026 {dict.brand.collegeFull} ({dict.brand.collegeShort})</span>
+          <span>Соединение защищено · Политика конфиденциальности</span>
+        </div>
       </footer>
     </div>
   );

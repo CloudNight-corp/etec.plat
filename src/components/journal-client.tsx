@@ -3,9 +3,7 @@
 import {
   AlertTriangle,
   BarChart3,
-  Calculator,
-  Download,
-  FileSpreadsheet,
+  ChevronDown,
   Lock,
   LockOpen,
   Table2,
@@ -93,8 +91,8 @@ interface StudentStream {
 
 function renderCellText(cell?: GradeCell) {
   if (!cell) return '·';
-  if (cell.attendance === 'NU') return 'н.у.';
-  if (cell.attendance === 'NP') return 'н.п.';
+  if (cell.attendance === 'NU') return 'н/у';
+  if (cell.attendance === 'NP') return 'н/п';
   return cell.score !== null ? String(cell.score) : '·';
 }
 
@@ -114,6 +112,7 @@ export function JournalClient({
   const [streamId, setStreamId] = React.useState(initialStreamId || '');
   const [loading, setLoading] = React.useState(true);
   const [viewMode, setViewMode] = React.useState<'table' | 'chart'>('table');
+  const [closeMenuOpen, setCloseMenuOpen] = React.useState(false);
   const [error, setError] = React.useState('');
   const [notice, setNotice] = React.useState('');
 
@@ -139,6 +138,18 @@ export function JournalClient({
   const [unlockReason, setUnlockReason] = React.useState('');
   const [documentRef, setDocumentRef] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+
+  const closeMenuRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (closeMenuRef.current && !closeMenuRef.current.contains(e.target as Node)) {
+        setCloseMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   const canEdit = ['TEACHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const isStudentOrParent = role === 'STUDENT' || role === 'PARENT';
@@ -211,7 +222,6 @@ export function JournalClient({
           : null;
 
       if (editingCell.existing?.lockStatus.locked) {
-        // Submit GradeUnlockRequest
         const res = await fetch('/api/unlock-requests', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -264,6 +274,7 @@ export function JournalClient({
     period?: 'PK1' | 'PK2' | 'EXAM'
   ) {
     if (!activeStream) return;
+    setCloseMenuOpen(false);
     setError('');
     setNotice('');
     const res = await fetch('/api/journal', {
@@ -278,7 +289,7 @@ export function JournalClient({
     }
     setNotice(
       action === 'AUTO_CALC_PK'
-        ? 'РК1 и РК2 пересчитаны по текущим оценкам (без учета н.п.).'
+        ? 'РК1 и РК2 пересчитаны по текущим оценкам (без учета н/п).'
         : `Ведомость ${period} закрыта и заблокирована (Grade-Lock).`
     );
     await loadJournal();
@@ -288,52 +299,64 @@ export function JournalClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      {/* Exact Header matching Screenshot 3 */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">
-            {dict.journal.title}
+          <p className="text-xs text-slate-400">Учебный процесс / Электронный журнал</p>
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#182840] mt-0.5">
+            Электронный журнал
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Grade-Lock: автоматическая блокировка через {lockHours} ч. • {dict.journal.nuDesc} • {dict.journal.npDesc}
+            100-балльная система ТиПО РК · оценки блокируются через {lockHours} ч
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={academicYear}
-            onChange={(e) => {
-              setAcademicYear(e.target.value);
-              setStreamId('');
-            }}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold"
-          >
-            <option value="2026-2027">2026–2027</option>
-            <option value="2025-2026">2025–2026</option>
-            <option value="ALL">{dict.common.all}</option>
-          </select>
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-slate-500">
+              Учебный год
+            </label>
+            <select
+              value={academicYear}
+              onChange={(e) => {
+                setAcademicYear(e.target.value);
+                setStreamId('');
+              }}
+              className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
+            >
+              <option value="2026-2027">2026–2027</option>
+              <option value="2025-2026">2025–2026</option>
+              <option value="ALL">{dict.common.all}</option>
+            </select>
+          </div>
 
-          <select
-            value={semester}
-            onChange={(e) => {
-              setSemester(e.target.value);
-              setStreamId('');
-            }}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold"
-          >
-            <option value="1">1 {dict.common.semester}</option>
-            <option value="2">2 {dict.common.semester}</option>
-            <option value="ALL">{dict.common.all}</option>
-          </select>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-slate-500">
+              Семестр
+            </label>
+            <select
+              value={semester}
+              onChange={(e) => {
+                setSemester(e.target.value);
+                setStreamId('');
+              }}
+              className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
+            >
+              <option value="1">1 семестр</option>
+              <option value="2">2 семестр</option>
+              <option value="ALL">{dict.common.all}</option>
+            </select>
+          </div>
 
           {isStudentOrParent && (
-            <div className="inline-flex rounded-xl border border-etec-200 bg-etec-50 p-1">
+            <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
                   viewMode === 'table'
-                    ? 'bg-etec-600 text-white'
-                    : 'text-slate-600'
+                    ? 'bg-[#182840] text-white'
+                    : 'text-slate-600 hover:text-[#182840]'
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5" />
@@ -342,10 +365,10 @@ export function JournalClient({
               <button
                 type="button"
                 onClick={() => setViewMode('chart')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
                   viewMode === 'chart'
-                    ? 'bg-etec-600 text-white'
-                    : 'text-slate-600'
+                    ? 'bg-[#182840] text-white'
+                    : 'text-slate-600 hover:text-[#182840]'
                 }`}
               >
                 <BarChart3 className="h-3.5 w-3.5" />
@@ -357,19 +380,19 @@ export function JournalClient({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
           {notice}
         </div>
       )}
 
       {loading ? (
         <Card>
-          <CardContent className="py-12 text-center text-slate-500">
+          <CardContent className="py-12 text-center text-sm text-slate-500">
             {dict.common.loading}
           </CardContent>
         </Card>
@@ -378,47 +401,47 @@ export function JournalClient({
           <div className="space-y-4">
             {studentStreams.length === 0 ? (
               <Card>
-                <CardContent className="py-10 text-center text-slate-500">
+                <CardContent className="py-10 text-center text-sm text-slate-500">
                   {dict.common.noData}
                 </CardContent>
               </Card>
             ) : (
               studentStreams.map((s) => (
-                <Card key={s.id} className="overflow-hidden border-etec-200">
-                  <CardHeader className="bg-etec-50/70 py-3.5 border-b border-etec-100 flex flex-row flex-wrap items-center justify-between gap-2">
+                <Card key={s.id} className="overflow-hidden">
+                  <CardHeader className="bg-[#F7F9FC] py-3.5 border-b border-slate-100 flex flex-row flex-wrap items-center justify-between gap-2">
                     <div>
-                      <CardTitle className="text-base">
+                      <CardTitle className="text-sm">
                         [{s.subject.code}] {pickLocalized(s.subject, locale)}
                       </CardTitle>
-                      <p className="text-xs text-slate-600">
-                        {s.teacherName} • {s.subject.credits} кр. • {s.academicYear} ({s.semester} сем.)
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {s.teacherName} · {s.subject.credits} кр. · {s.academicYear} ({s.semester} сем.)
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline">РК1: {s.summary.pk1 ?? '—'}</Badge>
                       <Badge variant="outline">РК2: {s.summary.pk2 ?? '—'}</Badge>
                       <Badge variant={s.summary.admittedToExam ? 'secondary' : 'destructive'}>
                         РД: {s.summary.rd ?? '—'}
                       </Badge>
                       <Badge variant="default">
-                        Итог: {s.summary.finalScore ?? '—'} ({s.summary.letter ?? '—'} / {s.summary.gpa?.toFixed(2) ?? '—'})
+                        Итог: {s.summary.finalScore ?? '—'} ({s.summary.letter ?? '—'})
                       </Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="p-0 overflow-x-auto">
                     <table className="w-full text-xs text-center border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 text-slate-600 border-b">
+                        <tr className="bg-[#F7F9FC] text-slate-500 border-b border-slate-200">
                           {weeks.map((w) => (
-                            <th key={w} className="px-2 py-2 font-semibold border-r min-w-[38px]">
+                            <th key={w} className="px-2 py-2 font-semibold min-w-[36px]">
                               {w}н
                             </th>
                           ))}
-                          <th className="px-2.5 py-2 font-bold bg-orange-50 text-etec-800 border-r">РК1</th>
-                          <th className="px-2.5 py-2 font-bold bg-orange-50 text-etec-800 border-r">РК2</th>
-                          <th className="px-2.5 py-2 font-bold bg-amber-50 text-amber-900 border-r">РД</th>
-                          <th className="px-2.5 py-2 font-bold bg-slate-100 border-r">Экз</th>
-                          <th className="px-2.5 py-2 font-bold bg-etec-100 text-etec-900">Итог</th>
+                          <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">РК1</th>
+                          <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">РК2</th>
+                          <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">РД</th>
+                          <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">Экз.</th>
+                          <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">Итог</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -428,34 +451,38 @@ export function JournalClient({
                               (x) => x.gradeType === 'CURRENT' && x.weekNumber === w
                             );
                             const txt = renderCellText(g);
+                            const low = g?.score !== null && g?.score !== undefined && g.score < 50;
                             return (
-                              <td
-                                key={w}
-                                className={`px-2 py-2.5 border-r font-semibold ${
-                                  g?.attendance === 'NU'
-                                    ? 'bg-red-50 text-red-700'
-                                    : g?.attendance === 'NP'
-                                    ? 'bg-sky-50 text-sky-700'
-                                    : 'text-slate-900'
-                                }`}
-                              >
-                                {txt}
+                              <td key={w} className="px-1.5 py-2.5 font-semibold">
+                                {g?.attendance === 'NP' ? (
+                                  <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 text-[11px] font-semibold text-[#2B5EA7]">
+                                    н/п
+                                  </span>
+                                ) : g?.attendance === 'NU' ? (
+                                  <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                                    н/у
+                                  </span>
+                                ) : (
+                                  <span className={low ? 'text-red-600 font-bold' : g ? 'text-[#182840]' : 'text-slate-300'}>
+                                    {txt}
+                                  </span>
+                                )}
                               </td>
                             );
                           })}
-                          <td className="px-2.5 py-2.5 border-r font-bold bg-orange-50/40">
+                          <td className={`px-2.5 py-2.5 font-bold bg-[#F7F9FC] ${s.summary.pk1 !== null && s.summary.pk1 < 50 ? 'text-red-600' : 'text-[#182840]'}`}>
                             {s.summary.pk1 ?? '—'}
                           </td>
-                          <td className="px-2.5 py-2.5 border-r font-bold bg-orange-50/40">
+                          <td className={`px-2.5 py-2.5 font-bold bg-[#F7F9FC] ${s.summary.pk2 !== null && s.summary.pk2 < 50 ? 'text-red-600' : 'text-[#182840]'}`}>
                             {s.summary.pk2 ?? '—'}
                           </td>
-                          <td className="px-2.5 py-2.5 border-r font-bold bg-amber-50/50">
+                          <td className={`px-2.5 py-2.5 font-bold bg-[#F7F9FC] ${s.summary.rd !== null && !s.summary.admittedToExam ? 'text-red-600' : 'text-[#182840]'}`}>
                             {s.summary.rd ?? '—'}
                           </td>
-                          <td className="px-2.5 py-2.5 border-r font-bold">
+                          <td className="px-2.5 py-2.5 font-bold bg-[#F7F9FC] text-[#182840]">
                             {s.summary.admittedToExam ? (s.summary.exam ?? '—') : 'н/д'}
                           </td>
-                          <td className="px-2.5 py-2.5 font-extrabold text-etec-700 bg-etec-50/70">
+                          <td className="px-2.5 py-2.5 font-extrabold bg-[#F7F9FC] text-[#182840]">
                             {s.summary.finalScore !== null
                               ? `${s.summary.finalScore} (${s.summary.letter})`
                               : '—'}
@@ -469,7 +496,6 @@ export function JournalClient({
             )}
           </div>
         ) : (
-          /* Graphical Line Chart View */
           <div className="grid gap-4 md:grid-cols-2">
             {studentStreams.map((s) => {
               const points = weeks
@@ -498,13 +524,13 @@ export function JournalClient({
               const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
 
               return (
-                <Card key={s.id} className="border-etec-200">
+                <Card key={s.id}>
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-base">
+                    <CardTitle className="text-sm">
                       {pickLocalized(s.subject, locale)}
                     </CardTitle>
                     <p className="text-xs text-slate-500">
-                      Динамика оценок (1–15 недели) • Итог: {s.summary.finalScore ?? '—'}
+                      Динамика оценок (1–15 недели) · Итог: {s.summary.finalScore ?? '—'}
                     </p>
                   </CardHeader>
                   <CardContent>
@@ -515,7 +541,7 @@ export function JournalClient({
                     ) : (
                       <svg
                         viewBox={`0 0 ${width} ${height}`}
-                        className="w-full h-44 bg-etec-50/40 rounded-xl border border-etec-100"
+                        className="w-full h-44 bg-[#F7F9FC] rounded-lg border border-slate-200"
                       >
                         {[25, 50, 75, 100].map((mark) => {
                           const y = height - pad - (mark / 100) * (height - pad * 2);
@@ -526,7 +552,7 @@ export function JournalClient({
                                 y1={y}
                                 x2={width - pad}
                                 y2={y}
-                                stroke={mark === 50 ? '#F97316' : '#E2E8F0'}
+                                stroke={mark === 50 ? '#D95B16' : '#E2E8F0'}
                                 strokeDasharray={mark === 50 ? '4 4' : undefined}
                               />
                               <text x={6} y={y + 3} fontSize="9" fill="#64748B">
@@ -538,15 +564,15 @@ export function JournalClient({
                         {coords.length > 1 && (
                           <polyline
                             fill="none"
-                            stroke="#EA580C"
+                            stroke="#182840"
                             strokeWidth="2.5"
                             points={polyline}
                           />
                         )}
                         {coords.map((c) => (
                           <g key={c.week}>
-                            <circle cx={c.x} cy={c.y} r="4.5" fill="#EA580C" stroke="#FFF" strokeWidth="1.5" />
-                            <text x={c.x} y={c.y - 8} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#0F172A">
+                            <circle cx={c.x} cy={c.y} r="4" fill="#D95B16" stroke="#FFF" strokeWidth="1.5" />
+                            <text x={c.x} y={c.y - 8} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#182840">
                               {c.val}
                             </text>
                             <text x={c.x} y={height - 8} textAnchor="middle" fontSize="9" fill="#64748B">
@@ -563,266 +589,358 @@ export function JournalClient({
           </div>
         )
       ) : (
-        /* Staff Electronic Journal Grid */
-        <div className="space-y-4">
-          <Card className="border-etec-200">
-            <CardContent className="p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex-1 min-w-[260px]">
-                <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
-                  Учебный поток / Дисциплина
-                </label>
-                <select
-                  value={activeStream?.id || ''}
-                  onChange={(e) => setStreamId(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold"
-                >
-                  {streams.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.group.name} • [{s.subject.code}] {pickLocalized(s.subject, locale)} ({s.code})
-                    </option>
-                  ))}
-                </select>
+        /* Staff Electronic Journal Unified Card — Exact Match to Screenshot 3 */
+        <Card className="overflow-hidden border-slate-200/90">
+          {/* Top Toolbar inside Card */}
+          <div className="p-4 border-b border-slate-100 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="flex-1 max-w-md space-y-1">
+              <label className="text-[11px] font-medium text-slate-500 block">
+                Учебный поток / дисциплина
+              </label>
+              <select
+                value={activeStream?.id || ''}
+                onChange={(e) => setStreamId(e.target.value)}
+                className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
+              >
+                {streams.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.group.name} · [{s.subject.code}] {pickLocalized(s.subject, locale)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {activeStream && (
+              <div className="flex flex-wrap items-center gap-2">
+                {canEdit && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void triggerStreamAction('AUTO_CALC_PK')}
+                    >
+                      Авторасчёт РК1/РК2
+                    </Button>
+
+                    <div ref={closeMenuRef} className="relative">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCloseMenuOpen((v) => !v)}
+                      >
+                        Закрыть ведомость…
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                      </Button>
+
+                      {closeMenuOpen && (
+                        <div className="absolute right-0 top-9 z-30 w-52 rounded-lg border border-slate-200 bg-white shadow-lg py-1">
+                          <button
+                            type="button"
+                            disabled={activeStream.pk1Closed}
+                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK1')}
+                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                          >
+                            <span>Закрыть РК1</span>
+                            {activeStream.pk1Closed && <Lock className="h-3 w-3 text-slate-400" />}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeStream.pk2Closed}
+                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK2')}
+                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                          >
+                            <span>Закрыть РК2</span>
+                            {activeStream.pk2Closed && <Lock className="h-3 w-3 text-slate-400" />}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeStream.examClosed}
+                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'EXAM')}
+                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                          >
+                            <span>Закрыть экзамен</span>
+                            {activeStream.examClosed && <Lock className="h-3 w-3 text-slate-400" />}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <Button size="sm" variant="outline" asChild>
+                  <a
+                    href={`/api/reports/statement?streamId=${activeStream.id}&format=pdf`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Экспорт PDF
+                  </a>
+                </Button>
+                <Button size="sm" variant="outline" asChild>
+                  <a
+                    href={`/api/reports/statement?streamId=${activeStream.id}&format=xlsx`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Экспорт XLSX
+                  </a>
+                </Button>
               </div>
+            )}
+          </div>
 
-              {activeStream && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {canEdit && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void triggerStreamAction('AUTO_CALC_PK')}
-                      >
-                        <Calculator className="h-4 w-4 text-etec-600" />
-                        {dict.journal.autoCalcPk}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={activeStream.pk1Closed}
-                        onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK1')}
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        {activeStream.pk1Closed ? 'РК1 закрыт' : dict.journal.closePk1}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={activeStream.pk2Closed}
-                        onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK2')}
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        {activeStream.pk2Closed ? 'РК2 закрыт' : dict.journal.closePk2}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={activeStream.examClosed}
-                        onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'EXAM')}
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        {activeStream.examClosed ? 'Экз закрыт' : dict.journal.closeExam}
-                      </Button>
-                    </>
-                  )}
-                  <Button size="sm" variant="secondary" asChild>
-                    <a
-                      href={`/api/reports/statement?streamId=${activeStream.id}&format=pdf`}
-                      target="_blank"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      PDF
-                    </a>
-                  </Button>
-                  <Button size="sm" variant="secondary" asChild>
-                    <a
-                      href={`/api/reports/statement?streamId=${activeStream.id}&format=xlsx`}
-                      target="_blank"
-                    >
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
-                      XLSX
-                    </a>
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          {/* Crisp Inline Legend Strip (matching Screenshot 3) */}
+          <div className="px-4 py-2.5 bg-[#FAFBFD] border-b border-slate-100 flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 font-semibold text-[#2B5EA7]">
+                н/п
+              </span>
+              уважительный пропуск (по справке)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="rounded bg-red-50 px-1.5 py-0.5 font-semibold text-red-700">
+                н/у
+              </span>
+              неуважительный пропуск
+            </span>
+            <span>
+              <strong className="text-red-600">красным</strong> — ниже 50 баллов
+            </span>
+          </div>
 
-          <Card className="overflow-hidden border-etec-200">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-etec-50 text-etec-900 border-b border-etec-200">
-                    <th className="sticky left-0 z-10 bg-etec-50 px-3 py-3 text-left font-bold min-w-[200px] border-r">
-                      {dict.common.student}
+          {/* Ultra-clean Spreadsheet Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#FAFBFD] text-slate-500 border-b border-slate-200/80">
+                  <th className="sticky left-0 z-10 bg-[#FAFBFD] px-4 py-3 text-left font-semibold min-w-[205px] border-r border-slate-100">
+                    Студент
+                  </th>
+                  {weeks.map((w) => (
+                    <th key={w} className="px-1.5 py-2.5 text-center font-semibold min-w-[38px]">
+                      {w}н
                     </th>
-                    {weeks.map((w) => (
-                      <th key={w} className="px-1.5 py-2 text-center font-semibold border-r min-w-[44px]">
-                        {w}н
-                      </th>
-                    ))}
-                    <th className="px-2 py-2 text-center font-bold bg-orange-100/70 border-r min-w-[54px]">РК1</th>
-                    <th className="px-2 py-2 text-center font-bold bg-orange-100/70 border-r min-w-[54px]">РК2</th>
-                    <th className="px-2 py-2 text-center font-bold bg-amber-100/70 border-r min-w-[54px]">РД</th>
-                    <th className="px-2 py-2 text-center font-bold bg-slate-100 border-r min-w-[56px]">Экз</th>
-                    <th className="px-2 py-2 text-center font-bold bg-etec-100 border-r min-w-[56px]">Итог</th>
-                    <th className="px-2 py-2 text-center font-bold bg-etec-100 min-w-[60px]">GPA</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {staffRows.map((row, idx) => (
-                    <tr key={row.studentId} className="hover:bg-orange-50/30">
-                      <td className="sticky left-0 z-10 bg-white px-3 py-2.5 border-r font-semibold text-slate-900">
-                        <div>
-                          {idx + 1}. {row.fullName}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          ИИН {row.iin} • Пг.{row.subgroup}
-                        </div>
-                      </td>
+                  ))}
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[52px]">
+                    РК1
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[52px]">
+                    РК2
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[66px]">
+                    РД
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[52px]">
+                    Экз.
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[56px]">
+                    Итог
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[52px]">
+                    Оценка
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {staffRows.map((row, idx) => (
+                  <tr key={row.studentId} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="sticky left-0 z-10 bg-white px-4 py-3 border-r border-slate-100">
+                      <div className="font-semibold text-[#182840] leading-snug">
+                        {idx + 1}. {row.fullName}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                        ИИН {row.iin} · Пг. {row.subgroup}
+                      </div>
+                    </td>
 
-                      {weeks.map((w) => {
-                        const cell = row.grades.find(
-                          (g) => g.gradeType === 'CURRENT' && g.weekNumber === w
-                        );
-                        const locked = cell?.lockStatus.locked ?? false;
-                        return (
-                          <td key={w} className="border-r p-0.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCellModal(
-                                  row.studentId,
-                                  row.fullName,
-                                  w,
-                                  'CURRENT',
-                                  cell
-                                )
-                              }
-                              className={`relative w-full h-9 rounded-md font-bold transition flex items-center justify-center ${
-                                cell?.attendance === 'NU'
-                                  ? 'bg-red-50 text-red-700 hover:bg-red-100'
-                                  : cell?.attendance === 'NP'
-                                  ? 'bg-sky-50 text-sky-700 hover:bg-sky-100'
-                                  : cell
-                                  ? 'bg-white text-slate-900 hover:bg-etec-50'
-                                  : 'text-slate-300 hover:bg-etec-50 hover:text-etec-600'
-                              }`}
-                            >
-                              {renderCellText(cell)}
-                              {locked && (
-                                <Lock className="absolute right-0.5 top-0.5 h-2.5 w-2.5 text-amber-600" />
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
+                    {weeks.map((w) => {
+                      const cell = row.grades.find(
+                        (g) => g.gradeType === 'CURRENT' && g.weekNumber === w
+                      );
+                      const locked = cell?.lockStatus.locked ?? false;
+                      const isLow =
+                        cell?.attendance === 'PRESENT' &&
+                        cell?.score !== null &&
+                        cell.score < 50;
+                      return (
+                        <td key={w} className="p-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCellModal(
+                                row.studentId,
+                                row.fullName,
+                                w,
+                                'CURRENT',
+                                cell
+                              )
+                            }
+                            title={locked ? 'Заблокировано (Grade-Lock) — нажмите для заявки' : 'Нажмите для ввода оценки'}
+                            className="relative w-full h-9 rounded transition hover:bg-slate-100 flex items-center justify-center font-semibold"
+                          >
+                            {cell?.attendance === 'NP' ? (
+                              <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 text-[11px] font-semibold text-[#2B5EA7]">
+                                н/п
+                              </span>
+                            ) : cell?.attendance === 'NU' ? (
+                              <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                                н/у
+                              </span>
+                            ) : (
+                              <span
+                                className={
+                                  isLow
+                                    ? 'text-red-600 font-bold'
+                                    : cell
+                                    ? 'text-[#182840]'
+                                    : 'text-slate-300 font-normal'
+                                }
+                              >
+                                {renderCellText(cell)}
+                              </span>
+                            )}
+                            {locked && (
+                              <span
+                                className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-400"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        </td>
+                      );
+                    })}
 
-                      {/* PK1 */}
-                      {(() => {
-                        const pk1Cell = row.grades.find((g) => g.gradeType === 'PK1');
-                        return (
-                          <td className="border-r bg-orange-50/40 p-0.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCellModal(row.studentId, row.fullName, 7, 'PK1', pk1Cell)
-                              }
-                              className="relative w-full h-9 rounded font-bold text-slate-900 hover:bg-orange-100 flex items-center justify-center"
-                            >
-                              {row.summary.pk1 ?? '—'}
-                              {pk1Cell?.lockStatus.locked && (
-                                <Lock className="absolute right-0.5 top-0.5 h-2.5 w-2.5 text-amber-600" />
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })()}
+                    {/* PK1 */}
+                    {(() => {
+                      const pk1Cell = row.grades.find((g) => g.gradeType === 'PK1');
+                      const low = row.summary.pk1 !== null && row.summary.pk1 < 50;
+                      return (
+                        <td className="bg-[#FAFBFD] p-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCellModal(row.studentId, row.fullName, 7, 'PK1', pk1Cell)
+                            }
+                            className={`relative w-full h-9 rounded font-bold hover:bg-slate-200/60 flex items-center justify-center ${
+                              low ? 'text-red-600' : 'text-[#182840]'
+                            }`}
+                          >
+                            {row.summary.pk1 ?? '—'}
+                          </button>
+                        </td>
+                      );
+                    })()}
 
-                      {/* PK2 */}
-                      {(() => {
-                        const pk2Cell = row.grades.find((g) => g.gradeType === 'PK2');
-                        return (
-                          <td className="border-r bg-orange-50/40 p-0.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCellModal(row.studentId, row.fullName, 15, 'PK2', pk2Cell)
-                              }
-                              className="relative w-full h-9 rounded font-bold text-slate-900 hover:bg-orange-100 flex items-center justify-center"
-                            >
-                              {row.summary.pk2 ?? '—'}
-                              {pk2Cell?.lockStatus.locked && (
-                                <Lock className="absolute right-0.5 top-0.5 h-2.5 w-2.5 text-amber-600" />
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })()}
+                    {/* PK2 */}
+                    {(() => {
+                      const pk2Cell = row.grades.find((g) => g.gradeType === 'PK2');
+                      const low = row.summary.pk2 !== null && row.summary.pk2 < 50;
+                      return (
+                        <td className="bg-[#FAFBFD] p-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCellModal(row.studentId, row.fullName, 15, 'PK2', pk2Cell)
+                            }
+                            className={`relative w-full h-9 rounded font-bold hover:bg-slate-200/60 flex items-center justify-center ${
+                              low ? 'text-red-600' : 'text-[#182840]'
+                            }`}
+                          >
+                            {row.summary.pk2 ?? '—'}
+                          </button>
+                        </td>
+                      );
+                    })()}
 
-                      {/* RD */}
-                      <td
-                        className={`border-r text-center font-extrabold px-1 ${
+                    {/* RD */}
+                    <td className="bg-[#FAFBFD] text-center px-1.5 py-2">
+                      <span
+                        className={`font-bold ${
                           row.summary.rd !== null && !row.summary.admittedToExam
-                            ? 'bg-red-50 text-red-700'
-                            : 'bg-amber-50/50 text-slate-900'
+                            ? 'text-red-600'
+                            : 'text-[#182840]'
                         }`}
                       >
                         {row.summary.rd ?? '—'}
-                        {row.summary.rd !== null && !row.summary.admittedToExam && (
-                          <span className="block text-[9px] font-bold">не доп.</span>
-                        )}
-                      </td>
+                      </span>
+                      {row.summary.rd !== null && !row.summary.admittedToExam && (
+                        <span className="block text-[9px] font-semibold text-red-600 leading-tight mt-0.5">
+                          не допущен
+                        </span>
+                      )}
+                    </td>
 
-                      {/* Exam */}
-                      {(() => {
-                        const examCell = row.grades.find((g) => g.gradeType === 'EXAM');
-                        return (
-                          <td className="border-r bg-slate-50 p-0.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCellModal(row.studentId, row.fullName, 16, 'EXAM', examCell)
-                              }
-                              className="relative w-full h-9 rounded font-bold text-slate-900 hover:bg-slate-200 flex items-center justify-center"
-                            >
-                              {row.summary.admittedToExam
-                                ? row.summary.exam ?? '—'
-                                : 'н/д'}
-                              {examCell?.lockStatus.locked && (
-                                <Lock className="absolute right-0.5 top-0.5 h-2.5 w-2.5 text-amber-600" />
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })()}
+                    {/* Exam */}
+                    {(() => {
+                      const examCell = row.grades.find((g) => g.gradeType === 'EXAM');
+                      const low =
+                        row.summary.admittedToExam &&
+                        row.summary.exam !== null &&
+                        row.summary.exam < 50;
+                      return (
+                        <td className="bg-[#FAFBFD] p-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCellModal(row.studentId, row.fullName, 16, 'EXAM', examCell)
+                            }
+                            className={`relative w-full h-9 rounded font-semibold hover:bg-slate-200/60 flex items-center justify-center ${
+                              low ? 'text-red-600 font-bold' : 'text-[#182840]'
+                            }`}
+                          >
+                            {row.summary.admittedToExam
+                              ? row.summary.exam ?? '—'
+                              : 'н/д'}
+                          </button>
+                        </td>
+                      );
+                    })()}
 
-                      {/* Final */}
-                      <td className="border-r bg-etec-50/60 text-center font-extrabold text-etec-800 px-1.5">
-                        {row.summary.finalScore ?? '—'}
-                      </td>
-                      <td className="bg-etec-50/60 text-center font-extrabold text-slate-900 px-1.5">
-                        {row.summary.letter ? `${row.summary.letter} (${row.summary.gpa?.toFixed(2)})` : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </div>
+                    {/* Final */}
+                    <td className="bg-[#FAFBFD] text-center font-bold px-2">
+                      <span
+                        className={
+                          row.summary.finalScore !== null && row.summary.finalScore < 50
+                            ? 'text-red-600'
+                            : 'text-[#182840]'
+                        }
+                      >
+                        {row.summary.finalScore !== null
+                          ? String(row.summary.finalScore).replace('.', ',')
+                          : '—'}
+                      </span>
+                    </td>
+
+                    {/* Letter Grade */}
+                    <td className="bg-[#FAFBFD] text-center font-bold px-2">
+                      <span
+                        className={
+                          row.summary.letter === 'F' || row.summary.letter === 'FX'
+                            ? 'text-red-600'
+                            : 'text-[#182840]'
+                        }
+                      >
+                        {row.summary.letter ?? '—'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
-      {/* Grade Edit or Grade-Lock Unlock Request Dialog */}
+      {/* Cell Editor / Grade-Lock Unlock Request Modal */}
       <Dialog open={Boolean(editingCell)} onOpenChange={(o) => !o && setEditingCell(null)}>
-        <DialogContent>
+        <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="flex items-center gap-2 text-base">
               {editingCell?.existing?.lockStatus.locked ? (
-                <span className="flex items-center gap-2 text-amber-700">
-                  <LockOpen className="h-5 w-5" />
+                <>
+                  <LockOpen className="h-4 w-4 text-[#D95B16]" />
                   {dict.journal.requestUnlock}
-                </span>
+                </>
               ) : (
                 'Выставление оценки / посещаемости'
               )}
@@ -831,62 +949,59 @@ export function JournalClient({
 
           {editingCell && (
             <form onSubmit={saveGradeCell} className="space-y-4">
-              <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
-                <p className="font-bold text-slate-900">{editingCell.studentName}</p>
-                <p className="text-xs text-slate-600">
-                  Тип: {editingCell.gradeType} • Неделя: {editingCell.weekNumber}
-                  {editingCell.existing && (
-                    <> • Текущее значение: <strong>{renderCellText(editingCell.existing)}</strong></>
-                  )}
+              <div className="rounded-lg bg-[#F7F9FC] border border-slate-200 p-3 text-xs space-y-1">
+                <p className="font-bold text-[#182840]">{editingCell.studentName}</p>
+                <p className="text-slate-500">
+                  Тип: <strong>{editingCell.gradeType}</strong> · Неделя{' '}
+                  <strong>{editingCell.weekNumber}</strong>
                 </p>
+                {editingCell.existing?.lockStatus.locked && (
+                  <p className="flex items-center gap-1 font-semibold text-amber-800 pt-1">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {editingCell.existing.lockStatus.reason}
+                  </p>
+                )}
               </div>
 
-              {editingCell.existing?.lockStatus.locked && (
-                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>
-                    Ячейка заблокирована системой Grade-Lock. Прямое изменение невозможно —
-                    будет сформирована электронная заявка на рассмотрение зав. отделением (DEPT_HEAD).
-                  </span>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#182840]">Посещаемость</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { key: 'PRESENT', label: 'Балл (0–100)' },
+                      { key: 'NU', label: 'н/у (неуваж.)' },
+                      { key: 'NP', label: 'н/п (справка)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setAttendanceInput(opt.key)}
+                      className={`rounded-md border px-2 py-2 text-xs font-semibold transition ${
+                        attendanceInput === opt.key
+                          ? 'border-[#182840] bg-[#EEF2F7] text-[#182840]'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { val: 'PRESENT', label: 'Балл (0–100)' },
-                    { val: 'NU', label: 'н.у. (пропуск)' },
-                    { val: 'NP', label: 'н.п. (справка)' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.val}
-                    type="button"
-                    onClick={() => setAttendanceInput(opt.val)}
-                    className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${
-                      attendanceInput === opt.val
-                        ? 'border-etec-600 bg-etec-50 text-etec-800'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
               </div>
 
               {attendanceInput === 'PRESENT' && (
                 <div className="space-y-1.5">
-                  <label className="text-sm font-semibold text-slate-700">
+                  <label className="text-xs font-semibold text-[#182840]">
                     {dict.journal.newScore}
                   </label>
                   <Input
                     type="number"
                     min={0}
                     max={100}
-                    step="0.5"
+                    step={0.5}
                     value={scoreInput}
                     onChange={(e) => setScoreInput(e.target.value)}
-                    placeholder="0 – 100"
+                    placeholder="Например, 92"
                     required
                   />
                 </div>
@@ -895,33 +1010,31 @@ export function JournalClient({
               {editingCell.existing?.lockStatus.locked && (
                 <>
                   <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">
+                    <label className="text-xs font-semibold text-[#182840]">
                       {dict.journal.documentRef}
                     </label>
                     <Input
                       value={documentRef}
                       onChange={(e) => setDocumentRef(e.target.value)}
-                      placeholder="Например: СЗ-124/2026 или Мед. справка №51"
+                      placeholder="СЗ-125/2026 или Справка №442"
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">
+                    <label className="text-xs font-semibold text-[#182840]">
                       {dict.journal.unlockReason}
                     </label>
-                    <textarea
+                    <Input
                       value={unlockReason}
                       onChange={(e) => setUnlockReason(e.target.value)}
-                      rows={3}
+                      placeholder="Причина корректировки оценки..."
                       required
-                      className="w-full rounded-lg border border-input p-3 text-sm"
-                      placeholder="Укажите подробную причину корректировки..."
                     />
                   </div>
                 </>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-1">
                 <Button
                   type="button"
                   variant="outline"

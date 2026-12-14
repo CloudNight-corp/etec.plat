@@ -8,7 +8,7 @@ import { cacheDel, cacheGet, cacheSet } from '@/lib/cache';
 import { prisma } from '@/lib/prisma';
 
 const rpID = process.env.WEBAUTHN_RP_ID || 'localhost';
-const rpName = process.env.WEBAUTHN_RP_NAME || 'АИС ETEC Platonus';
+const rpName = process.env.WEBAUTHN_RP_NAME || 'etecSpace';
 const expectedOrigin = process.env.WEBAUTHN_ORIGIN || 'http://localhost:3000';
 
 export async function GET() {

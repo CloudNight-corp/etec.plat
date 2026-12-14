@@ -5,7 +5,7 @@ import { calculateCumulativeGpa, calculateStreamSummary } from '../src/lib/gradi
 const prisma = new PrismaClient();
 
 async function main() {
-  console.info('[Seed] Initializing АИС «ETEC Platonus» demo database...');
+  console.info('[Seed] Initializing etecSpace demo database...');
 
   const passwordHash = await bcrypt.hash('Etec2026!', 10);
   const defaultWidgets = [
@@ -200,7 +200,7 @@ async function main() {
     },
   });
 
-  // Multi-role assignments (Platonus-style role switcher for staff combining roles)
+  // Multi-role assignments (role switcher for staff combining roles)
   await prisma.userRoleAssignment.createMany({
     data: [
       { userId: admin.id, role: 'DIRECTOR' },
@@ -1383,7 +1383,7 @@ async function main() {
     ],
   });
 
-  // Internal Mail & Announcements (Platonus /mail)
+  // Internal Mail & Announcements
   await prisma.mailMessage.createMany({
     data: [
       {
@@ -1468,7 +1468,7 @@ async function main() {
         phone: '+7 (707) 210-11-90',
         email: 'd.nurbekov@example.kz',
         applicationType: 'Очная форма на базе 9 кл.',
-        submissionMethod: 'АИС ETEC Platonus',
+        submissionMethod: 'etecSpace',
         specialtyId: specSoftware.id,
         studyLanguage: 'ru',
         fundingType: 'STATE_GRANT',
@@ -1497,7 +1497,7 @@ async function main() {
         phone: '+7 (701) 519-00-83',
         email: 'a.kim@example.kz',
         applicationType: 'Очная форма на базе 11 кл.',
-        submissionMethod: 'АИС ETEC Platonus',
+        submissionMethod: 'etecSpace',
         specialtyId: specSoftware.id,
         studyLanguage: 'ru',
         fundingType: 'PAID',

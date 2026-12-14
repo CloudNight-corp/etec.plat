@@ -81,7 +81,7 @@ const createApplicantSchema = z.object({
   phone: z.string().optional(),
   email: z.string().optional(),
   applicationType: z.string().default('Очная форма на базе 9 кл.'),
-  submissionMethod: z.string().default('АИС ETEC Platonus'),
+  submissionMethod: z.string().default('etecSpace'),
   specialtyId: z.string().min(1),
   studyLanguage: z.enum(['ru', 'kk', 'en']).default('ru'),
   fundingType: z.enum(['STATE_GRANT', 'PAID']).default('STATE_GRANT'),

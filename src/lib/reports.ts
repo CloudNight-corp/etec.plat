@@ -69,7 +69,7 @@ export async function generateStatementPdf(
 
   // Header
   doc.font(fontBold).fontSize(11).fillColor('#EA580C').text(
-    'ЕВРАЗИЙСКИЙ ТЕХНИКО-ЭКОНОМИЧЕСКИЙ КОЛЛЕДЖ (ЕТЭК) • АИС «ETEC Platonus»',
+    'ЕВРАЗИЙСКИЙ ТЕХНИКО-ЭКОНОМИЧЕСКИЙ КОЛЛЕДЖ (ЕТЭК) • etecSpace',
     { align: 'center' }
   );
   doc.moveDown(0.3);
@@ -169,7 +169,7 @@ export async function generateStatementXlsx(
   data: StatementReportData
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'АИС ETEC Platonus';
+  wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Ведомость');
 
   ws.mergeCells('A1:J1');
@@ -484,7 +484,7 @@ export async function generateEnrollmentCertPdf(
     { align: 'center' }
   );
   doc.font(fontRegular).fontSize(9).fillColor('#475569').text(
-    'Республика Казахстан, г. Алматы • АИС «ETEC Platonus»',
+    'Республика Казахстан, г. Алматы • etecSpace',
     { align: 'center' }
   );
   doc.moveDown(1.2);

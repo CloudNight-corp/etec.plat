@@ -58,7 +58,7 @@ export const ALL_ROLES: UserRole[] = [
 ];
 
 /**
- * Unified 9-role Platonus navigation tree.
+ * Unified etecSpace navigation tree.
  * Strictly strips irrelevant modules per role (e.g. REGISTRAR/DEPT_HEAD/DIRECTOR/DISPATCHER do not see Journal;
  * DISPATCHER only sees Schedule/Substitutions/Exams/Calendar/Mail).
  */

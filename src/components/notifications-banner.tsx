@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, BellRing, CheckCheck, ChevronRight } from 'lucide-react';
+import { Bell, BellRing, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 import {
@@ -46,7 +46,7 @@ export function NotificationsBanner({
         setItems(data.notifications);
       }
     } catch {
-      // ignore transient network errors
+      // ignore transient errors
     }
   }, [canUseStaffApi]);
 
@@ -113,74 +113,42 @@ export function NotificationsBanner({
         type="button"
         onClick={() => setOpen(true)}
         className={cn(
-          'group w-full text-left rounded-2xl border px-4 py-3.5 transition-all duration-150 flex items-center justify-between gap-4 cursor-pointer',
-          unreadCount > 0
-            ? 'border-etec-200 bg-white shadow-[0_1px_3px_rgba(234,88,12,0.06)] hover:border-etec-300 hover:shadow-md'
-            : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-sm'
+          'group w-full text-left rounded-lg border px-4 py-3 transition-colors flex items-center justify-between gap-4 cursor-pointer',
+          unreadCount > 0 || latestItem
+            ? 'border-[#F3DFC8] bg-[#FDF6EE] hover:border-[#E8CBA8]'
+            : 'border-slate-200 bg-white hover:border-slate-300'
         )}
       >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div
-            className={cn(
-              'relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors',
-              unreadCount > 0
-                ? 'bg-etec-50 text-etec-600 ring-1 ring-etec-200/80'
-                : 'bg-slate-100 text-slate-500'
-            )}
-          >
-            <Bell className="h-4.5 w-4.5" />
-            {unreadCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-etec-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
-                {unreadCount > 9 ? '9+' : unreadCount}
-              </span>
-            )}
-          </div>
-
+        <div className="flex items-start gap-3 min-w-0">
+          <Bell className="h-4 w-4 text-[#C25314] shrink-0 mt-0.5" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={cn(
-                  'text-sm font-bold tracking-tight',
-                  unreadCount > 0 ? 'text-slate-900' : 'text-slate-700'
-                )}
-              >
-                {unreadCount > 0
-                  ? unreadCount === 1
-                    ? 'Новое уведомление'
-                    : `Новые уведомления (${unreadCount})`
-                  : 'Уведомления'}
-              </span>
-              {unreadCount > 0 && (
-                <span className="inline-flex items-center rounded-full bg-etec-50 px-2 py-0.5 text-[10px] font-bold text-etec-700 ring-1 ring-etec-200/70">
-                  Требует внимания
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 truncate mt-0.5">
+            <p className="text-[13px] font-bold text-[#182840] leading-snug truncate">
               {latestItem
-                ? `${latestItem.title} — ${latestItem.body}`
-                : emptyLabel}
+                ? latestItem.title
+                : unreadCount > 0
+                ? 'Новое уведомление'
+                : 'Уведомления'}
+            </p>
+            <p className="text-xs text-slate-600 truncate mt-0.5">
+              {latestItem ? latestItem.body : emptyLabel}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 text-xs font-semibold text-slate-500 group-hover:text-etec-600 transition-colors">
-          <span className="hidden sm:inline">
-            {items.length > 0 ? `Все (${items.length})` : 'Открыть'}
-          </span>
-          <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-        </div>
+        <span className="text-xs font-semibold text-[#C25314] group-hover:underline shrink-0 whitespace-nowrap">
+          Все уведомления ({items.length})
+        </span>
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg p-0 overflow-hidden">
-          <DialogHeader className="border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+          <DialogHeader className="border-b border-slate-100 bg-[#F7F9FC] px-5 py-4">
             <div className="flex items-center justify-between gap-2 pr-6">
               <DialogTitle className="flex items-center gap-2 text-base">
-                <Bell className="h-4.5 w-4.5 text-etec-600" />
+                <Bell className="h-4 w-4 text-[#D95B16]" />
                 Все уведомления
                 {unreadCount > 0 && (
-                  <span className="rounded-full bg-etec-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                  <span className="rounded bg-[#FDF2EA] px-1.5 py-0.5 text-[11px] font-bold text-[#C25314]">
                     {unreadCount}
                   </span>
                 )}
@@ -189,7 +157,7 @@ export function NotificationsBanner({
                 <button
                   type="button"
                   onClick={() => void markAllRead()}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-etec-700 hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#D95B16] hover:underline"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   Прочитать все
@@ -201,8 +169,8 @@ export function NotificationsBanner({
           <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100">
             {items.length === 0 ? (
               <div className="p-8 text-center">
-                <Bell className="h-8 w-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-sm font-medium text-slate-500">{emptyLabel}</p>
+                <Bell className="h-7 w-7 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm text-slate-500">{emptyLabel}</p>
               </div>
             ) : (
               items.map((n) => (
@@ -214,22 +182,22 @@ export function NotificationsBanner({
                     setOpen(false);
                   }}
                   className={cn(
-                    'block px-5 py-3.5 transition hover:bg-slate-50',
-                    !n.isRead ? 'bg-orange-50/40' : 'bg-white'
+                    'block px-5 py-3.5 transition hover:bg-[#F7F9FC]',
+                    !n.isRead ? 'bg-[#FDF6EE]/70' : 'bg-white'
                   )}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <p className="text-sm font-bold text-slate-900 leading-snug">
+                    <p className="text-sm font-semibold text-[#182840] leading-snug">
                       {n.title}
                     </p>
                     {!n.isRead && (
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-etec-600" />
+                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#D95B16]" />
                     )}
                   </div>
                   <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                     {n.body}
                   </p>
-                  <p className="mt-1.5 text-[11px] text-slate-400">
+                  <p className="mt-1 text-[11px] text-slate-400">
                     {new Date(n.createdAt).toLocaleString('ru-RU')}
                   </p>
                 </Link>
@@ -238,14 +206,14 @@ export function NotificationsBanner({
           </div>
 
           {canUseStaffApi && pushState !== 'unsupported' && (
-            <div className="border-t border-slate-100 bg-slate-50 px-5 py-3">
+            <div className="border-t border-slate-100 bg-[#F7F9FC] px-5 py-3">
               <button
                 type="button"
                 onClick={() => void enableWebPush()}
                 disabled={pushState === 'enabled'}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 hover:border-etec-300 hover:text-etec-700 disabled:opacity-60 transition"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white py-2 text-xs font-semibold text-[#182840] hover:border-slate-300 disabled:opacity-60 transition"
               >
-                <BellRing className="h-3.5 w-3.5 text-etec-600" />
+                <BellRing className="h-3.5 w-3.5 text-[#D95B16]" />
                 {pushState === 'enabled'
                   ? 'Web Push уведомления активны'
                   : 'Включить Web Push в браузере'}

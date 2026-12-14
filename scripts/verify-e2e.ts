@@ -44,7 +44,7 @@ async function waitForServer(timeoutMs = 30000) {
 
 async function main() {
   await waitForServer();
-  console.info('[E2E] Verifying АИС «ETEC Platonus» endpoints at', BASE);
+  console.info('[E2E] Verifying etecSpace endpoints at', BASE);
 
   // 1. Student login via 12-digit IIN
   const student = new SessionClient();

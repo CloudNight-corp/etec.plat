@@ -1,4 +1,4 @@
-# АИС «ETEC Platonus»
+# etecSpace
 
 Автоматизированная информационная система управления учебным процессом технического и профессионального образования (ТиПО) для **Евразийского технико-экономического колледжа (ЕТЭК)**, г. Алматы, Республика Казахстан.
 
@@ -51,5 +51,5 @@ docker exec etec_app npx tsx prisma/seed.ts
 ```
 Настройка ежедневного cron-бэкапа БД:
 ```cron
-0 2 * * * /opt/etec-platonus/scripts/backup-pg.sh >> /var/log/etec-backup.log 2>&1
+0 2 * * * /opt/etecspace/scripts/backup-pg.sh >> /var/log/etec-backup.log 2>&1
 ```

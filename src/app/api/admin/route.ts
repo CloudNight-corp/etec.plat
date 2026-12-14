@@ -26,7 +26,7 @@ export async function GET(req: Request) {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Content-Disposition': `attachment; filename="etec_platonus_backup_${Date.now()}.json"`,
+          'Content-Disposition': `attachment; filename="etecspace_backup_${Date.now()}.json"`,
         },
       }
     );

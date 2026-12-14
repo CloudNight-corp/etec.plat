@@ -4,15 +4,15 @@ import { prisma } from './prisma';
 
 export interface SidebarAlert {
   label: string;
+  badgeText?: string;
   urgent?: boolean;
 }
 
 export type SidebarAlertsMap = Record<string, SidebarAlert>;
 
 /**
- * Computes dynamic attention flags ("!") for sidebar navigation items
- * whenever there are upcoming sessions/exams/events soon (within 14 days)
- * or new pending operational items for the user's active role.
+ * Computes dynamic attention flags / concise pill badges ("РК2", "Сессия", counts, "!")
+ * for sidebar navigation items whenever there are upcoming events/exams or pending operational items.
  */
 export async function getSidebarAlertsForUser(user: {
   id: string;
@@ -48,7 +48,12 @@ export async function getSidebarAlertsForUser(user: {
           {
             OR: [
               { endDate: { gte: now } },
-              { AND: [{ endDate: null }, { startDate: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } }] },
+              {
+                AND: [
+                  { endDate: null },
+                  { startDate: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } },
+                ],
+              },
             ],
           },
         ],
@@ -79,47 +84,61 @@ export async function getSidebarAlertsForUser(user: {
 
   const debtThreshold = Number(debtThresholdSetting?.value || 100000);
 
-  // 1. Schedule ("Расписание") — upcoming exam session, RK/Exam calendar event, substitutions, or drafts
-  const upcomingExamOrPkEvent = upcomingCalendarEvents.find(
-    (e) => e.eventType === 'EXAM' || e.eventType === 'PK'
-  );
-  if (upcomingExamsCount > 0 || upcomingExamOrPkEvent) {
+  // 1. Schedule ("Расписание") — show concise tag like "РК2" / "Сессия" or "!"
+  const upcomingPk = upcomingCalendarEvents.find((e) => e.eventType === 'PK');
+  const upcomingExamEv = upcomingCalendarEvents.find((e) => e.eventType === 'EXAM');
+  if (upcomingPk) {
+    const shortTag = upcomingPk.title.includes('РК2')
+      ? 'РК2'
+      : upcomingPk.title.includes('РК1')
+      ? 'РК1'
+      : 'РК';
     alerts['/schedule'] = {
-      label: upcomingExamOrPkEvent
-        ? `Скоро: ${upcomingExamOrPkEvent.title}`
-        : `Ближайших экзаменов в расписании: ${upcomingExamsCount}`,
+      label: `Скоро / идёт: ${upcomingPk.title}`,
+      badgeText: shortTag,
+      urgent: true,
+    };
+  } else if (upcomingExamEv || upcomingExamsCount > 0) {
+    alerts['/schedule'] = {
+      label: upcomingExamEv
+        ? `Скоро: ${upcomingExamEv.title}`
+        : `Ближайших экзаменов: ${upcomingExamsCount}`,
+      badgeText: 'Сессия',
       urgent: true,
     };
   } else if (draftScheduleCount > 0 || substitutionsCount > 0) {
     alerts['/schedule'] = {
       label:
         draftScheduleCount > 0
-          ? `Черновиков расписания на проверке: ${draftScheduleCount}`
+          ? `Черновиков расписания: ${draftScheduleCount}`
           : `Оформлены замены занятий (${substitutionsCount})`,
+      badgeText: '!',
       urgent: false,
     };
   }
 
-  // 2. Academic Calendar ("Академический календарь") — upcoming events within 14 days
-  const soonNotableEvent = upcomingCalendarEvents.find(
-    (e) => e.eventType !== 'ACADEMIC'
-  ) || upcomingCalendarEvents[0];
+  // 2. Academic Calendar
+  const soonNotableEvent =
+    upcomingCalendarEvents.find((e) => e.eventType !== 'ACADEMIC') ||
+    upcomingCalendarEvents[0];
   if (soonNotableEvent) {
     alerts['/academic-calendar'] = {
       label: `Ближайшее событие: ${soonNotableEvent.title}`,
+      badgeText: '!',
       urgent: soonNotableEvent.eventType === 'EXAM' || soonNotableEvent.eventType === 'PK',
     };
   }
 
-  // 3. Mail ("Почта и объявления")
+  // 3. Mail
   if (unreadMailCount > 0) {
     alerts['/mail'] = {
-      label: `Непрочитанных писем и объявлений: ${unreadMailCount}`,
+      label: `Непрочитанных писем: ${unreadMailCount}`,
+      badgeText: String(unreadMailCount),
       urgent: false,
     };
   }
 
-  // 4. Role-specific alerts
+  // 4. Role-specific counts
   if (['DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     const pendingUnlocks = await prisma.gradeUnlockRequest.count({
       where: { status: 'PENDING' },
@@ -127,6 +146,7 @@ export async function getSidebarAlertsForUser(user: {
     if (pendingUnlocks > 0) {
       alerts['/unlock-requests'] = {
         label: `Заявок на разблокировку оценок: ${pendingUnlocks}`,
+        badgeText: String(pendingUnlocks),
         urgent: true,
       };
     }
@@ -139,6 +159,7 @@ export async function getSidebarAlertsForUser(user: {
     if (pendingSubs > 0) {
       alerts['/assignments'] = {
         label: `Сданных работ на проверке: ${pendingSubs}`,
+        badgeText: String(pendingSubs),
         urgent: false,
       };
     }
@@ -157,14 +178,16 @@ export async function getSidebarAlertsForUser(user: {
     });
     if (upcomingAssignments > 0) {
       alerts['/assignments'] = {
-        label: `Активных заданий со скорым сроком сдачи: ${upcomingAssignments}`,
+        label: `Заданий со скорым сроком сдачи: ${upcomingAssignments}`,
+        badgeText: String(upcomingAssignments),
         urgent: true,
       };
     }
 
     if (user.studentProfile.tuitionDebt > 0) {
       alerts['/finance'] = {
-        label: `Задолженность по оплате: ${user.studentProfile.tuitionDebt.toLocaleString('ru-RU')} ₸`,
+        label: `Задолженность: ${user.studentProfile.tuitionDebt.toLocaleString('ru-RU')} ₸`,
+        badgeText: '!',
         urgent: user.studentProfile.tuitionDebt > debtThreshold,
       };
     }
@@ -186,36 +209,45 @@ export async function getSidebarAlertsForUser(user: {
     if (openServices > 0) {
       alerts['/services'] = {
         label: `Новых заявок ЦОО: ${openServices}`,
+        badgeText: String(openServices),
         urgent: true,
       };
     }
     if (pendingSummaryAccess > 0) {
       alerts['/statements'] = {
-        label: `Запросов студентов на доступ к Сводной ведомости: ${pendingSummaryAccess}`,
+        label: `Запросов студентов на Сводную ведомость: ${pendingSummaryAccess}`,
+        badgeText: String(pendingSummaryAccess),
         urgent: true,
       };
     } else if (submittedStatements > 0) {
       alerts['/statements'] = {
         label: `Ведомостей на утверждении: ${submittedStatements}`,
+        badgeText: String(submittedStatements),
         urgent: false,
       };
     }
   }
 
-  if (['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'].includes(user.role)) {
+  if (
+    ['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'].includes(
+      user.role
+    )
+  ) {
     const [debtorsCount, academicSummary] = await Promise.all([
       prisma.student.count({ where: { status: 'ACTIVE', tuitionDebt: { gt: debtThreshold } } }),
       calculateAcademicDebtsSummary(),
     ]);
     if (debtorsCount > 0) {
       alerts['/finance'] = {
-        label: `Студентов с фин. долгом > ${debtThreshold.toLocaleString('ru-RU')} ₸: ${debtorsCount}`,
+        label: `Студентов с долгом > ${debtThreshold.toLocaleString('ru-RU')} ₸: ${debtorsCount}`,
+        badgeText: String(debtorsCount),
         urgent: true,
       };
     }
     if (academicSummary.totalDebtItems > 0) {
       alerts['/academic-debts'] = {
-        label: `Академических задолженностей: ${academicSummary.totalDebtItems} (студентов: ${academicSummary.uniqueStudentsCount})`,
+        label: `Академических задолженностей: ${academicSummary.totalDebtItems}`,
+        badgeText: String(academicSummary.totalDebtItems),
         urgent: true,
       };
     }

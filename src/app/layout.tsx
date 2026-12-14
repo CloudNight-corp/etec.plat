@@ -19,13 +19,13 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: 'АИС «ETEC Platonus» — Евразийский технико-экономический колледж',
+  title: 'etecSpace — Евразийский технико-экономический колледж',
   description:
-    'Автоматизированная информационная система управления учебным процессом ТиПО (ЕТЭК, г. Алматы)',
+    'Автоматизированная информационная система колледжа (ЕТЭК, г. Алматы)',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'ETEC Platonus',
+    title: 'etecSpace',
   },
   icons: {
     icon: '/icons/icon-192.png',
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#0F172A',
+  themeColor: '#182840',
   width: 'device-width',
   initialScale: 1,
 };
@@ -49,7 +49,7 @@ export default async function RootLayout({
 
   return (
     <html lang={locale} className={`${inter.variable} ${jakarta.variable}`}>
-      <body className="min-h-screen bg-[#F8FAFC] font-sans text-slate-900">
+      <body className="min-h-screen bg-[#F3F5F8] font-sans text-[#182840]">
         {children}
         <PwaRegister
           installLabel={dict.common.installApp}

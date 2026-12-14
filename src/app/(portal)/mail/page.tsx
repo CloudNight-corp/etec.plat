@@ -190,7 +190,7 @@ export default function MailPage() {
             Почта и объявления
           </h1>
           <p className="text-sm text-slate-600">
-            Внутренняя переписка и официальные объявления колледжа (как в Platonus)
+            Внутренняя переписка и официальные объявления колледжа
           </p>
         </div>
         {canCompose ? (

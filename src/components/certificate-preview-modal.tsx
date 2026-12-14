@@ -177,7 +177,7 @@ export function CertificatePreviewModal({
                   УЧРЕЖДЕНИЕ ОБРАЗОВАНИЯ «ЕВРАЗИЙСКИЙ ТЕХНИКО-ЭКОНОМИЧЕСКИЙ КОЛЛЕДЖ»
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Республика Казахстан, г. Алматы • АИС «ETEC Platonus»
+                  Республика Казахстан, г. Алматы • etecSpace
                 </p>
               </div>
 
@@ -259,7 +259,7 @@ export function CertificatePreviewModal({
 
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
                     <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-                    Подписано электронной печатью АИС «ETEC Platonus»
+                    Подписано электронной печатью etecSpace
                   </div>
 
                   <p className="text-[11px] text-slate-400 break-all max-w-sm">

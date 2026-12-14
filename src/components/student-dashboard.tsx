@@ -202,10 +202,10 @@ export function StudentDashboard({
               data.announcements.map((a) => (
                 <div
                   key={a.id}
-                  className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-3"
+                  className="rounded-lg border border-slate-200/80 bg-[#F7F9FC] p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-slate-900">{a.title}</p>
+                    <p className="text-sm font-semibold text-[#182840]">{a.title}</p>
                     {a.isPinned && <Badge variant="default">Важно</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-slate-600 leading-relaxed">{a.body}</p>
@@ -282,15 +282,15 @@ export function StudentDashboard({
       case 'transcriptGpa':
         return (
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-900 p-4 text-white">
+            <div className="flex items-center justify-between rounded-lg border border-[#182840] bg-[#182840] p-4 text-white">
               <div>
                 <p className="text-xs text-slate-300">{dict.student.cumulativeGpa}</p>
-                <p className="font-display text-2xl font-extrabold tracking-tight mt-0.5">
+                <p className="font-display text-2xl font-bold tracking-tight mt-0.5 tabular-nums">
                   {data.profile.gpa.toFixed(2)}
                 </p>
               </div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
-                <Award className="h-5 w-5 text-etec-400" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#223552]">
+                <Award className="h-5 w-5 text-[#F07B3F]" />
               </div>
             </div>
             {data.semesterGpas.map((sg) => (
@@ -357,20 +357,20 @@ export function StudentDashboard({
 
   return (
     <div className="space-y-6 relative pb-12">
-      {/* Student Profile Card (Minimalist Architectural Card) */}
+      {/* Student Profile Card (etecSpace institutional card) */}
       <Card
         onClick={() => setProfileOpen(true)}
-        className="relative overflow-hidden cursor-pointer border-slate-200/80 bg-white transition-all hover:border-slate-300 hover:shadow-md"
+        className="relative overflow-hidden cursor-pointer border-slate-200/90 bg-white transition-colors hover:border-[#D95B16]/50"
       >
-        <div className="absolute inset-y-0 left-0 w-1 bg-etec-600" />
+        <div className="absolute inset-y-0 left-0 w-[3px] bg-[#D95B16]" />
         <CardContent className="p-5 pl-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-lg font-extrabold text-white shadow-xs">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#182840] text-base font-bold text-white">
               {initials}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-xl font-extrabold tracking-tight text-slate-900">
+                <h1 className="font-display text-xl font-bold tracking-tight text-[#182840]">
                   {data.profile.fullName}
                 </h1>
                 <Badge variant="success">
@@ -380,19 +380,19 @@ export function StudentDashboard({
               <p className="text-sm font-medium text-slate-600 mt-0.5">
                 {data.profile.specialtyCode} — {data.profile.specialtyName}
               </p>
-              <p className="text-xs text-slate-400 mt-1">
-                {data.profile.course} курс • Группа{' '}
-                <strong className="text-slate-700">{data.profile.groupName}</strong> (Подгруппа{' '}
-                {data.profile.subgroup}) • Нажмите для карточки и приказов
+              <p className="text-xs text-slate-500 mt-1">
+                {data.profile.course} курс · Группа{' '}
+                <strong className="text-[#182840]">{data.profile.groupName}</strong> (Подгруппа{' '}
+                {data.profile.subgroup}) · Нажмите для карточки и приказов
               </p>
             </div>
           </div>
 
-          <div className="flex items-center justify-between sm:flex-col sm:items-end gap-0.5 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5">
+          <div className="flex items-center justify-between sm:flex-col sm:items-end gap-0.5 rounded-lg bg-[#F7F9FC] border border-slate-200/80 px-4 py-2.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {dict.student.cumulativeGpa}
             </span>
-            <span className="font-display text-2xl font-extrabold text-slate-900 tabular-nums">
+            <span className="font-display text-2xl font-bold text-[#182840] tabular-nums">
               {data.profile.gpa.toFixed(2)}
             </span>
           </div>
@@ -401,7 +401,7 @@ export function StudentDashboard({
 
       {/* Widget Toolbar with Pencil Icon */}
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-extrabold text-slate-900">
+        <h2 className="text-[15px] font-bold text-[#182840]">
           Персональная лента виджетов
         </h2>
         <Button
@@ -523,7 +523,7 @@ export function StudentDashboard({
           </DialogHeader>
 
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-etec-50/70 p-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-[#F3DFC8] bg-[#FDF6EE] p-4 text-sm">
               <div>
                 <p className="text-xs text-slate-500">ФИО</p>
                 <p className="font-bold text-slate-900">{data.profile.fullName}</p>

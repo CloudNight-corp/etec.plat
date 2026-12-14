@@ -389,7 +389,7 @@ export default function RegistrarPage() {
             </Card>
           )}
 
-          {/* Platonus-style multi-filter bar */}
+          {/* multi-filter bar */}
           <Card className="border-slate-200">
             <CardContent className="p-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
               <Input

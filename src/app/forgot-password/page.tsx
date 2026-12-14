@@ -3,6 +3,7 @@
 import { ArrowLeft, Mail } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
+import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -41,8 +42,14 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen bg-etec-50/50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md border-etec-200 shadow-lg">
+    <div className="min-h-screen bg-[#F3F5F8] flex flex-col">
+      <div className="h-14 bg-[#182840] px-6 flex items-center">
+        <Link href="/login">
+          <EtecSpaceLogo variant="dark" subtitle="ЕТЭК · г. Алматы" />
+        </Link>
+      </div>
+      <div className="flex-1 flex items-center justify-center p-4">
+        <Card className="w-full max-w-md border-slate-200/90">
         <CardHeader>
           <CardTitle>Восстановление пароля</CardTitle>
           <CardDescription>
@@ -88,13 +95,14 @@ export default function ForgotPasswordPage() {
           </form>
           <Link
             href="/login"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-etec-700"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#D95B16] hover:text-[#C25314]"
           >
             <ArrowLeft className="h-4 w-4" />
             Вернуться ко входу
           </Link>
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 }
