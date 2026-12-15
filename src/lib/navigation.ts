@@ -136,9 +136,9 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/rup',
     group: 'academic',
     labelKey: 'rup',
-    description: 'Рабочие учебные планы, дисциплины и распределение потоков нагрузки',
+    description: 'Тарификация педагогов, рабочие учебные планы и распределение часов нагрузки',
     icon: 'Layers',
-    roles: ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'],
+    roles: ['REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
 
   // Statements & Finance

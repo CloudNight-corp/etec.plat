@@ -7,9 +7,9 @@ import { notifyStaffUser } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 import {
   detectScheduleCollisions,
-  PAIR_TIMES,
   ScheduleWeekType,
 } from '@/lib/schedule-collisions';
+import { getConfiguredTimeSlots, resolveSlotTime } from '@/lib/time-slots';
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const groupIdParam = searchParams.get('groupId') || '';
 
-  const cacheKey = `schedule:v1:${user.role}:${user.id}:${groupIdParam}`;
+  const cacheKey = `schedule:v2:${user.role}:${user.id}:${groupIdParam}`;
   const cached = await cacheGet<Record<string, unknown>>(cacheKey);
   if (cached) {
     return NextResponse.json(cached);
@@ -68,7 +68,7 @@ export async function GET(req: Request) {
       },
       orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
     });
-    const [groups, streams, teachers] = await Promise.all([
+    const [groups, streams, teachers, timeSlots] = await Promise.all([
       prisma.group.findMany({ orderBy: { name: 'asc' } }),
       prisma.stream.findMany({
         include: { subject: true, group: true, teacher: { select: { id: true, fullName: true } } },
@@ -79,13 +79,14 @@ export async function GET(req: Request) {
         select: { id: true, fullName: true },
         orderBy: { fullName: 'asc' },
       }),
+      getConfiguredTimeSlots(prisma),
     ]);
-    const payload = { schedules, groups, streams, teachers };
+    const payload = { schedules, groups, streams, teachers, timeSlots };
     await cacheSet(cacheKey, payload, 60);
     return NextResponse.json(payload);
   }
 
-  const [schedules, groups, streams, teachers] = await Promise.all([
+  const [schedules, groups, streams, teachers, timeSlots] = await Promise.all([
     prisma.schedule.findMany({
       where: {
         ...(Object.keys(streamWhere).length > 0 ? { stream: streamWhere } : {}),
@@ -115,9 +116,10 @@ export async function GET(req: Request) {
       select: { id: true, fullName: true },
       orderBy: { fullName: 'asc' },
     }),
+    getConfiguredTimeSlots(prisma),
   ]);
 
-  const payload = { schedules, groups, streams, teachers };
+  const payload = { schedules, groups, streams, teachers, timeSlots };
   await cacheSet(cacheKey, payload, 60);
   return NextResponse.json(payload);
 }
@@ -125,7 +127,7 @@ export async function GET(req: Request) {
 const createScheduleSchema = z.object({
   streamId: z.string().min(1),
   dayOfWeek: z.number().int().min(1).max(6),
-  pairNumber: z.number().int().min(1).max(7),
+  pairNumber: z.number().int().min(1).max(12),
   building: z.string().trim().min(1),
   room: z.string().trim().min(1),
   classType: z.enum(['LECTURE', 'LAB', 'PRACTICE', 'SROP']).default('LECTURE'),
@@ -190,7 +192,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const times = PAIR_TIMES[parsed.pairNumber] ?? { start: '08:30', end: '09:50' };
+    const configuredSlots = await getConfiguredTimeSlots(prisma);
+    const times = resolveSlotTime(configuredSlots, parsed.pairNumber);
 
     const created = await prisma.schedule.create({
       data: {
@@ -208,11 +211,11 @@ export async function POST(req: Request) {
       },
     });
 
-    await cacheDel('schedule:v1:', true);
+    await cacheDel('schedule:', true);
     await notifyStaffUser({
       userId: stream.teacherId,
       title: 'Обновление расписания занятий',
-      body: `Назначена пара №${parsed.pairNumber} (${times.start}–${times.end}), ауд. ${parsed.building}-${parsed.room}.`,
+      body: `Назначено занятие на ${times.start}–${times.end}, ауд. ${parsed.building}-${parsed.room}.`,
       link: '/schedule',
       type: 'SCHEDULE_CHANGE',
     });
@@ -241,7 +244,7 @@ const patchSchema = z.discriminatedUnion('action', [
     scheduleId: z.string().min(1),
     streamId: z.string().min(1),
     dayOfWeek: z.number().int().min(1).max(6),
-    pairNumber: z.number().int().min(1).max(7),
+    pairNumber: z.number().int().min(1).max(12),
     building: z.string().trim().min(1),
     room: z.string().trim().min(1),
     classType: z.enum(['LECTURE', 'LAB', 'PRACTICE', 'SROP']),
@@ -271,7 +274,7 @@ export async function PATCH(req: Request) {
         where: { id: parsed.scheduleId },
         data: { status: 'APPROVED', approvedBy: user.id },
       });
-      await cacheDel('schedule:v1:', true);
+      await cacheDel('schedule:', true);
       return NextResponse.json({ ok: true });
     }
 
@@ -341,7 +344,8 @@ export async function PATCH(req: Request) {
         );
       }
 
-      const times = PAIR_TIMES[parsed.pairNumber] ?? { start: '08:30', end: '09:50' };
+      const configuredSlots = await getConfiguredTimeSlots(prisma);
+      const times = resolveSlotTime(configuredSlots, parsed.pairNumber);
 
       const updated = await prisma.schedule.update({
         where: { id: existingSlot.id },
@@ -365,11 +369,11 @@ export async function PATCH(req: Request) {
         },
       });
 
-      await cacheDel('schedule:v1:', true);
+      await cacheDel('schedule:', true);
       await notifyStaffUser({
         userId: stream.teacherId,
         title: 'Изменено занятие в расписании',
-        body: `${stream.subject.nameRu} (${stream.group.name}): пара №${parsed.pairNumber} (${times.start}–${times.end}), ${parsed.building}, ауд. ${parsed.room}.`,
+        body: `${stream.subject.nameRu} (${stream.group.name}): ${times.start}–${times.end}, ${parsed.building}, ауд. ${parsed.room}.`,
         link: '/schedule',
         type: 'SCHEDULE_CHANGE',
       });
@@ -395,7 +399,7 @@ export async function PATCH(req: Request) {
       },
     });
 
-    await cacheDel('schedule:v1:', true);
+    await cacheDel('schedule:', true);
 
     const notifyTasks: Array<Promise<boolean>> = [
       notifyStaffUser({
@@ -444,6 +448,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 });
 
   await prisma.schedule.delete({ where: { id } });
-  await cacheDel('schedule:v1:', true);
+  await cacheDel('schedule:', true);
   return NextResponse.json({ ok: true });
 }

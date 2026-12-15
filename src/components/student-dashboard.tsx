@@ -232,8 +232,8 @@ export function StudentDashboard({
                   className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3"
                 >
                   <div>
-                    <p className="text-xs font-bold text-etec-700">
-                      {s.pairNumber} пара • {s.startTime}–{s.endTime}
+                    <p className="text-xs font-bold text-etec-700 tabular-nums">
+                      {s.startTime}–{s.endTime}
                     </p>
                     <p className="text-sm font-bold text-slate-900 mt-0.5">
                       {s.subjectName}

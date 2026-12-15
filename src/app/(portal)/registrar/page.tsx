@@ -2,6 +2,7 @@
 
 import {
   Building2,
+  Clock,
   Download,
   FileSpreadsheet,
   FolderTree,
@@ -11,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import * as React from 'react';
+import { TimeSlotsEditor } from '@/components/time-slots-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -617,6 +619,12 @@ export default function RegistrarPage() {
           </TabsTrigger>
           {canEdit && (
             <TabsTrigger value="import">Импорт НОБД + Excel (.csv / .xlsx)</TabsTrigger>
+          )}
+          {canEdit && (
+            <TabsTrigger value="time-slots" className="inline-flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5" />
+              Время занятий (звонки)
+            </TabsTrigger>
           )}
         </TabsList>
 
@@ -1359,6 +1367,12 @@ export default function RegistrarPage() {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+        )}
+
+        {canEdit && (
+          <TabsContent value="time-slots" className="space-y-4">
+            <TimeSlotsEditor />
           </TabsContent>
         )}
       </Tabs>

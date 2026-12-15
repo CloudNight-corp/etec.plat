@@ -17,7 +17,7 @@ const DEMO_ACCOUNTS = [
   { role: 'REGISTRAR', label: 'Офис-регистратор (+Дисп.)', login: 'registrar', iin: '880314400222' },
   { role: 'DISPATCHER', label: 'Диспетчер расписания', login: 'dispatcher', iin: '910422400888' },
   { role: 'DEPT_HEAD', label: 'Зав. отделением (+Преп.)', login: 'depthead', iin: '820720400333' },
-  { role: 'TEACHER', label: 'Преподаватель + Куратор', login: 'teacher1', iin: '900511400444' },
+  { role: 'TEACHER', label: 'Преподаватель + Куратор (Рамазанов Е. Е.)', login: 'teacher1', iin: '900511400444' },
   { role: 'STUDENT', label: 'Студент (ИС-21-А)', login: 'student1', iin: '060515550101' },
   { role: 'PARENT', label: 'Родитель', login: 'parent1', iin: '790312300777' },
   { role: 'ADMIN', label: 'Суперадмин (+Директор)', login: 'admin', iin: '850101300111' },

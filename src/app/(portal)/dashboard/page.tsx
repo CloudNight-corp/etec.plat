@@ -28,6 +28,7 @@ import { calculateCurrentAverage, calculateStreamSummary } from '@/lib/grading';
 import { getDictionary } from '@/lib/i18n';
 import { NOTIFICATION_ELIGIBLE_ROLES } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
+import { extractTarificationMeta } from '@/lib/tarification-meta';
 import {
   getCurrentWeekParity,
   pickLocalized,
@@ -1079,41 +1080,78 @@ export default async function DashboardPage() {
     );
   }
 
-  // 6. TEACHER / CURATOR DASHBOARD — Exact match to Screenshot 2 (etecSpace)
+  // 6. TEACHER / CURATOR DASHBOARD — Full Weekly Timed Schedule + Tarification & Curated Groups
   if (user.role === 'TEACHER') {
-    const [weekClasses, pendingSubmissions] = await Promise.all([
-      prisma.schedule.findMany({
-        where: {
-          OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
-        },
-        include: {
-          stream: { include: { subject: true, group: true } },
-        },
-        orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
-      }),
-      prisma.submission.findMany({
-        where: { assignment: { createdBy: user.id }, score: null },
-        include: {
-          assignment: { include: { stream: { include: { subject: true } } } },
-          student: { include: { user: { select: { fullName: true } }, group: true } },
-        },
-        orderBy: { submittedAt: 'desc' },
-        take: 6,
-      }),
-    ]);
+    const [weekClasses, pendingSubmissions, curatedGroups, teacherStreamsCount] =
+      await Promise.all([
+        prisma.schedule.findMany({
+          where: {
+            OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
+          },
+          include: {
+            stream: { include: { subject: true, group: true } },
+          },
+          orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
+        }),
+        prisma.submission.findMany({
+          where: { assignment: { createdBy: user.id }, score: null },
+          include: {
+            assignment: { include: { stream: { include: { subject: true } } } },
+            student: { include: { user: { select: { fullName: true } }, group: true } },
+          },
+          orderBy: { submittedAt: 'desc' },
+          take: 6,
+        }),
+        prisma.group.findMany({
+          where: { curatorId: user.id },
+          include: { _count: { select: { students: true } } },
+          orderBy: { name: 'asc' },
+        }),
+        prisma.stream.count({ where: { teacherId: user.id } }),
+      ]);
 
-    const groupedByDay = [1, 2, 3, 4, 5, 6]
-      .map((day) => ({
-        day,
-        label: `${DAY_NAMES_UPPER[day]}, ${getDateForWeekday(day)}`,
-        items: weekClasses.filter((c) => c.dayOfWeek === day),
-      }))
-      .filter((d) => d.items.length > 0);
+    const tarification = extractTarificationMeta(user.widgetConfigJson);
+
+    const CLASS_TYPE_SHORT: Record<string, string> = {
+      LECTURE: 'Лекция',
+      LAB: 'ЛПЗ',
+      PRACTICE: 'Практика',
+      SROP: 'СРОП',
+    };
+
+    const groupedByDay = [1, 2, 3, 4, 5, 6].map((day) => ({
+      day,
+      label: `${DAY_NAMES_UPPER[day]}, ${getDateForWeekday(day)}`,
+      items: weekClasses.filter((c) => c.dayOfWeek === day),
+    }));
+
+    // Deduplicate subject names from tarification for quick summary
+    const uniqueTarifSubjects = tarification
+      ? Array.from(
+          tarification.items.reduce((map, item) => {
+            const cur = map.get(item.subjectName) ?? {
+              name: item.subjectName,
+              hours: 0,
+              groups: new Set<string>(),
+            };
+            cur.hours += item.totalHours;
+            if (item.groupName) cur.groups.add(item.groupName);
+            map.set(item.subjectName, cur);
+            return map;
+          }, new Map<string, { name: string; hours: number; groups: Set<string> }>())
+        ).map(([, v]) => ({
+          name: v.name,
+          hours: Math.round(v.hours),
+          groupsCount: v.groups.size,
+        }))
+      : [];
 
     return (
       <div className="space-y-5">
         <WelcomeHeader
-          metaLine={`${dict.roles.TEACHER} · Неделя: ${parityLower} · Пар на неделе: ${weekClasses.length}`}
+          metaLine={`${dict.roles.TEACHER} · Неделя: ${parityLower} · Занятий на неделе: ${weekClasses.length}${
+            tarification ? ` · Нагрузка: ${tarification.totalHours} ч (${tarification.stavka} ст.)` : ''
+          }`}
           fullName={user.fullName}
         />
 
@@ -1123,24 +1161,20 @@ export default async function DashboardPage() {
         />
 
         <div className="grid gap-5 lg:grid-cols-12 items-start">
-          {/* Left 7 cols: Мои пары на неделю (exact tabular day-grouped layout from Screenshot 2) */}
+          {/* Left 7 cols: Моё расписание на всю неделю (Пн–Сб) с интервалами времени */}
           <ClickableCard href="/schedule" className="lg:col-span-7 overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 py-3.5 px-5">
               <CardTitle className="text-[15px] font-bold text-[#182840]">
-                Мои пары на неделю
+                Моё расписание на неделю (Пн–Сб)
               </CardTitle>
-              <span className="text-xs font-semibold text-[#D95B16]">Расписание</span>
+              <span className="text-xs font-semibold text-[#D95B16]">Полное расписание</span>
             </CardHeader>
             <CardContent className="p-0">
-              {groupedByDay.length === 0 ? (
-                <p className="px-5 py-8 text-xs text-slate-500 text-center">
-                  Занятий на эту неделю не назначено.
-                </p>
-              ) : (
-                <div>
-                  {groupedByDay.map((group) => (
-                    <div key={group.day}>
-                      <div className="flex items-center gap-2 bg-[#F7F9FC] border-y border-slate-100 first:border-t-0 px-5 py-2">
+              <div>
+                {groupedByDay.map((group) => (
+                  <div key={group.day}>
+                    <div className="flex items-center justify-between gap-2 bg-[#F7F9FC] border-y border-slate-100 first:border-t-0 px-5 py-2">
+                      <div className="flex items-center gap-2">
                         <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
                           {group.label}
                         </span>
@@ -1150,20 +1184,29 @@ export default async function DashboardPage() {
                           </span>
                         )}
                       </div>
+                      <span className="text-[10px] font-medium text-slate-400">
+                        {group.items.length > 0 ? `${group.items.length} зан.` : 'Нет занятий'}
+                      </span>
+                    </div>
 
+                    {group.items.length === 0 ? (
+                      <div className="px-5 py-2.5 text-[11px] text-slate-400">
+                        Занятий по сетке нет
+                      </div>
+                    ) : (
                       <div className="divide-y divide-slate-100">
                         {group.items.map((c) => (
                           <div
                             key={c.id}
                             className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50/70 transition-colors"
                           >
-                            <div className="flex items-start gap-5 min-w-0">
-                              <div className="w-[74px] shrink-0 leading-tight">
-                                <p className="text-xs font-bold text-[#182840]">
-                                  {c.pairNumber} пара
-                                </p>
-                                <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                            <div className="flex items-start gap-4 min-w-0">
+                              <div className="w-[90px] shrink-0 leading-tight">
+                                <p className="text-xs font-extrabold text-[#182840] tabular-nums">
                                   {c.startTime}–{c.endTime}
+                                </p>
+                                <p className="text-[10px] font-medium text-slate-400 mt-0.5">
+                                  {CLASS_TYPE_SHORT[c.classType] || c.classType}
                                 </p>
                               </div>
 
@@ -1193,15 +1236,133 @@ export default async function DashboardPage() {
                           </div>
                         ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </div>
+                ))}
+              </div>
             </CardContent>
           </ClickableCard>
 
-          {/* Right 5 cols: Работы на проверке + Академический календарь */}
+          {/* Right 5 cols: Моя тарификация и нагрузка + Работы на проверке + Академ. календарь */}
           <div className="lg:col-span-5 space-y-5">
+            <ClickableCard href="/rup" className="overflow-hidden">
+              <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 py-3.5 px-5">
+                <CardTitle className="text-[15px] font-bold text-[#182840]">
+                  Моя тарификация и нагрузка
+                </CardTitle>
+                <span className="text-xs font-semibold text-[#D95B16]">Подробнее</span>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3.5">
+                {tarification ? (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg border border-slate-100 bg-[#F7F9FC] p-2.5">
+                        <p className="text-[10px] font-medium text-slate-500">Всего часов</p>
+                        <p className="text-lg font-extrabold text-[#182840] tabular-nums leading-tight mt-0.5">
+                          {tarification.totalHours.toLocaleString('ru-RU')}
+                        </p>
+                        <p className="text-[10px] text-slate-400">{tarification.academicYear}</p>
+                      </div>
+                      <div className="rounded-lg border border-slate-100 bg-[#F7F9FC] p-2.5">
+                        <p className="text-[10px] font-medium text-slate-500">Ставка (720 ч)</p>
+                        <p className="text-lg font-extrabold text-[#D95B16] tabular-nums leading-tight mt-0.5">
+                          {tarification.stavka.toFixed(2)}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {tarification.employmentType}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-100 bg-[#F7F9FC] p-2.5">
+                        <p className="text-[10px] font-medium text-slate-500">1 / 2 сем.</p>
+                        <p className="text-sm font-extrabold text-[#182840] tabular-nums leading-tight mt-1">
+                          {tarification.sem1Hours} / {tarification.sem2Hours}
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          {tarification.items.length} поз.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1 border-b border-slate-100 pb-2.5">
+                      <span>
+                        Теория: <strong className="text-[#182840]">{tarification.theoryHours} ч</strong>
+                      </span>
+                      <span>
+                        Практика: <strong className="text-[#182840]">{tarification.practiceHours} ч</strong>
+                      </span>
+                      <span>
+                        СРСП: <strong className="text-[#182840]">{tarification.srspHours} ч</strong>
+                      </span>
+                      {tarification.examHours > 0 && (
+                        <span>
+                          Экз.: <strong className="text-[#182840]">{tarification.examHours} ч</strong>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-[11px] text-slate-500 space-y-0.5">
+                      <p className="truncate">
+                        <span className="text-slate-400">Профиль:</span>{' '}
+                        <strong className="text-slate-700">{tarification.subjectProfile || tarification.position}</strong>
+                      </p>
+                      <p>
+                        <span className="text-slate-400">Категория:</span> {tarification.category} ·{' '}
+                        <span className="text-slate-400">Пед. стаж:</span> {tarification.experiencePedYears} г.
+                      </p>
+                    </div>
+
+                    {uniqueTarifSubjects.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                          Закреплённые модули ({uniqueTarifSubjects.length})
+                        </p>
+                        <div className="space-y-1">
+                          {uniqueTarifSubjects.slice(0, 4).map((sub) => (
+                            <div
+                              key={sub.name}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="truncate text-[#182840] font-medium">
+                                {sub.name}
+                              </span>
+                              <span className="shrink-0 text-[11px] font-semibold text-slate-500 tabular-nums">
+                                {sub.hours} ч
+                              </span>
+                            </div>
+                          ))}
+                          {uniqueTarifSubjects.length > 4 && (
+                            <p className="text-[11px] text-[#D95B16] font-medium">
+                              + ещё {uniqueTarifSubjects.length - 4} дисциплин в тарификации →
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Учебных потоков: <strong>{teacherStreamsCount}</strong>. Откройте раздел «РУП и тарификация» для просмотра распределения часов.
+                  </p>
+                )}
+
+                {curatedGroups.length > 0 && (
+                  <div className="border-t border-slate-100 pt-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400 mr-1">Кураторство:</span>
+                    {curatedGroups.map((g) => (
+                      <Link
+                        key={g.id}
+                        href="/curator"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#182840] hover:border-[#D95B16]/60 transition"
+                      >
+                        {g.name}
+                        <span className="text-slate-400 font-normal">({g._count.students})</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </ClickableCard>
+
             <ClickableCard href="/assignments" className="overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 py-3.5 px-5">
                 <CardTitle className="text-[15px] font-bold text-[#182840]">

@@ -49,7 +49,7 @@ export function detectScheduleCollisions(
       collisions.push({
         conflictType: 'TEACHER',
         existingScheduleId: slot.id ?? '',
-        message: 'Преподаватель уже занят в эту пару и неделю',
+        message: 'Преподаватель уже занят в это время и неделю',
       });
     }
 
@@ -81,11 +81,12 @@ export function detectScheduleCollisions(
 }
 
 export const PAIR_TIMES: Record<number, { start: string; end: string }> = {
-  1: { start: '08:30', end: '09:50' },
-  2: { start: '10:00', end: '11:20' },
-  3: { start: '11:30', end: '12:50' },
-  4: { start: '13:30', end: '14:50' },
-  5: { start: '15:00', end: '16:20' },
-  6: { start: '16:30', end: '17:50' },
-  7: { start: '18:00', end: '19:20' },
+  1: { start: '08:00', end: '09:00' },
+  2: { start: '09:10', end: '10:10' },
+  3: { start: '10:20', end: '11:20' },
+  4: { start: '11:30', end: '12:30' },
+  5: { start: '12:40', end: '13:40' },
+  6: { start: '14:00', end: '15:00' },
+  7: { start: '15:10', end: '16:10' },
+  8: { start: '16:20', end: '17:20' },
 };

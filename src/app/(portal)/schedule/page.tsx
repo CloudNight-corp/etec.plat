@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CalendarDays,
   CheckCircle2,
+  Clock,
   MapPin,
   Pencil,
   Plus,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import * as React from 'react';
+import { TimeSlotsEditor } from '@/components/time-slots-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,6 +26,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { DEFAULT_TIME_SLOTS, type LessonTimeSlot } from '@/lib/time-slots';
 import { getCurrentWeekParity } from '@/lib/utils';
 
 interface ScheduleCardItem {
@@ -201,6 +204,8 @@ export default function SchedulePage() {
   const [groups, setGroups] = React.useState<Array<{ id: string; name: string }>>([]);
   const [streams, setStreams] = React.useState<StreamOption[]>([]);
   const [teachers, setTeachers] = React.useState<Array<{ id: string; fullName: string }>>([]);
+  const [timeSlots, setTimeSlots] = React.useState<LessonTimeSlot[]>(DEFAULT_TIME_SLOTS);
+  const [timeSlotsModalOpen, setTimeSlotsModalOpen] = React.useState(false);
   const [groupId, setGroupId] = React.useState('');
   const [gridSearch, setGridSearch] = React.useState('');
   const [parityFilter, setParityFilter] = React.useState<'ALL' | 'NUMERATOR' | 'DENOMINATOR'>('ALL');
@@ -278,6 +283,9 @@ export default function SchedulePage() {
       setGroups(data.groups || []);
       setStreams(data.streams || []);
       setTeachers(data.teachers || []);
+      if (Array.isArray(data.timeSlots) && data.timeSlots.length > 0) {
+        setTimeSlots(data.timeSlots);
+      }
       if (!streamId && data.streams?.[0]) setStreamId(data.streams[0].id);
       if (!exStreamId && data.streams?.[0]) setExStreamId(data.streams[0].id);
       if (!subTeacherId && data.teachers?.[0]) setSubTeacherId(data.teachers[0].id);
@@ -294,6 +302,7 @@ export default function SchedulePage() {
   }, [load]);
 
   const canManage = ['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  const canEditTimeSlots = ['REGISTRAR', 'ADMIN'].includes(role);
   const canApprove = ['DEPT_HEAD', 'ADMIN'].includes(role);
 
   function openEditModal(item: ScheduleCardItem) {
@@ -512,6 +521,19 @@ export default function SchedulePage() {
             </button>
           </div>
 
+          {canEditTimeSlots && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setTimeSlotsModalOpen(true)}
+              className="h-10 rounded-xl border-slate-200 bg-white text-xs font-semibold text-[#182840]"
+            >
+              <Clock className="h-3.5 w-3.5 text-[#D95B16]" />
+              Настроить время занятий
+            </Button>
+          )}
+
           {!['STUDENT', 'PARENT'].includes(role) && groups.length > 0 && (
             <select
               value={groupId}
@@ -603,9 +625,9 @@ export default function SchedulePage() {
                     onChange={(e) => setPairNumber(Number(e.target.value))}
                     className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
                   >
-                    {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                      <option key={p} value={p}>
-                        {p} пара
+                    {timeSlots.map((ts) => (
+                      <option key={ts.slot} value={ts.slot}>
+                        {ts.start}–{ts.end}
                       </option>
                     ))}
                   </select>
@@ -686,8 +708,8 @@ export default function SchedulePage() {
                           className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 shadow-xs"
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-extrabold text-etec-700">
-                              {s.pairNumber} пара • {s.startTime}–{s.endTime}
+                            <span className="text-xs font-extrabold text-etec-700 tabular-nums">
+                              {s.startTime}–{s.endTime}
                             </span>
                             <div className="flex items-center gap-1">
                               <Badge variant="outline" className="text-[10px]">
@@ -1002,15 +1024,15 @@ export default function SchedulePage() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Пара</label>
+                  <label className="text-xs font-semibold text-slate-600">Время занятия</label>
                   <select
                     value={editPairNumber}
                     onChange={(e) => setEditPairNumber(Number(e.target.value))}
                     className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
                   >
-                    {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                      <option key={p} value={p}>
-                        {p} пара
+                    {timeSlots.map((ts) => (
+                      <option key={ts.slot} value={ts.slot}>
+                        {ts.start}–{ts.end}
                       </option>
                     ))}
                   </select>
@@ -1091,6 +1113,25 @@ export default function SchedulePage() {
               </div>
             </form>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Time Slots Configuration Modal (Office-Registrar / Admin) */}
+      <Dialog open={timeSlotsModalOpen} onOpenChange={setTimeSlotsModalOpen}>
+        <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Clock className="h-4.5 w-4.5 text-[#D95B16]" />
+              Время занятий (настройка офис-регистратора)
+            </DialogTitle>
+          </DialogHeader>
+          <TimeSlotsEditor
+            compact
+            onSaved={(updated) => {
+              setTimeSlots(updated);
+              void load();
+            }}
+          />
         </DialogContent>
       </Dialog>
 
