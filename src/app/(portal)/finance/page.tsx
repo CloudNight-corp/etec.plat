@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import type { ContingentMeta } from '@/lib/contingent-meta';
 
 interface PaymentItem {
   id: string;
@@ -20,6 +21,7 @@ interface PaymentItem {
 
 interface StudentFinanceRow {
   id: string;
+  status?: string;
   fundingType: 'STATE_GRANT' | 'PAID';
   fundingSource: string;
   scholarshipAssigned: boolean;
@@ -29,6 +31,7 @@ interface StudentFinanceRow {
   tuitionDebt: number;
   user: { fullName: string; iin: string };
   group: { name: string };
+  contingentMeta?: ContingentMeta | null;
   payments?: PaymentItem[];
 }
 
@@ -47,8 +50,10 @@ export default function FinancePage() {
     scholarshipRecipients: 0,
   });
 
-  const [filterMode, setFilterMode] = React.useState<'ALL' | 'DEBTORS' | 'PAID' | 'GRANT'>('ALL');
+  const [filterMode, setFilterMode] = React.useState<'ALL' | 'DEBTORS' | 'PAID' | 'GRANT' | 'DISCOUNT'>('ALL');
+  const [filterGroup, setFilterGroup] = React.useState('');
   const [search, setSearch] = React.useState('');
+  const [visibleLimit, setVisibleLimit] = React.useState(60);
 
   // New payment form
   const [targetStudentId, setTargetStudentId] = React.useState('');
@@ -239,10 +244,16 @@ export default function FinancePage() {
     );
   }
 
+  const groupNames = Array.from(new Set(students.map((s) => s.group.name))).sort((a, b) =>
+    a.localeCompare(b, 'ru')
+  );
+
   const filteredStudents = students.filter((s) => {
     if (filterMode === 'DEBTORS' && s.tuitionDebt <= debtThreshold) return false;
     if (filterMode === 'PAID' && s.fundingType !== 'PAID') return false;
     if (filterMode === 'GRANT' && s.fundingType !== 'STATE_GRANT') return false;
+    if (filterMode === 'DISCOUNT' && !s.contingentMeta?.discountPercent) return false;
+    if (filterGroup && s.group.name !== filterGroup) return false;
     const q = search.trim().toLowerCase();
     if (
       q &&
@@ -254,6 +265,8 @@ export default function FinancePage() {
     }
     return true;
   });
+
+  const visibleStudents = filteredStudents.slice(0, visibleLimit);
 
   return (
     <div className="space-y-6">
@@ -373,36 +386,60 @@ export default function FinancePage() {
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                ['ALL', 'Все'],
-                ['DEBTORS', `Долг > ${debtThreshold.toLocaleString('ru-RU')} ₸`],
+                ['ALL', `Все (${students.length})`],
+                ['DEBTORS', `Долг > ${debtThreshold.toLocaleString('ru-RU')} ₸ (${totals.debtorsAboveThreshold})`],
                 ['PAID', 'Платное'],
                 ['GRANT', 'Грант / Стипендии'],
+                ['DISCOUNT', 'Со скидкой'],
               ] as const
             ).map(([key, lbl]) => (
               <Button
                 key={key}
                 size="sm"
                 variant={filterMode === key ? 'default' : 'outline'}
-                onClick={() => setFilterMode(key)}
+                onClick={() => {
+                  setFilterMode(key);
+                  setVisibleLimit(60);
+                }}
                 className="h-8 text-xs"
               >
                 {lbl}
               </Button>
             ))}
           </div>
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Поиск по ФИО, ИИН, группе..."
-            className="max-w-xs h-9"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filterGroup}
+              onChange={(e) => {
+                setFilterGroup(e.target.value);
+                setVisibleLimit(60);
+              }}
+              className="h-9 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
+            >
+              <option value="">Все группы ({groupNames.length})</option>
+              {groupNames.map((gn) => (
+                <option key={gn} value={gn}>
+                  {gn}
+                </option>
+              ))}
+            </select>
+            <Input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setVisibleLimit(60);
+              }}
+              placeholder="Поиск по ФИО, ИИН, группе..."
+              className="w-56 h-9"
+            />
+          </div>
         </CardHeader>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b text-xs text-slate-600">
               <tr>
                 <th className="p-3 text-left">Студент / Группа</th>
-                <th className="p-3 text-center">Форма</th>
+                <th className="p-3 text-center">Форма / Примечание</th>
                 <th className="p-3 text-right">Стоимость</th>
                 <th className="p-3 text-right">Оплачено</th>
                 <th className="p-3 text-right">Задолженность</th>
@@ -410,20 +447,33 @@ export default function FinancePage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {filteredStudents.map((s) => {
+              {visibleStudents.map((s) => {
                 const overThreshold = s.tuitionDebt > debtThreshold;
+                const meta = s.contingentMeta;
                 return (
                   <tr key={s.id} className={overThreshold ? 'bg-red-50/70' : ''}>
                     <td className="p-3">
                       <p className="font-bold text-slate-900">{s.user.fullName}</p>
                       <p className="text-xs text-slate-500">
                         {s.group.name} • ИИН: {s.user.iin}
+                        {s.status && s.status !== 'ACTIVE' ? ` • ${s.status}` : ''}
                       </p>
                     </td>
                     <td className="p-3 text-center">
-                      <Badge variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}>
-                        {s.fundingSource}
-                      </Badge>
+                      <div className="flex flex-wrap items-center justify-center gap-1">
+                        <Badge variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}>
+                          {s.fundingSource}
+                        </Badge>
+                        {meta?.discountPercent && (
+                          <Badge variant="success">Скидка {meta.discountPercent}%</Badge>
+                        )}
+                        {meta?.paymentStatus === 'NOTICE_SENT' && (
+                          <Badge variant="destructive">Уведомление</Badge>
+                        )}
+                      </div>
+                      {meta?.paymentNote && (
+                        <p className="text-[10px] text-slate-500 mt-0.5">{meta.paymentNote}</p>
+                      )}
                     </td>
                     <td className="p-3 text-right text-xs">
                       {s.tuitionFee.toLocaleString('ru-RU')} ₸
@@ -444,9 +494,18 @@ export default function FinancePage() {
                       )}
                     </td>
                     <td className="p-3 text-center text-xs">
-                      {s.scholarshipAssigned
-                        ? `${s.scholarshipAmount.toLocaleString('ru-RU')} ₸`
-                        : '—'}
+                      {s.scholarshipAssigned ? (
+                        <div>
+                          <span className="font-semibold text-emerald-700">
+                            {s.scholarshipAmount.toLocaleString('ru-RU')} ₸
+                          </span>
+                          {meta?.stipendTier && (
+                            <p className="text-[10px] text-emerald-600">{meta.stipendTier}</p>
+                          )}
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                   </tr>
                 );
@@ -454,6 +513,20 @@ export default function FinancePage() {
             </tbody>
           </table>
         </div>
+        {filteredStudents.length > visibleLimit && (
+          <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+            <span>
+              Показано {visibleStudents.length} из {filteredStudents.length}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setVisibleLimit((prev) => prev + 60)}
+            >
+              Показать ещё 60
+            </Button>
+          </div>
+        )}
       </Card>
 
       {payments.length > 0 && (

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
 
 export async function GET() {
@@ -26,9 +27,24 @@ export async function GET() {
     }),
     prisma.student.findMany({
       include: {
-        user: { select: { id: true, fullName: true, iin: true, email: true, login: true, phone: true } },
-        group: true,
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            iin: true,
+            email: true,
+            login: true,
+            phone: true,
+            widgetConfigJson: true,
+          },
+        },
+        group: {
+          include: {
+            curator: { select: { id: true, fullName: true } },
+          },
+        },
         specialty: true,
+        _count: { select: { orderItems: true } },
       },
       orderBy: { user: { fullName: 'asc' } },
     }),
@@ -39,13 +55,53 @@ export async function GET() {
     }),
   ]);
 
+  const enrichedStudents = students.map((s) => {
+    const contingentMeta = extractContingentMeta(s.user.widgetConfigJson);
+    return {
+      ...s,
+      user: {
+        id: s.user.id,
+        fullName: s.user.fullName,
+        iin: s.user.iin,
+        email: s.user.email,
+        login: s.user.login,
+        phone: s.user.phone,
+      },
+      contingentMeta,
+    };
+  });
+
+  const byCategory: Record<string, number> = {};
+  for (const s of enrichedStudents) {
+    for (const c of s.contingentMeta?.specialCategories || []) {
+      byCategory[c] = (byCategory[c] || 0) + 1;
+    }
+  }
+
+  const stats = {
+    total: enrichedStudents.length,
+    active: enrichedStudents.filter((s) => s.status === 'ACTIVE').length,
+    academicLeave: enrichedStudents.filter((s) => s.status === 'ACADEMIC_LEAVE').length,
+    expelled: enrichedStudents.filter((s) => s.status === 'EXPELLED').length,
+    graduated: enrichedStudents.filter((s) => s.status === 'GRADUATED').length,
+    grantMb: enrichedStudents.filter((s) => s.fundingSource === 'MB').length,
+    grantRb: enrichedStudents.filter((s) => s.fundingSource === 'RB').length,
+    paid: enrichedStudents.filter((s) => s.fundingType === 'PAID').length,
+    debtors: enrichedStudents.filter((s) => s.tuitionDebt > 0).length,
+    specialCount: enrichedStudents.filter(
+      (s) => (s.contingentMeta?.specialCategories?.length || 0) > 0
+    ).length,
+    byCategory,
+  };
+
   return NextResponse.json({
     canEdit: ['REGISTRAR', 'ADMIN'].includes(user.role),
     departments,
     specialties,
     groups,
-    students,
+    students: enrichedStudents,
     curators,
+    stats,
   });
 }
 

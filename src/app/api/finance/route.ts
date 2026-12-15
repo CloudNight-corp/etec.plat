@@ -2,6 +2,7 @@ import { PaymentDirection, PaymentType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
 
 export async function GET() {
@@ -61,7 +62,7 @@ export async function GET() {
     prisma.student.findMany({
       where: studentWhere,
       include: {
-        user: { select: { fullName: true, iin: true } },
+        user: { select: { fullName: true, iin: true, widgetConfigJson: true } },
         group: true,
         specialty: true,
       },
@@ -89,12 +90,21 @@ export async function GET() {
     }),
   ]);
 
+  const enrichedStudents = students.map((s) => ({
+    ...s,
+    user: { fullName: s.user.fullName, iin: s.user.iin },
+    contingentMeta: extractContingentMeta(s.user.widgetConfigJson),
+  }));
+
   const totals = {
-    totalFee: students.reduce((a, s) => a + s.tuitionFee, 0),
-    totalPaid: students.reduce((a, s) => a + s.tuitionPaid, 0),
-    totalDebt: students.reduce((a, s) => a + s.tuitionDebt, 0),
-    debtorsAboveThreshold: students.filter((s) => s.tuitionDebt > debtThreshold).length,
-    scholarshipRecipients: students.filter((s) => s.scholarshipAssigned).length,
+    totalFee: enrichedStudents.reduce((a, s) => a + s.tuitionFee, 0),
+    totalPaid: enrichedStudents.reduce((a, s) => a + s.tuitionPaid, 0),
+    totalDebt: enrichedStudents.reduce((a, s) => a + s.tuitionDebt, 0),
+    debtorsAboveThreshold: enrichedStudents.filter((s) => s.tuitionDebt > debtThreshold).length,
+    debtorsAny: enrichedStudents.filter((s) => s.tuitionDebt > 0).length,
+    scholarshipRecipients: enrichedStudents.filter((s) => s.scholarshipAssigned).length,
+    paidStudentsCount: enrichedStudents.filter((s) => s.fundingType === 'PAID').length,
+    discountsCount: enrichedStudents.filter((s) => Boolean(s.contingentMeta?.discountPercent)).length,
   };
 
   return NextResponse.json({
@@ -102,7 +112,7 @@ export async function GET() {
     canEdit: ['REGISTRAR', 'ADMIN'].includes(user.role),
     debtThreshold,
     totals,
-    students,
+    students: enrichedStudents,
     recentPayments,
   });
 }

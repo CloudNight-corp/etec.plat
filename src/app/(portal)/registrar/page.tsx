@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FolderTree,
   Plus,
+  RotateCcw,
   Upload,
   Users,
 } from 'lucide-react';
@@ -15,6 +16,25 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  type ContingentMeta,
+  SPECIAL_CATEGORY_LABELS,
+  type SpecialCategoryCode,
+} from '@/lib/contingent-meta';
+
+interface RegistrarStats {
+  total: number;
+  active: number;
+  academicLeave: number;
+  expelled: number;
+  graduated: number;
+  grantMb: number;
+  grantRb: number;
+  paid: number;
+  debtors: number;
+  specialCount: number;
+  byCategory: Record<string, number>;
+}
 
 interface RegistrarData {
   canEdit: boolean;
@@ -43,18 +63,25 @@ interface RegistrarData {
     fundingType: string;
     fundingSource: string;
     studyLanguage: string;
+    studyForm: string;
     status: string;
     gpa: number;
     isDualEducation: boolean;
     scholarshipAssigned: boolean;
     scholarshipAmount: number;
+    tuitionFee: number;
+    tuitionPaid: number;
     tuitionDebt: number;
+    academicLeaveReason: string | null;
     enrollmentOrderNo: string | null;
     user: { fullName: string; iin: string; email: string; login: string; phone?: string | null };
-    group: { id: string; name: string };
+    group: { id: string; name: string; curator?: { id: string; fullName: string } | null };
     specialty: { id: string; code: string; nameRu: string };
+    contingentMeta: ContingentMeta | null;
+    _count?: { orderItems: number };
   }>;
   curators: Array<{ id: string; fullName: string }>;
+  stats?: RegistrarStats;
 }
 
 interface PreviewRow {
@@ -70,6 +97,8 @@ interface PreviewRow {
   status: string;
   scholarshipAssigned: boolean;
   tuitionFee: number;
+  tuitionDebt?: number;
+  specialCategories?: string[];
   errors: string[];
 }
 
@@ -81,8 +110,60 @@ interface ImportSummary {
   specialtiesCount: number;
   grantCount: number;
   paidCount: number;
+  activeCount?: number;
   acadLeaveCount: number;
+  expelledCount?: number;
+  graduatedCount?: number;
+  debtorsCount?: number;
+  specialCategoriesCount?: number;
+  ordersCount?: number;
 }
+
+const STATUS_META: Record<string, { label: string; className: string }> = {
+  ACTIVE: { label: 'Обучается', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  ACADEMIC_LEAVE: { label: 'Академ. отпуск', className: 'bg-amber-50 text-amber-800 border-amber-200' },
+  EXPELLED: { label: 'Отчислен', className: 'bg-red-50 text-red-700 border-red-200' },
+  GRADUATED: { label: 'Выпускник', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+};
+
+const TONE_CLASS: Record<string, string> = {
+  red: 'bg-red-50 text-red-700 border-red-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-200',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  purple: 'bg-purple-50 text-purple-700 border-purple-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+const CATEGORY_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Особая категория: все' },
+  { value: '__ANY_SPECIAL__', label: 'Все с особыми отметками' },
+  { value: '__DEBTORS__', label: 'Должники по оплате' },
+  { value: 'ORPHAN', label: 'Сироты / ОБПР' },
+  { value: 'DISABILITY', label: 'Инвалидность' },
+  { value: 'LARGE_FAMILY', label: 'Многодетная семья' },
+  { value: 'ASP', label: 'Получатель АСП' },
+  { value: 'SURVIVOR_LOSS', label: 'Потеря кормильца' },
+  { value: 'SPECIAL_CHILD_FAMILY', label: 'Особый ребёнок / квота' },
+  { value: 'HOT_MEALS', label: 'Горячее питание' },
+  { value: 'DISCOUNT', label: 'Скидка на обучение' },
+  { value: 'DISTANCE_LEARNING', label: 'Дистанционное (ДО)' },
+  { value: 'NON_RESIDENT', label: 'Иногородние' },
+  { value: 'GRANT_TRANSFER', label: 'Перевод на грант' },
+  { value: 'GROUP_TRANSFER', label: 'Перевод группы / спец.' },
+  { value: 'REINSTATED', label: 'Восстановлен' },
+  { value: 'ELEVATED_15', label: 'Повыш. стипендия +15%' },
+  { value: 'ELEVATED_30', label: 'Повыш. стипендия +30%' },
+  { value: 'ELEVATED_75', label: 'Повыш. стипендия +75%' },
+  { value: 'NO_SCHOLARSHIP', label: 'Без стипендии (грант)' },
+  { value: 'FREE_ATTENDANCE', label: 'Свободное посещение' },
+  { value: 'ATTENDANCE_RISK', label: 'Контроль посещаемости' },
+  { value: 'MISSING_DOCS', label: 'Нет документов' },
+  { value: 'PAYMENT_NOTICE', label: 'Уведомление об оплате' },
+  { value: 'PAYMENT_UNPAID', label: 'Нет оплаты' },
+];
+
+const PAGE_SIZE = 50;
 
 export default function RegistrarPage() {
   const [data, setData] = React.useState<RegistrarData | null>(null);
@@ -92,6 +173,8 @@ export default function RegistrarPage() {
   const [filterCourse, setFilterCourse] = React.useState('');
   const [filterFunding, setFilterFunding] = React.useState('');
   const [filterStatus, setFilterStatus] = React.useState('');
+  const [filterCategory, setFilterCategory] = React.useState('');
+  const [visibleLimit, setVisibleLimit] = React.useState(PAGE_SIZE);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
 
@@ -110,12 +193,15 @@ export default function RegistrarPage() {
   const [gCourse, setGCourse] = React.useState(1);
   const [gCuratorId, setGCuratorId] = React.useState('');
 
-  // NOBD CSV / Excel import
+  // NOBD CSV + ETEC Excel import
   const [importFile, setImportFile] = React.useState<File | null>(null);
+  const [secondaryFile, setSecondaryFile] = React.useState<File | null>(null);
   const [previewRows, setPreviewRows] = React.useState<PreviewRow[]>([]);
+  const [stagedRows, setStagedRows] = React.useState<unknown[]>([]);
   const [importSummary, setImportSummary] = React.useState<ImportSummary | null>(null);
   const [importFormat, setImportFormat] = React.useState('');
   const [importing, setImporting] = React.useState(false);
+  const [importProgress, setImportProgress] = React.useState('');
   const [credentialsCsv, setCredentialsCsv] = React.useState('');
 
   const load = React.useCallback(async () => {
@@ -131,6 +217,20 @@ export default function RegistrarPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    setVisibleLimit(PAGE_SIZE);
+  }, [search, filterGroup, filterSpec, filterCourse, filterFunding, filterStatus, filterCategory]);
+
+  function resetFilters() {
+    setSearch('');
+    setFilterGroup('');
+    setFilterSpec('');
+    setFilterCourse('');
+    setFilterFunding('');
+    setFilterStatus('');
+    setFilterCategory('');
+  }
 
   async function createStudent(e: React.FormEvent) {
     e.preventDefault();
@@ -199,39 +299,98 @@ export default function RegistrarPage() {
     await load();
   }
 
-  async function uploadImport(commit: boolean) {
+  async function analyzeImport() {
     if (!importFile) return;
     setError('');
     setNotice('');
     setImporting(true);
+    setImportProgress('Анализ и сверка файлов...');
     try {
       const fd = new FormData();
       fd.append('file', importFile);
-      fd.append('commit', commit ? 'true' : 'false');
+      if (secondaryFile) fd.append('secondaryFile', secondaryFile);
+      fd.append('commit', 'false');
 
       const res = await fetch('/api/registrar/import', { method: 'POST', body: fd });
       const j = await res.json();
       if (!res.ok) {
-        setError(j.error || 'Ошибка импорта');
+        setError(j.error || 'Ошибка анализа файла');
         return;
       }
-
-      if (!commit) {
-        setPreviewRows(j.preview || []);
-        setImportSummary(j.summary || null);
-        setImportFormat(j.format || '');
-      } else {
-        setPreviewRows([]);
-        setImportSummary(null);
-        setImportFile(null);
-        setCredentialsCsv(j.credentialsCsv || '');
-        setNotice(
-          `Импорт завершён (${j.format}): создано ${j.createdCount}, обновлено ${j.updatedCount}, новых групп: ${j.createdGroupsCount}, новых специальностей: ${j.createdSpecialtiesCount}.`
-        );
-        await load();
-      }
+      setPreviewRows(j.preview || []);
+      setStagedRows(j.validRows || []);
+      setImportSummary(j.summary || null);
+      setImportFormat(j.format || '');
     } finally {
       setImporting(false);
+      setImportProgress('');
+    }
+  }
+
+  async function commitChunkedImport() {
+    if (stagedRows.length === 0) return;
+    setError('');
+    setNotice('');
+    setImporting(true);
+    const BATCH_SIZE = 40;
+    let totalCreated = 0;
+    let totalUpdated = 0;
+    let totalGroups = 0;
+    let totalSpecs = 0;
+    let totalOrders = 0;
+    let totalPayments = 0;
+    const allCsvLines: string[] = [];
+
+    try {
+      const totalBatches = Math.ceil(stagedRows.length / BATCH_SIZE);
+      for (let i = 0; i < totalBatches; i++) {
+        const slice = stagedRows.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
+        setImportProgress(
+          `Загрузка пакета ${i + 1} из ${totalBatches} (${Math.min(
+            (i + 1) * BATCH_SIZE,
+            stagedRows.length
+          )} / ${stagedRows.length})...`
+        );
+        const res = await fetch('/api/registrar/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'COMMIT_BATCH',
+            format: importFormat,
+            rows: slice,
+          }),
+        });
+        const j = await res.json();
+        if (!res.ok) {
+          setError(j.error || `Ошибка на пакете ${i + 1}`);
+          return;
+        }
+        totalCreated += j.createdCount || 0;
+        totalUpdated += j.updatedCount || 0;
+        totalGroups += j.createdGroupsCount || 0;
+        totalSpecs += j.createdSpecialtiesCount || 0;
+        totalOrders += j.ordersLinkedCount || 0;
+        totalPayments += j.paymentsRecordedCount || 0;
+        if (j.credentialsCsv) {
+          const lines = String(j.credentialsCsv).replace(/^\uFEFF/, '').split('\n');
+          if (allCsvLines.length === 0 && lines[0]) allCsvLines.push(lines[0]);
+          allCsvLines.push(...lines.slice(1).filter(Boolean));
+        }
+      }
+
+      setPreviewRows([]);
+      setStagedRows([]);
+      setImportSummary(null);
+      setImportFile(null);
+      setSecondaryFile(null);
+      setCredentialsCsv(allCsvLines.length > 0 ? '\uFEFF' + allCsvLines.join('\n') : '');
+      setNotice(
+        `Импорт завершён (${importFormat}): создано ${totalCreated}, обновлено ${totalUpdated}, групп: +${totalGroups}, спец.: +${totalSpecs}, приказов: ${totalOrders}, фин. операций: ${totalPayments}.`
+      );
+      await load();
+    } finally {
+      setImporting(false);
+      setImportProgress('');
     }
   }
 
@@ -247,6 +406,7 @@ export default function RegistrarPage() {
   }
 
   const canEdit = data?.canEdit ?? false;
+  const stats = data?.stats;
 
   const filteredStudents = (data?.students || []).filter((s) => {
     const q = search.trim().toLowerCase();
@@ -254,17 +414,37 @@ export default function RegistrarPage() {
       q &&
       !s.user.fullName.toLowerCase().includes(q) &&
       !s.user.iin.includes(q) &&
-      !s.group.name.toLowerCase().includes(q)
+      !s.group.name.toLowerCase().includes(q) &&
+      !(s.group.curator?.fullName || '').toLowerCase().includes(q) &&
+      !(s.contingentMeta?.notes || []).join(' ').toLowerCase().includes(q)
     ) {
       return false;
     }
     if (filterGroup && s.group.id !== filterGroup) return false;
     if (filterSpec && s.specialty.id !== filterSpec) return false;
     if (filterCourse && String(s.course) !== filterCourse) return false;
-    if (filterFunding && s.fundingSource !== filterFunding) return false;
+    if (filterFunding === 'GRANT' && s.fundingType !== 'STATE_GRANT') return false;
+    if (filterFunding && filterFunding !== 'GRANT' && s.fundingSource !== filterFunding) return false;
     if (filterStatus && s.status !== filterStatus) return false;
+    if (filterCategory) {
+      const cats = s.contingentMeta?.specialCategories || [];
+      if (filterCategory === '__ANY_SPECIAL__') {
+        if (cats.length === 0) return false;
+      } else if (filterCategory === '__DEBTORS__') {
+        if (s.tuitionDebt <= 0 && !cats.includes('PAYMENT_UNPAID') && !cats.includes('PAYMENT_NOTICE')) {
+          return false;
+        }
+      } else if (!cats.includes(filterCategory as SpecialCategoryCode)) {
+        return false;
+      }
+    }
     return true;
   });
+
+  const visibleStudents = filteredStudents.slice(0, visibleLimit);
+  const hasActiveFilters = Boolean(
+    search || filterGroup || filterSpec || filterCourse || filterFunding || filterStatus || filterCategory
+  );
 
   return (
     <div className="space-y-6">
@@ -275,7 +455,7 @@ export default function RegistrarPage() {
             Контингент и импорт НОБД
           </h1>
           <p className="text-sm text-slate-600">
-            База обучающихся ЕТЭК (отделения → 9 специальностей → группы → подгруппы 1/2) и 1-клик загрузка выгрузки НОБД (.csv UTF-16LE / .xlsx)
+            Единая база обучающихся ЕТЭК: группы, кураторы, гранты/платное, должники, переводы, академические отпуска, отчисленные и особые категории
           </p>
         </div>
         {!canEdit && (
@@ -284,6 +464,131 @@ export default function RegistrarPage() {
           </Badge>
         )}
       </div>
+
+      {/* Clickable KPI breakdown bar */}
+      {stats && (
+        <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-4 lg:grid-cols-8">
+          <button
+            type="button"
+            onClick={resetFilters}
+            className={`rounded-xl border p-3 text-left transition ${
+              !hasActiveFilters
+                ? 'border-navy-700 bg-navy-50/70 ring-1 ring-navy-700'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-slate-500">Всего в базе</p>
+            <p className="text-xl font-extrabold text-slate-900">{stats.total}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterStatus('ACTIVE');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterStatus === 'ACTIVE'
+                ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-emerald-700">Обучаются</p>
+            <p className="text-xl font-extrabold text-emerald-800">{stats.active}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterFunding('GRANT');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterFunding === 'GRANT'
+                ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-blue-700">Грант (МБ/РБ)</p>
+            <p className="text-xl font-extrabold text-blue-800">
+              {stats.grantMb + stats.grantRb}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterFunding('PAID');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterFunding === 'PAID'
+                ? 'border-slate-700 bg-slate-100 ring-1 ring-slate-700'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-slate-600">Платное</p>
+            <p className="text-xl font-extrabold text-slate-900">{stats.paid}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterCategory('__DEBTORS__');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterCategory === '__DEBTORS__'
+                ? 'border-red-600 bg-red-50 ring-1 ring-red-600'
+                : 'border-red-200 bg-red-50/40 hover:bg-red-50'
+            }`}
+          >
+            <p className="text-[11px] text-red-700">Должники</p>
+            <p className="text-xl font-extrabold text-red-800">{stats.debtors}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterStatus('ACADEMIC_LEAVE');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterStatus === 'ACADEMIC_LEAVE'
+                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-amber-700">Академ. отпуск</p>
+            <p className="text-xl font-extrabold text-amber-800">{stats.academicLeave}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterStatus('EXPELLED');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterStatus === 'EXPELLED'
+                ? 'border-red-600 bg-red-50 ring-1 ring-red-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-red-700">Отчисленные</p>
+            <p className="text-xl font-extrabold text-red-800">{stats.expelled}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setFilterCategory('__ANY_SPECIAL__');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              filterCategory === '__ANY_SPECIAL__'
+                ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
+                : 'border-purple-200 bg-purple-50/40 hover:bg-purple-50'
+            }`}
+          >
+            <p className="text-[11px] text-purple-700">Особые отм.</p>
+            <p className="text-xl font-extrabold text-purple-800">{stats.specialCount}</p>
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
@@ -311,15 +616,372 @@ export default function RegistrarPage() {
             Отделения, специальности ({data?.specialties.length || 0}) и группы ({data?.groups.length || 0})
           </TabsTrigger>
           {canEdit && (
-            <TabsTrigger value="import">Импорт НОБД (.csv / .xlsx)</TabsTrigger>
+            <TabsTrigger value="import">Импорт НОБД + Excel (.csv / .xlsx)</TabsTrigger>
           )}
         </TabsList>
 
         <TabsContent value="students" className="space-y-4">
+          {/* Quick special-category chips */}
+          {stats && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['ORPHAN', 'Сироты'],
+                  ['DISABILITY', 'Инвалидность'],
+                  ['LARGE_FAMILY', 'Многодетные'],
+                  ['ASP', 'АСП'],
+                  ['DISCOUNT', 'Скидки'],
+                  ['DISTANCE_LEARNING', 'ДО'],
+                  ['GRANT_TRANSFER', 'Перевод на грант'],
+                  ['GROUP_TRANSFER', 'Перевод группы'],
+                  ['ELEVATED_15', '+15% стип.'],
+                  ['NO_SCHOLARSHIP', 'Без стип.'],
+                  ['ATTENDANCE_RISK', 'Пропуски'],
+                  ['FREE_ATTENDANCE', 'Своб. посещ.'],
+                  ['PAYMENT_NOTICE', 'Уведомление'],
+                ] as const
+              ).map(([code, label]) => {
+                const count = stats.byCategory[code] || 0;
+                if (count === 0) return null;
+                const active = filterCategory === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setFilterCategory(active ? '' : code)}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                      active
+                        ? 'border-navy-700 bg-navy-700 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {label} ({count})
+                  </button>
+                );
+              })}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Сбросить
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Multi-filter bar */}
+          <Card className="border-slate-200">
+            <CardContent className="p-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-7">
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Поиск по ФИО, ИИН, группе, куратору, примечанию..."
+                className="lg:col-span-2"
+              />
+              <select
+                value={filterSpec}
+                onChange={(e) => setFilterSpec(e.target.value)}
+                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
+              >
+                <option value="">Все специальности</option>
+                {data?.specialties.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} {s.nameRu.slice(0, 30)}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filterGroup}
+                onChange={(e) => setFilterGroup(e.target.value)}
+                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
+              >
+                <option value="">Все группы ({data?.groups.length || 0})</option>
+                {data?.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g._count.students})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filterFunding}
+                onChange={(e) => setFilterFunding(e.target.value)}
+                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
+              >
+                <option value="">Финансирование: все</option>
+                <option value="GRANT">Грант (все)</option>
+                <option value="MB">МБ (Местный бюджет)</option>
+                <option value="RB">РБ (Респ. бюджет)</option>
+                <option value="PAID">Платное (самофин.)</option>
+              </select>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
+              >
+                {CATEGORY_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <div className="flex gap-2">
+                <select
+                  value={filterCourse}
+                  onChange={(e) => setFilterCourse(e.target.value)}
+                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
+                >
+                  <option value="">Курс</option>
+                  <option value="1">1 к.</option>
+                  <option value="2">2 к.</option>
+                  <option value="3">3 к.</option>
+                  <option value="4">4 к.</option>
+                </select>
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
+                >
+                  <option value="">Статус</option>
+                  <option value="ACTIVE">Обучается</option>
+                  <option value="ACADEMIC_LEAVE">Академ</option>
+                  <option value="EXPELLED">Отчислен</option>
+                  <option value="GRADUATED">Выпускник</option>
+                </select>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="overflow-hidden border-slate-200">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                  <tr>
+                    <th className="p-3 text-left">ФИО / ИИН</th>
+                    <th className="p-3 text-left">Группа / Куратор / Спец.</th>
+                    <th className="p-3 text-left">Особые категории и примечания</th>
+                    <th className="p-3 text-center">Финансирование</th>
+                    <th className="p-3 text-center">Стипендия / Оплата</th>
+                    <th className="p-3 text-center">Статус / Подгр.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleStudents.map((s) => {
+                    const meta = s.contingentMeta;
+                    const cats = meta?.specialCategories || [];
+                    const statusInfo = STATUS_META[s.status] || {
+                      label: s.status,
+                      className: 'bg-slate-100 text-slate-700 border-slate-200',
+                    };
+                    const reasonText =
+                      s.status === 'EXPELLED'
+                        ? meta?.expulsionReason
+                        : s.status === 'ACADEMIC_LEAVE'
+                        ? s.academicLeaveReason
+                        : meta?.notes?.[0];
+
+                    return (
+                      <tr
+                        key={s.id}
+                        className={`hover:bg-slate-50/70 ${
+                          s.tuitionDebt > 0
+                            ? 'bg-red-50/30'
+                            : s.status === 'EXPELLED'
+                            ? 'bg-slate-50/50 text-slate-600'
+                            : ''
+                        }`}
+                      >
+                        <td className="p-3">
+                          <p className="font-bold text-slate-900">{s.user.fullName}</p>
+                          <p className="text-xs text-slate-500 font-mono">
+                            ИИН: {s.user.iin}
+                            {s.user.phone ? ` • ${s.user.phone}` : ''}
+                          </p>
+                        </td>
+                        <td className="p-3">
+                          <p className="font-semibold text-slate-900">
+                            {s.group.name}{' '}
+                            <span className="text-xs font-normal text-slate-500">
+                              ({s.course} к., {s.studyLanguage.toUpperCase()})
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {s.specialty.code} {s.specialty.nameRu.slice(0, 36)}
+                          </p>
+                          {(s.group.curator?.fullName || meta?.curatorName) && (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Куратор: {s.group.curator?.fullName || meta?.curatorName}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3 max-w-xs">
+                          <div className="flex flex-wrap gap-1">
+                            {cats.slice(0, 6).map((code) => {
+                              const info = SPECIAL_CATEGORY_LABELS[code];
+                              if (!info) return null;
+                              return (
+                                <span
+                                  key={code}
+                                  title={info.label}
+                                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    TONE_CLASS[info.tone] || TONE_CLASS.slate
+                                  }`}
+                                >
+                                  {code === 'DISCOUNT' && meta?.discountPercent
+                                    ? `Скидка ${meta.discountPercent}%`
+                                    : info.short}
+                                </span>
+                              );
+                            })}
+                            {cats.length > 6 && (
+                              <span className="text-[10px] text-slate-400 font-semibold">
+                                +{cats.length - 6}
+                              </span>
+                            )}
+                          </div>
+                          {reasonText && (
+                            <p
+                              className="text-[11px] text-slate-500 mt-1 line-clamp-2"
+                              title={reasonText}
+                            >
+                              {reasonText}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3 text-center">
+                          <Badge
+                            variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}
+                          >
+                            {s.fundingSource === 'MB'
+                              ? 'Грант (МБ)'
+                              : s.fundingSource === 'RB'
+                              ? 'Грант (РБ)'
+                              : 'Платное'}
+                          </Badge>
+                          {s.isDualEducation && (
+                            <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Дуальное
+                            </p>
+                          )}
+                          {meta?.discountPercent && (
+                            <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              Скидка {meta.discountPercent}%
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3 text-center text-xs">
+                          {s.fundingType === 'STATE_GRANT' ? (
+                            s.scholarshipAssigned ? (
+                              <div>
+                                <span className="font-semibold text-emerald-700">
+                                  {s.scholarshipAmount.toLocaleString('ru-RU')} ₸
+                                </span>
+                                {meta?.stipendTier && (
+                                  <p className="text-[10px] text-emerald-600 font-semibold">
+                                    {meta.stipendTier}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Без стипендии</span>
+                            )
+                          ) : s.tuitionDebt > 0 ? (
+                            <div>
+                              <Badge variant="destructive">
+                                Долг: {s.tuitionDebt.toLocaleString('ru-RU')} ₸
+                              </Badge>
+                              {meta?.paymentNote && (
+                                <p className="text-[10px] text-red-700 font-semibold mt-0.5">
+                                  {meta.paymentNote}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="text-emerald-700 font-semibold">
+                                {s.tuitionFee > 0
+                                  ? `${s.tuitionFee.toLocaleString('ru-RU')} ₸`
+                                  : 'Оплачено'}
+                              </span>
+                              <p className="text-[10px] text-emerald-600">
+                                {meta?.paymentStatus === 'PAID' ? 'Подтверждено' : 'Без долга'}
+                              </p>
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusInfo.className}`}
+                          >
+                            {statusInfo.label}
+                          </span>
+                          <div className="mt-1.5 flex items-center justify-center gap-1">
+                            {canEdit ? (
+                              <div className="inline-flex rounded-md border border-slate-200 overflow-hidden">
+                                {[1, 2].map((num) => (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => setStudentSubgroup(s.id, num as 1 | 2)}
+                                    className={`px-2 py-0.5 text-[10px] font-bold ${
+                                      s.subgroup === num
+                                        ? 'bg-navy-700 text-white'
+                                        : 'bg-white text-slate-600 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    П{num}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-500">П{s.subgroup}</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {visibleStudents.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-sm text-slate-500">
+                        По заданным фильтрам студенты не найдены.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {filteredStudents.length > visibleLimit && (
+              <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+                <span>
+                  Показано {visibleStudents.length} из {filteredStudents.length}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                  >
+                    Показать ещё {Math.min(PAGE_SIZE, filteredStudents.length - visibleLimit)}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setVisibleLimit(filteredStudents.length)}
+                  >
+                    Показать всех ({filteredStudents.length})
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+
           {canEdit && (
             <Card className="border-slate-200">
               <CardHeader className="pb-3">
-                <CardTitle className="text-base">Регистрация нового студента</CardTitle>
+                <CardTitle className="text-base">Регистрация нового студента вручную</CardTitle>
               </CardHeader>
               <CardContent>
                 <form
@@ -388,173 +1050,6 @@ export default function RegistrarPage() {
               </CardContent>
             </Card>
           )}
-
-          {/* multi-filter bar */}
-          <Card className="border-slate-200">
-            <CardContent className="p-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск по ФИО, ИИН, группе..."
-                className="lg:col-span-2"
-              />
-              <select
-                value={filterSpec}
-                onChange={(e) => setFilterSpec(e.target.value)}
-                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
-              >
-                <option value="">Все специальности</option>
-                {data?.specialties.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} {s.nameRu.slice(0, 32)}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterGroup}
-                onChange={(e) => setFilterGroup(e.target.value)}
-                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
-              >
-                <option value="">Все группы</option>
-                {data?.groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterFunding}
-                onChange={(e) => setFilterFunding(e.target.value)}
-                className="h-10 rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
-              >
-                <option value="">Финансирование: все</option>
-                <option value="MB">МБ (Местный бюджет)</option>
-                <option value="RB">РБ (Респ. бюджет)</option>
-                <option value="PAID">Платное (самофин.)</option>
-              </select>
-              <div className="flex gap-2">
-                <select
-                  value={filterCourse}
-                  onChange={(e) => setFilterCourse(e.target.value)}
-                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
-                >
-                  <option value="">Курс</option>
-                  <option value="1">1 к.</option>
-                  <option value="2">2 к.</option>
-                  <option value="3">3 к.</option>
-                  <option value="4">4 к.</option>
-                </select>
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
-                >
-                  <option value="">Статус</option>
-                  <option value="ACTIVE">Обучается</option>
-                  <option value="ACADEMIC_LEAVE">Академ</option>
-                  <option value="EXPELLED">Отчислен</option>
-                </select>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="overflow-hidden border-slate-200">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                  <tr>
-                    <th className="p-3 text-left">ФИО / ИИН</th>
-                    <th className="p-3 text-left">Группа / Специальность</th>
-                    <th className="p-3 text-center">Подгруппа</th>
-                    <th className="p-3 text-center">Финансирование</th>
-                    <th className="p-3 text-center">Стипендия / Долг</th>
-                    <th className="p-3 text-center">GPA / Статус</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredStudents.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50/70">
-                      <td className="p-3">
-                        <p className="font-bold text-slate-900">{s.user.fullName}</p>
-                        <p className="text-xs text-slate-500">
-                          ИИН: {s.user.iin} • {s.user.login}
-                        </p>
-                      </td>
-                      <td className="p-3">
-                        <p className="font-semibold text-slate-900">
-                          {s.group.name} ({s.course} курс, {s.studyLanguage.toUpperCase()})
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {s.specialty.code} {s.specialty.nameRu}
-                        </p>
-                      </td>
-                      <td className="p-3 text-center">
-                        {canEdit ? (
-                          <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-                            {[1, 2].map((num) => (
-                              <button
-                                key={num}
-                                type="button"
-                                onClick={() => setStudentSubgroup(s.id, num as 1 | 2)}
-                                className={`px-2.5 py-1 text-xs font-bold ${
-                                  s.subgroup === num
-                                    ? 'bg-etec-600 text-white'
-                                    : 'bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                {num}
-                              </button>
-                            ))}
-                          </div>
-                        ) : (
-                          <Badge variant="outline">{s.subgroup}</Badge>
-                        )}
-                      </td>
-                      <td className="p-3 text-center">
-                        <Badge
-                          variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}
-                        >
-                          {s.fundingSource === 'MB'
-                            ? 'Грант (МБ)'
-                            : s.fundingSource === 'RB'
-                            ? 'Грант (РБ)'
-                            : 'Платное'}
-                        </Badge>
-                        {s.isDualEducation && (
-                          <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-                            Дуальное
-                          </p>
-                        )}
-                      </td>
-                      <td className="p-3 text-center text-xs">
-                        {s.fundingType === 'STATE_GRANT' ? (
-                          s.scholarshipAssigned ? (
-                            <span className="font-semibold text-emerald-700">
-                              Стипендия: {s.scholarshipAmount.toLocaleString('ru-RU')} ₸
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">Без стипендии</span>
-                          )
-                        ) : s.tuitionDebt > 0 ? (
-                          <Badge variant="destructive">
-                            Долг: {s.tuitionDebt.toLocaleString('ru-RU')} ₸
-                          </Badge>
-                        ) : (
-                          <span className="text-emerald-700 font-semibold">Оплачено</span>
-                        )}
-                      </td>
-                      <td className="p-3 text-center">
-                        <p className="font-extrabold text-etec-700">{s.gpa.toFixed(2)}</p>
-                        <Badge variant="outline" className="text-[10px]">
-                          {s.status}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
         </TabsContent>
 
         <TabsContent value="hierarchy" className="space-y-4">
@@ -676,7 +1171,7 @@ export default function RegistrarPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data?.groups.map((g) => (
-                    <tr key={g.id}>
+                    <tr key={g.id} className="hover:bg-slate-50/70">
                       <td className="p-3 font-bold text-slate-900">{g.name}</td>
                       <td className="p-3 text-xs text-slate-600">
                         {g.specialty.code} {g.specialty.nameRu}
@@ -702,33 +1197,56 @@ export default function RegistrarPage() {
               <CardHeader>
                 <CardTitle className="text-base flex items-center gap-2">
                   <FileSpreadsheet className="h-5 w-5 text-etec-600" />
-                  1-клик импорт контингента из НОБД (.csv UTF-16LE / UTF-8) или Excel (.xlsx)
+                  Импорт контингента: рабочий Excel ЕТЭК (.xlsx) + выгрузка НОБД (.csv)
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <p className="text-xs text-slate-600">
-                  Поддерживается прямая загрузка сырой выгрузки «Контингент.csv» из НОБД (291 колонка, UTF-16LE TAB) — система автоматически создаст отсутствующие специальности и группы, выполнит upsert по ИИН (без дублей) и сформирует ведомость логинов/паролей для кураторов.
+                  Загрузите рабочий файл контингента ЕТЭК (листы «26-27 для журналов прав», «01.09.26», «отчисл») и при необходимости добавьте выгрузку НОБД «Контингент.csv» — система объединит оба источника по ИИН/ФИО, автоматически распределит группы, кураторов, гранты/платное, должников, переводы, приказы и особые категории, и загрузит базу пакетами без таймаутов.
                 </p>
 
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Основной файл (.xlsx или .csv)
+                    </label>
+                    <Input
+                      type="file"
+                      accept=".csv,.tsv,.xlsx"
+                      onChange={(e) => {
+                        setImportFile(e.target.files?.[0] || null);
+                        setPreviewRows([]);
+                        setStagedRows([]);
+                        setImportSummary(null);
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Второй файл для сверки (необязательно — НОБД .csv)
+                    </label>
+                    <Input
+                      type="file"
+                      accept=".csv,.tsv,.xlsx"
+                      onChange={(e) => {
+                        setSecondaryFile(e.target.files?.[0] || null);
+                        setPreviewRows([]);
+                        setStagedRows([]);
+                        setImportSummary(null);
+                      }}
+                    />
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
-                  <Input
-                    type="file"
-                    accept=".csv,.tsv,.xlsx"
-                    onChange={(e) => {
-                      setImportFile(e.target.files?.[0] || null);
-                      setPreviewRows([]);
-                      setImportSummary(null);
-                    }}
-                    className="max-w-md"
-                  />
                   <Button
                     type="button"
                     variant="outline"
                     disabled={!importFile || importing}
-                    onClick={() => uploadImport(false)}
+                    onClick={analyzeImport}
                   >
                     <Upload className="h-4 w-4 mr-1" />
-                    {importing ? 'Анализ...' : 'Проверить файл (превью)'}
+                    {importing ? importProgress || 'Анализ...' : 'Проверить и сверить файлы'}
                   </Button>
                   <a
                     href="/api/registrar/import"
@@ -741,24 +1259,21 @@ export default function RegistrarPage() {
 
                 {importSummary && (
                   <div className="space-y-4 pt-2">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                        <p className="text-[11px] text-slate-500">Формат / Всего строк</p>
+                        <p className="text-[11px] text-slate-500">Уникальных ({importFormat})</p>
                         <p className="text-lg font-extrabold text-slate-900">
-                          {importSummary.total}{' '}
-                          <span className="text-xs font-semibold text-etec-600">
-                            ({importFormat})
-                          </span>
+                          {importSummary.valid} / {importSummary.total}
                         </p>
                       </div>
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-                        <p className="text-[11px] text-emerald-700">Корректных к загрузке</p>
+                        <p className="text-[11px] text-emerald-700">Активные / Выпуск</p>
                         <p className="text-lg font-extrabold text-emerald-800">
-                          {importSummary.valid}
+                          {importSummary.activeCount ?? importSummary.valid} / {importSummary.graduatedCount ?? 0}
                         </p>
                       </div>
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                        <p className="text-[11px] text-slate-500">Групп / Специальностей</p>
+                        <p className="text-[11px] text-slate-500">Групп / Спец.</p>
                         <p className="text-lg font-extrabold text-slate-900">
                           {importSummary.groupsCount} / {importSummary.specialtiesCount}
                         </p>
@@ -770,25 +1285,32 @@ export default function RegistrarPage() {
                         </p>
                       </div>
                       <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                        <p className="text-[11px] text-amber-800">Ошибок / Академ</p>
+                        <p className="text-[11px] text-amber-800">Академ / Отчислено</p>
                         <p className="text-lg font-extrabold text-amber-900">
-                          {importSummary.errors} / {importSummary.acadLeaveCount}
+                          {importSummary.acadLeaveCount} / {importSummary.expelledCount ?? 0}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-red-200 bg-red-50/60 p-3">
+                        <p className="text-[11px] text-red-700">Должники / Приказы</p>
+                        <p className="text-lg font-extrabold text-red-800">
+                          {importSummary.debtorsCount ?? 0} / {importSummary.ordersCount ?? 0}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs text-slate-500">
-                        Показаны первые {previewRows.length} строк из {importSummary.total}
+                        {importProgress ||
+                          `Показаны первые ${previewRows.length} строк из ${importSummary.total}`}
                       </p>
                       <Button
                         type="button"
-                        disabled={importing || importSummary.valid === 0}
-                        onClick={() => uploadImport(true)}
+                        disabled={importing || stagedRows.length === 0}
+                        onClick={commitChunkedImport}
                       >
                         {importing
-                          ? 'Выполняется импорт...'
-                          : `Подтвердить и загрузить (${importSummary.valid} студ.)`}
+                          ? importProgress || 'Выполняется загрузка...'
+                          : `Подтвердить и загрузить (${stagedRows.length} студ.)`}
                       </Button>
                     </div>
 
@@ -796,29 +1318,29 @@ export default function RegistrarPage() {
                       <table className="w-full text-xs">
                         <thead className="bg-slate-50 border-b">
                           <tr>
-                            <th className="p-2 text-left">Стр.</th>
                             <th className="p-2 text-left">ИИН</th>
                             <th className="p-2 text-left">ФИО</th>
                             <th className="p-2 text-left">Группа</th>
-                            <th className="p-2 text-left">Спец.</th>
-                            <th className="p-2 text-center">Курс</th>
                             <th className="p-2 text-center">Фин.</th>
-                            <th className="p-2 text-left">Статус проверки</th>
+                            <th className="p-2 text-center">Статус</th>
+                            <th className="p-2 text-left">Категории</th>
+                            <th className="p-2 text-left">Проверка</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">
                           {previewRows.map((r) => (
                             <tr
-                              key={r.rowNumber}
+                              key={`${r.rowNumber}-${r.iin}`}
                               className={r.errors.length ? 'bg-red-50/60' : ''}
                             >
-                              <td className="p-2">{r.rowNumber}</td>
                               <td className="p-2 font-mono">{r.iin}</td>
                               <td className="p-2 font-semibold">{r.fullName}</td>
                               <td className="p-2">{r.groupName}</td>
-                              <td className="p-2">{r.specialtyCode}</td>
-                              <td className="p-2 text-center">{r.course}</td>
                               <td className="p-2 text-center">{r.fundingSource}</td>
+                              <td className="p-2 text-center">{r.status}</td>
+                              <td className="p-2">
+                                {(r.specialCategories || []).slice(0, 3).join(', ') || '—'}
+                              </td>
                               <td className="p-2">
                                 {r.errors.length === 0 ? (
                                   <Badge variant="success">OK</Badge>
