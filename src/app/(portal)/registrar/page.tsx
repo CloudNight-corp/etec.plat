@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Archive,
   Building2,
   Clock,
   Download,
@@ -27,6 +28,7 @@ import {
 interface RegistrarStats {
   total: number;
   active: number;
+  archiveTotal?: number;
   academicLeave: number;
   expelled: number;
   graduated: number;
@@ -169,14 +171,17 @@ const PAGE_SIZE = 50;
 
 export default function RegistrarPage() {
   const [data, setData] = React.useState<RegistrarData | null>(null);
+  const [activeTab, setActiveTab] = React.useState('students');
   const [search, setSearch] = React.useState('');
   const [filterGroup, setFilterGroup] = React.useState('');
   const [filterSpec, setFilterSpec] = React.useState('');
   const [filterCourse, setFilterCourse] = React.useState('');
   const [filterFunding, setFilterFunding] = React.useState('');
-  const [filterStatus, setFilterStatus] = React.useState('');
   const [filterCategory, setFilterCategory] = React.useState('');
+  const [archiveSearch, setArchiveSearch] = React.useState('');
+  const [archiveStatus, setArchiveStatus] = React.useState<'ALL' | 'EXPELLED' | 'ACADEMIC_LEAVE' | 'GRADUATED'>('ALL');
   const [visibleLimit, setVisibleLimit] = React.useState(PAGE_SIZE);
+  const [archiveLimit, setArchiveLimit] = React.useState(PAGE_SIZE);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
   const [showSpecialFilters, setShowSpecialFilters] = React.useState(false);
@@ -223,7 +228,11 @@ export default function RegistrarPage() {
 
   React.useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
-  }, [search, filterGroup, filterSpec, filterCourse, filterFunding, filterStatus, filterCategory]);
+  }, [search, filterGroup, filterSpec, filterCourse, filterFunding, filterCategory]);
+
+  React.useEffect(() => {
+    setArchiveLimit(PAGE_SIZE);
+  }, [archiveSearch, archiveStatus]);
 
   function resetFilters() {
     setSearch('');
@@ -231,7 +240,6 @@ export default function RegistrarPage() {
     setFilterSpec('');
     setFilterCourse('');
     setFilterFunding('');
-    setFilterStatus('');
     setFilterCategory('');
   }
 
@@ -411,7 +419,9 @@ export default function RegistrarPage() {
   const canEdit = data?.canEdit ?? false;
   const stats = data?.stats;
 
+  // Main contingent tab strictly displays ACTIVE students only — expelled/academic/graduated live in Archive
   const filteredStudents = (data?.students || []).filter((s) => {
+    if (s.status !== 'ACTIVE') return false;
     const q = search.trim().toLowerCase();
     if (
       q &&
@@ -427,14 +437,14 @@ export default function RegistrarPage() {
     if (filterSpec && s.specialty.id !== filterSpec) return false;
     if (filterCourse && String(s.course) !== filterCourse) return false;
     if (filterFunding === 'GRANT' && s.fundingType !== 'STATE_GRANT') return false;
-    if (filterFunding && filterFunding !== 'GRANT' && s.fundingSource !== filterFunding) return false;
-    if (filterStatus && s.status !== filterStatus) return false;
+    if (filterFunding === 'PAID' && s.fundingType !== 'PAID') return false;
+    if (filterFunding && filterFunding !== 'GRANT' && filterFunding !== 'PAID' && s.fundingSource !== filterFunding) return false;
     if (filterCategory) {
       const cats = s.contingentMeta?.specialCategories || [];
       if (filterCategory === '__ANY_SPECIAL__') {
         if (cats.length === 0) return false;
       } else if (filterCategory === '__DEBTORS__') {
-        if (s.tuitionDebt <= 0 && !cats.includes('PAYMENT_UNPAID') && !cats.includes('PAYMENT_NOTICE')) {
+        if (s.tuitionDebt <= 100000) {
           return false;
         }
       } else if (!cats.includes(filterCategory as SpecialCategoryCode)) {
@@ -444,9 +454,29 @@ export default function RegistrarPage() {
     return true;
   });
 
+  const archiveStudents = (data?.students || []).filter((s) => {
+    if (s.status === 'ACTIVE') return false;
+    if (archiveStatus !== 'ALL' && s.status !== archiveStatus) return false;
+    const q = archiveSearch.trim().toLowerCase();
+    if (
+      q &&
+      !s.user.fullName.toLowerCase().includes(q) &&
+      !s.user.iin.includes(q) &&
+      !s.group.name.toLowerCase().includes(q) &&
+      !(s.contingentMeta?.expulsionReason || '').toLowerCase().includes(q) &&
+      !(s.academicLeaveReason || '').toLowerCase().includes(q) &&
+      !(s.contingentMeta?.notes || []).join(' ').toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const visibleStudents = filteredStudents.slice(0, visibleLimit);
+  const visibleArchive = archiveStudents.slice(0, archiveLimit);
+  const archiveCount = stats?.archiveTotal ?? ((stats?.expelled || 0) + (stats?.academicLeave || 0) + (stats?.graduated || 0));
   const hasActiveFilters = Boolean(
-    search || filterGroup || filterSpec || filterCourse || filterFunding || filterStatus || filterCategory
+    search || filterGroup || filterSpec || filterCourse || filterFunding || filterCategory
   );
 
   return (
@@ -468,34 +498,22 @@ export default function RegistrarPage() {
         )}
       </div>
 
-      {/* Clickable KPI breakdown bar */}
+      {/* Clickable KPI breakdown bar — active contingent strictly separated from archive */}
       {stats && (
-        <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-4 lg:grid-cols-8">
-          <button
-            type="button"
-            onClick={resetFilters}
-            className={`rounded-xl border p-3 text-left transition ${
-              !hasActiveFilters
-                ? 'border-navy-700 bg-navy-50/70 ring-1 ring-navy-700'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
-            }`}
-          >
-            <p className="text-[11px] text-slate-500">Всего в базе</p>
-            <p className="text-xl font-extrabold text-slate-900">{stats.total}</p>
-          </button>
+        <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
           <button
             type="button"
             onClick={() => {
               resetFilters();
-              setFilterStatus('ACTIVE');
+              setActiveTab('students');
             }}
             className={`rounded-xl border p-3 text-left transition ${
-              filterStatus === 'ACTIVE'
+              activeTab === 'students' && !hasActiveFilters
                 ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
           >
-            <p className="text-[11px] text-emerald-700">Обучаются</p>
+            <p className="text-[11px] text-emerald-700">Обучаются сейчас</p>
             <p className="text-xl font-extrabold text-emerald-800">{stats.active}</p>
           </button>
           <button
@@ -503,9 +521,10 @@ export default function RegistrarPage() {
             onClick={() => {
               resetFilters();
               setFilterFunding('GRANT');
+              setActiveTab('students');
             }}
             className={`rounded-xl border p-3 text-left transition ${
-              filterFunding === 'GRANT'
+              activeTab === 'students' && filterFunding === 'GRANT'
                 ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
@@ -520,9 +539,10 @@ export default function RegistrarPage() {
             onClick={() => {
               resetFilters();
               setFilterFunding('PAID');
+              setActiveTab('students');
             }}
             className={`rounded-xl border p-3 text-left transition ${
-              filterFunding === 'PAID'
+              activeTab === 'students' && filterFunding === 'PAID'
                 ? 'border-slate-700 bg-slate-100 ring-1 ring-slate-700'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
@@ -535,9 +555,10 @@ export default function RegistrarPage() {
             onClick={() => {
               resetFilters();
               setFilterCategory('__DEBTORS__');
+              setActiveTab('students');
             }}
             className={`rounded-xl border p-3 text-left transition ${
-              filterCategory === '__DEBTORS__'
+              activeTab === 'students' && filterCategory === '__DEBTORS__'
                 ? 'border-red-600 bg-red-50 ring-1 ring-red-600'
                 : 'border-red-200 bg-red-50/40 hover:bg-red-50'
             }`}
@@ -549,46 +570,47 @@ export default function RegistrarPage() {
             type="button"
             onClick={() => {
               resetFilters();
-              setFilterStatus('ACADEMIC_LEAVE');
-            }}
-            className={`rounded-xl border p-3 text-left transition ${
-              filterStatus === 'ACADEMIC_LEAVE'
-                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-600'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
-            }`}
-          >
-            <p className="text-[11px] text-amber-700">Академ. отпуск</p>
-            <p className="text-xl font-extrabold text-amber-800">{stats.academicLeave}</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              resetFilters();
-              setFilterStatus('EXPELLED');
-            }}
-            className={`rounded-xl border p-3 text-left transition ${
-              filterStatus === 'EXPELLED'
-                ? 'border-red-600 bg-red-50 ring-1 ring-red-600'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
-            }`}
-          >
-            <p className="text-[11px] text-red-700">Отчисленные</p>
-            <p className="text-xl font-extrabold text-red-800">{stats.expelled}</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              resetFilters();
               setFilterCategory('__ANY_SPECIAL__');
+              setActiveTab('students');
             }}
             className={`rounded-xl border p-3 text-left transition ${
-              filterCategory === '__ANY_SPECIAL__'
+              activeTab === 'students' && filterCategory === '__ANY_SPECIAL__'
                 ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
                 : 'border-purple-200 bg-purple-50/40 hover:bg-purple-50'
             }`}
           >
             <p className="text-[11px] text-purple-700">Особые отм.</p>
             <p className="text-xl font-extrabold text-purple-800">{stats.specialCount}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setArchiveStatus('ACADEMIC_LEAVE');
+              setActiveTab('archive');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              activeTab === 'archive' && archiveStatus === 'ACADEMIC_LEAVE'
+                ? 'border-amber-600 bg-amber-50 ring-1 ring-amber-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-amber-700">Академ. (архив)</p>
+            <p className="text-xl font-extrabold text-amber-800">{stats.academicLeave}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setArchiveStatus('EXPELLED');
+              setActiveTab('archive');
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              activeTab === 'archive' && archiveStatus === 'EXPELLED'
+                ? 'border-red-600 bg-red-50 ring-1 ring-red-600'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <p className="text-[11px] text-red-700">Отчислены (архив)</p>
+            <p className="text-xl font-extrabold text-red-800">{stats.expelled}</p>
           </button>
         </div>
       )}
@@ -610,10 +632,14 @@ export default function RegistrarPage() {
         </div>
       )}
 
-      <Tabs defaultValue="students">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="students">
             Контингент ({filteredStudents.length})
+          </TabsTrigger>
+          <TabsTrigger value="archive" className="inline-flex items-center gap-1.5">
+            <Archive className="h-3.5 w-3.5" />
+            Архив и движение ({archiveCount})
           </TabsTrigger>
           <TabsTrigger value="hierarchy">
             Отделения, специальности ({data?.specialties.length || 0}) и группы ({data?.groups.length || 0})
@@ -759,30 +785,17 @@ export default function RegistrarPage() {
                   </option>
                 ))}
               </select>
-              <div className="flex gap-2">
                 <select
                   value={filterCourse}
                   onChange={(e) => setFilterCourse(e.target.value)}
-                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
+                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs font-medium"
                 >
-                  <option value="">Курс</option>
-                  <option value="1">1 к.</option>
-                  <option value="2">2 к.</option>
-                  <option value="3">3 к.</option>
-                  <option value="4">4 к.</option>
+                  <option value="">Все курсы</option>
+                  <option value="1">1 курс</option>
+                  <option value="2">2 курс</option>
+                  <option value="3">3 курс</option>
+                  <option value="4">4 курс</option>
                 </select>
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="h-10 w-1/2 rounded-lg border border-input bg-white px-2 text-xs font-medium"
-                >
-                  <option value="">Статус</option>
-                  <option value="ACTIVE">Обучается</option>
-                  <option value="ACADEMIC_LEAVE">Академ</option>
-                  <option value="EXPELLED">Отчислен</option>
-                  <option value="GRADUATED">Выпускник</option>
-                </select>
-              </div>
             </CardContent>
           </Card>
 
@@ -1082,6 +1095,149 @@ export default function RegistrarPage() {
               </CardContent>
             </Card>
           )}
+        </TabsContent>
+
+        <TabsContent value="archive" className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Archive className="h-4 w-4 text-slate-600" />
+                Архив контингента (отчисленные, академический отпуск и выпускники)
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Хранятся отдельно и не включаются в численность действующего контингента ({stats?.active || 0} чел.)
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['ALL', `Все в архиве (${archiveCount})`],
+                  ['EXPELLED', `Отчислены (${stats?.expelled || 0})`],
+                  ['ACADEMIC_LEAVE', `Академ. отпуск (${stats?.academicLeave || 0})`],
+                  ['GRADUATED', `Выпускники (${stats?.graduated || 0})`],
+                ] as const
+              ).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setArchiveStatus(code)}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    archiveStatus === code
+                      ? 'border-navy-700 bg-navy-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <Card className="border-slate-200">
+            <CardContent className="p-3.5">
+              <Input
+                value={archiveSearch}
+                onChange={(e) => setArchiveSearch(e.target.value)}
+                placeholder="Поиск в архиве по ФИО, ИИН, группе или причине приказа..."
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="overflow-hidden border-slate-200">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                  <tr>
+                    <th className="p-3 text-left">ФИО / ИИН</th>
+                    <th className="p-3 text-left">Группа / Специальность</th>
+                    <th className="p-3 text-center">Финансирование</th>
+                    <th className="p-3 text-left">Основание / Примечание</th>
+                    <th className="p-3 text-center">Статус</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleArchive.map((s) => {
+                    const meta = s.contingentMeta;
+                    const statusInfo = STATUS_META[s.status] || {
+                      label: s.status,
+                      className: 'bg-slate-100 text-slate-700 border-slate-200',
+                    };
+                    const reasonText =
+                      s.status === 'EXPELLED'
+                        ? meta?.expulsionReason || meta?.notes?.[0]
+                        : s.status === 'ACADEMIC_LEAVE'
+                        ? s.academicLeaveReason || meta?.notes?.[0]
+                        : meta?.notes?.[0];
+                    return (
+                      <tr key={s.id} className="hover:bg-slate-50/70">
+                        <td className="p-3">
+                          <p className="font-semibold text-slate-900">{s.user.fullName}</p>
+                          <p className="text-xs text-slate-500 font-mono">ИИН: {s.user.iin}</p>
+                        </td>
+                        <td className="p-3">
+                          <p className="font-semibold text-slate-800">
+                            {s.group.name} <span className="text-xs font-normal text-slate-500">({s.course} курс)</span>
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {s.specialty.code} · {s.specialty.nameRu}
+                          </p>
+                        </td>
+                        <td className="p-3 text-center">
+                          <Badge variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}>
+                            {s.fundingSource === 'MB'
+                              ? 'Грант (МБ)'
+                              : s.fundingSource === 'RB'
+                              ? 'Грант (РБ)'
+                              : 'Платное'}
+                          </Badge>
+                        </td>
+                        <td className="p-3 text-xs text-slate-600 max-w-md">
+                          {reasonText || '—'}
+                        </td>
+                        <td className="p-3 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusInfo.className}`}
+                          >
+                            {statusInfo.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {visibleArchive.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-8 text-center text-sm text-slate-500">
+                        В архиве по заданным фильтрам записей не найдено.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {archiveStudents.length > archiveLimit && (
+              <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+                <span>
+                  Показано {visibleArchive.length} из {archiveStudents.length}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setArchiveLimit((prev) => prev + PAGE_SIZE)}
+                  >
+                    Показать ещё {Math.min(PAGE_SIZE, archiveStudents.length - archiveLimit)}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setArchiveLimit(archiveStudents.length)}
+                  >
+                    Показать всех ({archiveStudents.length})
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
         </TabsContent>
 
         <TabsContent value="hierarchy" className="space-y-4">

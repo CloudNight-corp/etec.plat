@@ -21,7 +21,7 @@ export async function GET() {
       include: {
         specialty: true,
         curator: { select: { id: true, fullName: true } },
-        _count: { select: { students: true } },
+        _count: { select: { students: { where: { status: 'ACTIVE' } } } },
       },
       orderBy: { name: 'asc' },
     }),
@@ -71,8 +71,11 @@ export async function GET() {
     };
   });
 
+  const activeStudents = enrichedStudents.filter((s) => s.status === 'ACTIVE');
+  const archiveStudents = enrichedStudents.filter((s) => s.status !== 'ACTIVE');
+
   const byCategory: Record<string, number> = {};
-  for (const s of enrichedStudents) {
+  for (const s of activeStudents) {
     for (const c of s.contingentMeta?.specialCategories || []) {
       byCategory[c] = (byCategory[c] || 0) + 1;
     }
@@ -85,17 +88,16 @@ export async function GET() {
 
   const stats = {
     total: enrichedStudents.length,
-    active: enrichedStudents.filter((s) => s.status === 'ACTIVE').length,
+    active: activeStudents.length,
+    archiveTotal: archiveStudents.length,
     academicLeave: enrichedStudents.filter((s) => s.status === 'ACADEMIC_LEAVE').length,
     expelled: enrichedStudents.filter((s) => s.status === 'EXPELLED').length,
     graduated: enrichedStudents.filter((s) => s.status === 'GRADUATED').length,
-    grantMb: enrichedStudents.filter((s) => s.fundingSource === 'MB').length,
-    grantRb: enrichedStudents.filter((s) => s.fundingSource === 'RB').length,
-    paid: enrichedStudents.filter((s) => s.fundingType === 'PAID').length,
-    debtors: enrichedStudents.filter(
-      (s) => s.status === 'ACTIVE' && s.tuitionDebt > debtThreshold
-    ).length,
-    specialCount: enrichedStudents.filter(
+    grantMb: activeStudents.filter((s) => s.fundingType === 'STATE_GRANT' && s.fundingSource !== 'RB').length,
+    grantRb: activeStudents.filter((s) => s.fundingType === 'STATE_GRANT' && s.fundingSource === 'RB').length,
+    paid: activeStudents.filter((s) => s.fundingType === 'PAID').length,
+    debtors: activeStudents.filter((s) => s.tuitionDebt > debtThreshold).length,
+    specialCount: activeStudents.filter(
       (s) => (s.contingentMeta?.specialCategories?.length || 0) > 0
     ).length,
     byCategory,
