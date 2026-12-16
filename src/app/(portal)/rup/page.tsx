@@ -5,6 +5,7 @@ import {
   Briefcase,
   ChevronDown,
   ChevronRight,
+  Download,
   FileSpreadsheet,
   GraduationCap,
   Layers,
@@ -108,7 +109,8 @@ export default function RupPage() {
 
   // Tarification filters & expand state
   const [tarifSearch, setTarifSearch] = React.useState('');
-  const [employmentFilter, setEmploymentFilter] = React.useState<'ALL' | 'STAFF' | 'PART_TIME' | 'CURATORS'>('ALL');
+  const [employmentFilter, setEmploymentFilter] = React.useState<'ALL' | 'STAFF' | 'PART_TIME' | 'CURATORS' | 'OVERLOAD' | 'UNDERLOAD'>('ALL');
+  const [profileFilter, setProfileFilter] = React.useState('');
   const [expandedIds, setExpandedIds] = React.useState<Record<string, boolean>>({});
 
   // Tarification Excel upload state
@@ -312,15 +314,28 @@ export default function RupPage() {
     await load();
   }
 
+  const profileOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const t of tarifData?.teachers || []) {
+      const p = t.tarification?.subjectProfile?.trim();
+      if (p) set.add(p);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
+  }, [tarifData]);
+
   const filteredTeachers = React.useMemo(() => {
     const list = tarifData?.teachers || [];
     const q = tarifSearch.trim().toLowerCase();
     return list.filter((t) => {
       const emp = t.tarification?.employmentType || '';
       const isPartTime = /совмест|почасов|внештат/i.test(emp);
+      const stavka = t.tarification?.stavka ?? 0;
       if (employmentFilter === 'STAFF' && isPartTime) return false;
       if (employmentFilter === 'PART_TIME' && !isPartTime) return false;
       if (employmentFilter === 'CURATORS' && t.curatedGroups.length === 0) return false;
+      if (employmentFilter === 'OVERLOAD' && stavka <= 1.5) return false;
+      if (employmentFilter === 'UNDERLOAD' && (stavka <= 0 || stavka >= 0.5)) return false;
+      if (profileFilter && t.tarification?.subjectProfile !== profileFilter) return false;
 
       if (!q) return true;
       if (t.fullName.toLowerCase().includes(q)) return true;
@@ -338,7 +353,7 @@ export default function RupPage() {
       }
       return false;
     });
-  }, [tarifData, tarifSearch, employmentFilter]);
+  }, [tarifData, tarifSearch, employmentFilter, profileFilter]);
 
   const filteredStreams = React.useMemo(() => {
     const list = data?.streams || [];
@@ -366,16 +381,27 @@ export default function RupPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
-          <BookOpen className="h-6 w-6 text-[#D95B16]" />
-          {tarifData && !tarifData.canViewAll
-            ? 'Моя тарификация и педагогическая нагрузка'
-            : 'Тарификация педагогов, РУП и нагрузка'}
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-          Годовое распределение часов преподавателей (1 и 2 семестр, теория, практика, СРСП, экзамены), ставки (норма ТиПО = 720 ч/год), квалификация и учебные потоки
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
+            <BookOpen className="h-6 w-6 text-[#EA580C]" />
+            {tarifData && !tarifData.canViewAll
+              ? 'Моя тарификация и педагогическая нагрузка'
+              : 'Тарификация педагогов и РУП'}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Годовое распределение часов (норма 1.0 ставки = 720 ч), подсветка перегрузки (&gt; 1.5 ставки) и недогрузки (&lt; 0.5 ставки)
+          </p>
+        </div>
+
+        {tarifData?.canViewAll && (
+          <Button size="sm" variant="outline" asChild>
+            <a href="/api/rup/tarification?format=xlsx">
+              <Download className="h-4 w-4 text-emerald-600" />
+              Выгрузить в Excel (.xlsx)
+            </a>
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -496,28 +522,46 @@ export default function RupPage() {
                 />
               </div>
 
-              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs">
-                {(
-                  [
-                    ['ALL', 'Все'],
-                    ['STAFF', 'Штатные'],
-                    ['PART_TIME', 'Совместители'],
-                    ['CURATORS', 'Кураторы'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setEmploymentFilter(key)}
-                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
-                      employmentFilter === key
-                        ? 'bg-[#182840] text-white'
-                        : 'text-slate-600 hover:text-[#182840]'
-                    }`}
+              <div className="flex flex-wrap items-center gap-2">
+                {profileOptions.length > 0 && (
+                  <select
+                    value={profileFilter}
+                    onChange={(e) => setProfileFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#182840]"
                   >
-                    {label}
-                  </button>
-                ))}
+                    <option value="">Все профили / отделения</option>
+                    {profileOptions.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-1 text-xs">
+                  {(
+                    [
+                      ['ALL', 'Все'],
+                      ['STAFF', 'Штатные'],
+                      ['PART_TIME', 'Совместители'],
+                      ['OVERLOAD', 'Перегрузка >1.5'],
+                      ['UNDERLOAD', 'Недогрузка <0.5'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setEmploymentFilter(key)}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        employmentFilter === key
+                          ? 'bg-[#182840] text-white'
+                          : 'text-slate-600 hover:text-[#182840]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -616,8 +660,34 @@ export default function RupPage() {
                             <td className="p-3 text-right font-extrabold text-[#182840] tabular-nums">
                               {m ? m.totalHours.toLocaleString('ru-RU') : '—'}
                             </td>
-                            <td className="p-3 text-right font-extrabold text-[#D95B16] tabular-nums">
-                              {m ? m.stavka.toFixed(2) : '—'}
+                            <td className="p-3 text-right font-extrabold tabular-nums">
+                              {m ? (
+                                <div className="inline-flex flex-col items-end gap-0.5">
+                                  <span
+                                    className={
+                                      m.stavka > 1.5
+                                        ? 'text-red-600'
+                                        : m.stavka > 0 && m.stavka < 0.5
+                                        ? 'text-blue-600'
+                                        : 'text-[#EA580C]'
+                                    }
+                                  >
+                                    {m.stavka.toFixed(2)}
+                                  </span>
+                                  {m.stavka > 1.5 && (
+                                    <span className="rounded bg-red-50 border border-red-200 px-1 py-0.5 text-[9px] font-bold text-red-700">
+                                      Перегрузка
+                                    </span>
+                                  )}
+                                  {m.stavka > 0 && m.stavka < 0.5 && (
+                                    <span className="rounded bg-blue-50 border border-blue-200 px-1 py-0.5 text-[9px] font-bold text-blue-700">
+                                      Недогрузка
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                '—'
+                              )}
                             </td>
                           </tr>
 

@@ -78,6 +78,11 @@ export async function GET() {
     }
   }
 
+  const thresholdSetting = await prisma.systemSetting.findUnique({
+    where: { key: 'debt_block_threshold_kzt' },
+  });
+  const debtThreshold = Number(thresholdSetting?.value || 100000);
+
   const stats = {
     total: enrichedStudents.length,
     active: enrichedStudents.filter((s) => s.status === 'ACTIVE').length,
@@ -87,7 +92,9 @@ export async function GET() {
     grantMb: enrichedStudents.filter((s) => s.fundingSource === 'MB').length,
     grantRb: enrichedStudents.filter((s) => s.fundingSource === 'RB').length,
     paid: enrichedStudents.filter((s) => s.fundingType === 'PAID').length,
-    debtors: enrichedStudents.filter((s) => s.tuitionDebt > 0).length,
+    debtors: enrichedStudents.filter(
+      (s) => s.status === 'ACTIVE' && s.tuitionDebt > debtThreshold
+    ).length,
     specialCount: enrichedStudents.filter(
       (s) => (s.contingentMeta?.specialCategories?.length || 0) > 0
     ).length,

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import ExcelJS from 'exceljs';
 import { ClassType, ControlForm, Prisma, ScheduleStatus, UserRole, WeekType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
@@ -74,9 +75,11 @@ function normalizeGroupKey(name: string): string {
     .replace(/[-–—]/g, '');
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { searchParams } = new URL(req.url);
+  const format = searchParams.get('format') || 'json';
 
   const allowedRoles: UserRole[] = [
     'DIRECTOR',
@@ -159,6 +162,73 @@ export async function GET() {
   ).length;
   const partTimeCount = tarified.length - staffCount;
   const academicYear = tarified[0]?.tarification?.academicYear || '2026-2027';
+
+  if (format === 'xlsx' && canViewAll) {
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'etecSpace';
+    const ws = wb.addWorksheet('Тарификация педагогов');
+    ws.mergeCells('A1:J1');
+    ws.getCell('A1').value = `ЕТЭК — Тарификация педагогов (${academicYear} уч. год)`;
+    ws.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FF182840' } };
+
+    const hdr = ws.addRow([
+      '№',
+      'ФИО преподавателя',
+      'Профиль / Должность',
+      'Статус',
+      'Категория',
+      'Пед. стаж',
+      '1 сем. (ч)',
+      '2 сем. (ч)',
+      'Всего часов',
+      'Ставка',
+    ]);
+    hdr.eachCell((cell) => {
+      cell.font = { bold: true };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    });
+
+    teachers.forEach((t, idx) => {
+      const m = t.tarification;
+      ws.addRow([
+        idx + 1,
+        t.fullName,
+        m?.subjectProfile || m?.position || 'Преподаватель',
+        m?.employmentType || 'штатный',
+        m?.category || '—',
+        m?.experiencePedYears ?? 0,
+        m?.sem1Hours ?? 0,
+        m?.sem2Hours ?? 0,
+        m?.totalHours ?? 0,
+        m?.stavka ?? 0,
+      ]);
+    });
+
+    ws.columns = [
+      { width: 5 },
+      { width: 32 },
+      { width: 28 },
+      { width: 18 },
+      { width: 20 },
+      { width: 10 },
+      { width: 11 },
+      { width: 11 },
+      { width: 13 },
+      { width: 10 },
+    ];
+
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    return new NextResponse(new Uint8Array(buf), {
+      status: 200,
+      headers: {
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
+          `Tarifikaciya_ETEC_${academicYear}.xlsx`
+        )}`,
+      },
+    });
+  }
 
   return NextResponse.json({
     canManage,

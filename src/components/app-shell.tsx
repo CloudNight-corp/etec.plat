@@ -8,7 +8,9 @@ import {
   Calculator,
   CalendarDays,
   CalendarRange,
+  ChevronDown,
   ClipboardCheck,
+  Clock,
   FileCheck,
   FileSpreadsheet,
   FileText,
@@ -18,13 +20,14 @@ import {
   LayoutDashboard,
   Library,
   LockOpen,
+  LogOut,
   Mail,
   Map as MapIcon,
   Menu,
-  RefreshCw,
   ScrollText,
   Search,
   Settings,
+  Table2,
   UserPlus,
   Users,
   Wallet,
@@ -36,7 +39,11 @@ import * as React from 'react';
 import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { Dictionary } from '@/lib/i18n';
-import { getGroupedNavForRole, NavIconKey } from '@/lib/navigation';
+import {
+  getGroupedNavForRole,
+  NavIconKey,
+  NavVisibilityContext,
+} from '@/lib/navigation';
 import { SidebarAlertsMap } from '@/lib/sidebar-alerts';
 import { AppLocale, cn } from '@/lib/utils';
 
@@ -46,6 +53,7 @@ const ICON_MAP: Record<NavIconKey, React.ComponentType<{ className?: string }>> 
   CalendarDays,
   CalendarRange,
   ClipboardCheck,
+  Clock,
   FileSpreadsheet,
   Award,
   BookOpen,
@@ -64,7 +72,15 @@ const ICON_MAP: Record<NavIconKey, React.ComponentType<{ className?: string }>> 
   FileCheck,
   Settings,
   KeyRound,
+  Table2,
 };
+
+export interface ParentChildOption {
+  studentId: string;
+  fullName: string;
+  groupName: string;
+  fundingType: 'STATE_GRANT' | 'PAID';
+}
 
 function formatShortName(fullName: string): string {
   const parts = fullName.trim().split(/\s+/);
@@ -77,6 +93,9 @@ function formatShortName(fullName: string): string {
 
 export function AppShell({
   user,
+  navContext = {},
+  parentChildren = [],
+  activeChildId = null,
   unreadMailCount = 0,
   sidebarAlerts = {},
   locale,
@@ -87,10 +106,12 @@ export function AppShell({
     id: string;
     fullName: string;
     role: UserRole;
-    availableRoles: UserRole[];
-    iin: string;
     login: string;
+    isCurator?: boolean;
   };
+  navContext?: NavVisibilityContext;
+  parentChildren?: ParentChildOption[];
+  activeChildId?: string | null;
   unreadMailCount?: number;
   sidebarAlerts?: SidebarAlertsMap;
   locale: AppLocale;
@@ -100,14 +121,17 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [switchingRole, setSwitchingRole] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [searchOpen, setSearchOpen] = React.useState(false);
+  const [profileOpen, setProfileOpen] = React.useState(false);
+  const [switchingChild, setSwitchingChild] = React.useState(false);
+
   const searchRef = React.useRef<HTMLDivElement>(null);
+  const profileRef = React.useRef<HTMLDivElement>(null);
 
   const groupedNav = React.useMemo(
-    () => getGroupedNavForRole(user.role, dict, locale),
-    [user.role, dict, locale]
+    () => getGroupedNavForRole(user.role, dict, locale, navContext),
+    [user.role, dict, locale, navContext]
   );
 
   const flatNav = React.useMemo(
@@ -131,6 +155,9 @@ export function AppShell({
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
         setSearchOpen(false);
       }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
     }
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
@@ -146,29 +173,25 @@ export function AppShell({
 
   const shortName = React.useMemo(() => formatShortName(user.fullName), [user.fullName]);
 
-  async function handleRoleSwitch(nextRole: UserRole) {
-    if (nextRole === user.role || switchingRole) return;
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm(
-        `Переключить активную роль на «${dict.roles[nextRole]}»? Система переведёт вас на главную страницу.`
-      )
-    ) {
-      return;
-    }
-    setSwitchingRole(true);
+  const roleSubtitle =
+    user.role === 'TEACHER' && user.isCurator
+      ? 'Преподаватель · Куратор'
+      : dict.roles[user.role];
+
+  async function handleChildSwitch(studentId: string) {
+    if (!studentId || switchingChild) return;
+    setSwitchingChild(true);
     try {
-      const res = await fetch('/api/auth/switch-role', {
+      const res = await fetch('/api/parent/select-child', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: nextRole }),
+        body: JSON.stringify({ studentId }),
       });
       if (res.ok) {
-        router.push('/dashboard');
         router.refresh();
       }
     } finally {
-      setSwitchingRole(false);
+      setSwitchingChild(false);
     }
   }
 
@@ -179,29 +202,30 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F3F5F8]">
-      {/* etecSpace Institutional Dark Navy Top Header (#182840) */}
-      <header className="sticky top-0 z-30 h-14 bg-[#182840] text-white border-b border-white/10">
+    <div className="min-h-screen flex flex-col bg-[#F3F5F8] text-[#182840]">
+      {/* Clean White Institutional Top Header (no blue bar per user request) */}
+      <header className="sticky top-0 z-30 h-15 bg-white text-[#182840] border-b border-slate-200/90">
         <div className="flex h-full items-center justify-between px-4 lg:px-5 gap-3">
-          {/* Left: Mobile Menu + etecSpace Brand */}
-          <div className="flex items-center gap-3 min-w-0 lg:w-[220px] shrink-0">
+          {/* Left: Mobile Menu + Official etecSpace Logo */}
+          <div className="flex items-center gap-3 min-w-0 lg:w-[240px] shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="lg:hidden rounded-md border border-white/15 bg-white/5 p-1.5 text-slate-200 hover:bg-white/10 transition"
+              className="lg:hidden rounded-md border border-slate-200 bg-slate-50 p-1.5 text-[#182840] hover:bg-slate-100 transition"
               aria-label="Меню"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
             <Link href="/dashboard" className="min-w-0">
               <EtecSpaceLogo
-                variant="dark"
+                variant="light"
+                size="sm"
                 subtitle={`${dict.brand.collegeShort} · г. Алматы`}
               />
             </Link>
           </div>
 
-          {/* Center: Global System Search Bar */}
+          {/* Center: Global Search Bar */}
           <div ref={searchRef} className="hidden md:block relative flex-1 max-w-md mx-2">
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -222,8 +246,8 @@ export function AppShell({
                     setSearchOpen(false);
                   }
                 }}
-                placeholder="Поиск по системе"
-                className="h-9 w-full rounded-md border border-white/10 bg-[#223552] pl-9 pr-3 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-white/25 focus:bg-[#273D5E] transition"
+                placeholder="Поиск раздела..."
+                className="h-9 w-full rounded-md border border-slate-200 bg-[#F7F9FC] pl-9 pr-3 text-xs text-[#182840] placeholder:text-slate-400 focus:outline-none focus:border-[#182840]/30 focus:bg-white transition"
               />
             </div>
 
@@ -253,7 +277,7 @@ export function AppShell({
                           {item.description}
                         </p>
                       </div>
-                      <span className="text-[10px] font-medium text-[#D95B16] shrink-0">
+                      <span className="text-[10px] font-medium text-[#EA580C] shrink-0">
                         Открыть
                       </span>
                     </button>
@@ -263,35 +287,27 @@ export function AppShell({
             )}
           </div>
 
-          {/* Right Controls: Role Switcher (if multi), Lang, Mail, User, Logout */}
-          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-            {user.availableRoles.length > 1 && (
-              <div className="hidden xl:flex items-center gap-1.5 rounded-md border border-white/15 bg-[#223552] px-2.5 py-1">
-                <RefreshCw
-                  className={cn(
-                    'h-3 w-3 text-[#F07B3F] shrink-0',
-                    switchingRole && 'animate-spin'
-                  )}
-                />
-                <select
-                  aria-label="Переключить роль"
-                  value={user.role}
-                  disabled={switchingRole}
-                  onChange={(e) => handleRoleSwitch(e.target.value as UserRole)}
-                  className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer pr-1 [&>option]:text-[#182840]"
-                >
-                  {user.availableRoles.map((r) => (
-                    <option key={r} value={r}>
-                      {dict.roles[r]}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {/* Right Controls: Parent Multi-Child Switcher, Lang, Mail, Profile Menu (PIN/Biometrics + Logout) */}
+          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+            {user.role === 'PARENT' && parentChildren.length > 1 && (
+              <select
+                aria-label="Выбор ребёнка"
+                value={activeChildId || ''}
+                disabled={switchingChild}
+                onChange={(e) => void handleChildSwitch(e.target.value)}
+                className="h-8 rounded-md border border-slate-200 bg-[#F7F9FC] px-2.5 text-xs font-semibold text-[#182840] focus:outline-none focus:border-[#EA580C]"
+              >
+                {parentChildren.map((ch) => (
+                  <option key={ch.studentId} value={ch.studentId}>
+                    {formatShortName(ch.fullName)} ({ch.groupName})
+                  </option>
+                ))}
+              </select>
             )}
 
             <LanguageSwitcher
               currentLocale={locale}
-              variant="dark-inline"
+              compact
               className="hidden sm:inline-flex"
             />
 
@@ -301,47 +317,73 @@ export function AppShell({
               className={cn(
                 'relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition',
                 pathname === '/mail'
-                  ? 'border-white/25 bg-[#2B4060] text-white'
-                  : 'border-white/10 bg-[#223552] text-slate-200 hover:bg-[#2B4060] hover:text-white'
+                  ? 'border-[#EA580C]/40 bg-[#FDF2EA] text-[#EA580C]'
+                  : 'border-slate-200 bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 hover:text-[#182840]'
               )}
             >
               <Mail className="h-4 w-4" />
               {unreadMailCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#F07B3F] ring-2 ring-[#182840]" />
+                <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#EA580C] ring-2 ring-white" />
               )}
             </Link>
 
-            <div className="hidden lg:flex items-center gap-2.5 pl-1">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#2B4060] text-[11px] font-bold text-white ring-1 ring-white/15">
-                {initials}
-              </div>
-              <div className="text-left leading-tight">
-                <p className="text-xs font-semibold text-white max-w-[140px] truncate">
-                  {shortName}
-                </p>
-                <p className="text-[10px] text-slate-300/80 max-w-[140px] truncate">
-                  {dict.roles[user.role]}
-                </p>
-              </div>
-            </div>
+            {/* Profile Menu Trigger (TZ 2.2: Quick PIN/Biometrics moved here) */}
+            <div ref={profileRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileOpen((v) => !v)}
+                className="flex items-center gap-2 rounded-md border border-transparent hover:border-slate-200 hover:bg-[#F7F9FC] px-2 py-1 transition"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#182840] text-[11px] font-bold text-white shrink-0">
+                  {initials}
+                </div>
+                <div className="hidden lg:block text-left leading-tight">
+                  <p className="text-xs font-semibold text-[#182840] max-w-[155px] truncate">
+                    {shortName}
+                  </p>
+                  <p className="text-[10px] text-slate-500 max-w-[155px] truncate">
+                    {roleSubtitle}
+                  </p>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400 hidden sm:block" />
+              </button>
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="text-xs font-medium text-slate-300 hover:text-white transition px-1.5 py-1"
-              title={dict.nav.logout}
-            >
-              {dict.nav.logout}
-            </button>
+              {profileOpen && (
+                <div className="absolute right-0 top-11 z-50 w-60 rounded-lg border border-slate-200 bg-white shadow-xl py-1.5">
+                  <div className="px-3.5 py-2 border-b border-slate-100">
+                    <p className="text-xs font-bold text-[#182840] truncate">
+                      {user.fullName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{roleSubtitle}</p>
+                  </div>
+                  <Link
+                    href="/security"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-[#182840] hover:bg-[#F3F5F8] transition"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-[#EA580C]" />
+                    Быстрый вход (PIN / Биометрия)
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-red-600 hover:bg-red-50 transition border-t border-slate-100"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {dict.nav.logout}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Layout: Flush White Institutional Sidebar + Cool Gray Content Canvas */}
-      <div className="flex flex-1 min-h-[calc(100vh-3.5rem)]">
-        {/* Crisp White Left Sidebar (Typography-first, matching etecSpace screenshots) */}
-        <aside className="hidden lg:flex lg:flex-col w-[236px] shrink-0 border-r border-slate-200/90 bg-white">
-          <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto px-3 py-4 space-y-5 flex-1">
+      <div className="flex flex-1 min-h-[calc(100vh-3.75rem)]">
+        {/* Wider Left Sidebar (256px) so menu labels never truncate */}
+        <aside className="hidden lg:flex lg:flex-col w-[256px] shrink-0 border-r border-slate-200/90 bg-white">
+          <div className="sticky top-15 max-h-[calc(100vh-3.75rem)] overflow-y-auto px-3 py-4 space-y-5 flex-1">
             {groupedNav.map((group) => (
               <div key={group.key} className="space-y-0.5">
                 <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.07em] text-slate-400">
@@ -364,9 +406,9 @@ export function AppShell({
                       )}
                     >
                       {active && (
-                        <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#D95B16]" />
+                        <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#EA580C]" />
                       )}
-                      <span className="truncate">{item.label}</span>
+                      <span className="whitespace-nowrap">{item.label}</span>
                       {alert && (
                         <span
                           title={alert.label}
@@ -386,10 +428,6 @@ export function AppShell({
                 })}
               </div>
             ))}
-
-            <div className="px-3 pt-3 border-t border-slate-100">
-              <p className="text-[11px] text-slate-400">ИИН: {user.iin}</p>
-            </div>
           </div>
         </aside>
 
@@ -410,7 +448,7 @@ export function AppShell({
                     <p className="text-sm font-bold text-[#182840] leading-tight">
                       {shortName}
                     </p>
-                    <p className="text-xs text-slate-500">{dict.roles[user.role]}</p>
+                    <p className="text-xs text-slate-500">{roleSubtitle}</p>
                   </div>
                 </div>
                 <button
@@ -421,28 +459,6 @@ export function AppShell({
                   <X className="h-5 w-5" />
                 </button>
               </div>
-
-              {user.availableRoles.length > 1 && (
-                <div className="space-y-1">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Переключить роль
-                  </p>
-                  <select
-                    value={user.role}
-                    onChange={(e) => {
-                      setMobileMenuOpen(false);
-                      handleRoleSwitch(e.target.value as UserRole);
-                    }}
-                    className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-[#182840]"
-                  >
-                    {user.availableRoles.map((r) => (
-                      <option key={r} value={r}>
-                        {dict.roles[r]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               <LanguageSwitcher currentLocale={locale} compact />
 
@@ -469,9 +485,9 @@ export function AppShell({
                           )}
                         >
                           {active && (
-                            <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#D95B16]" />
+                            <span className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r bg-[#EA580C]" />
                           )}
-                          <span className="truncate">{item.label}</span>
+                          <span>{item.label}</span>
                           {alert && (
                             <span className="ml-auto inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold bg-[#FDF2EA] text-[#C25314]">
                               {alert.badgeText || '!'}
@@ -483,48 +499,69 @@ export function AppShell({
                   </div>
                 ))}
               </nav>
+
+              <div className="border-t border-slate-100 pt-3 space-y-1">
+                <Link
+                  href="/security"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-[#182840] hover:bg-slate-50"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#EA580C]" />
+                  Быстрый вход (PIN / Биометрия)
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {dict.nav.logout}
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {/* Main Workspace Canvas */}
         <main className="min-w-0 flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
-          <div className="mx-auto max-w-[1180px] animate-fade-up">{children}</div>
+          <div className="mx-auto max-w-[1220px] animate-fade-up">{children}</div>
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation — strictly from role's own flatNav */}
       <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden">
-        <div className="grid grid-cols-5 h-15 px-1">
-          {flatNav
-            .filter((i) => i.href !== '/sitemap')
-            .slice(0, 5)
-            .map((item) => {
-              const Icon = ICON_MAP[item.icon];
-              const active =
-                pathname === item.href || pathname.startsWith(`${item.href}/`);
-              const alert = sidebarAlerts[item.href];
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={cn(
-                    'relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors',
-                    active ? 'text-[#D95B16]' : 'text-slate-400 hover:text-[#182840]'
+        <div
+          className="grid h-15 px-1"
+          style={{
+            gridTemplateColumns: `repeat(${Math.min(5, Math.max(1, flatNav.length))}, minmax(0, 1fr))`,
+          }}
+        >
+          {flatNav.slice(0, 5).map((item) => {
+            const Icon = ICON_MAP[item.icon];
+            const active =
+              pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const alert = sidebarAlerts[item.href];
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  'relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors',
+                  active ? 'text-[#EA580C]' : 'text-slate-400 hover:text-[#182840]'
+                )}
+              >
+                <div className="relative">
+                  <Icon className="h-4.5 w-4.5" />
+                  {alert && (
+                    <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#EA580C] px-0.5 text-[8px] font-bold text-white">
+                      {alert.badgeText && alert.badgeText.length <= 2 ? alert.badgeText : '!'}
+                    </span>
                   )}
-                >
-                  <div className="relative">
-                    <Icon className="h-4.5 w-4.5" />
-                    {alert && (
-                      <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#D95B16] px-0.5 text-[8px] font-bold text-white">
-                        {alert.badgeText && alert.badgeText.length <= 2 ? alert.badgeText : '!'}
-                      </span>
-                    )}
-                  </div>
-                  <span className="truncate max-w-[64px]">{item.mobileLabel}</span>
-                </Link>
-              );
-            })}
+                </div>
+                <span className="truncate max-w-[68px]">{item.mobileLabel}</span>
+              </Link>
+            );
+          })}
         </div>
       </nav>
     </div>

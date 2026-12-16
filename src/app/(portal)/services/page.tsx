@@ -87,7 +87,12 @@ export default function ServicesPage() {
       }),
     });
     if (res.ok) {
-      setNotice('Заявка подана в ЦОО. Вы сможете скачать готовый документ с QR-кодом прямо здесь.');
+      const j = await res.json();
+      setNotice(
+        j.autoIssued
+          ? 'Справка сформирована автоматически — вы можете сразу просмотреть и скачать PDF с QR-кодом.'
+          : 'Заявка подана в ЦОО. После одобрения офис-регистратором документ появится в списке.'
+      );
       setComment('');
       await load();
     }
@@ -288,24 +293,38 @@ export default function ServicesPage() {
                         )}
                         {isStaff && r.status !== 'READY' && (
                           <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px]"
-                              onClick={() => openCertPreview(r, 'ISSUE')}
-                            >
-                              <FileCheck className="h-3 w-3 mr-1" />
-                              Предпросмотр и выдача справки
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px]"
-                              onClick={() => void processRequest(r.id, 'READY', 'TRANSCRIPT')}
-                            >
-                              <CheckCircle2 className="h-3 w-3 mr-1" />
-                              Выдать Транскрипт
-                            </Button>
+                            {/* TZ 5.2 & 7: Action buttons strictly match the requested service type */}
+                            {/транскрипт/i.test(r.serviceName) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px]"
+                                onClick={() => void processRequest(r.id, 'READY', 'TRANSCRIPT')}
+                              >
+                                <CheckCircle2 className="h-3 w-3 mr-1" />
+                                Выдать транскрипт (PDF)
+                              </Button>
+                            ) : /справк/i.test(r.serviceName) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px]"
+                                onClick={() => openCertPreview(r, 'ISSUE')}
+                              >
+                                <FileCheck className="h-3 w-3 mr-1" />
+                                Предпросмотр и выдача справки
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px]"
+                                onClick={() => void processRequest(r.id, 'READY')}
+                              >
+                                <CheckCircle2 className="h-3 w-3 mr-1" />
+                                Отметить готовым
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="ghost"

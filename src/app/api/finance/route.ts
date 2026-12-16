@@ -1,9 +1,12 @@
 import { PaymentDirection, PaymentType } from '@prisma/client';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
+
+const ACTIVE_CHILD_COOKIE = 'etec_active_child';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -16,10 +19,13 @@ export async function GET() {
 
   // Student or Parent view — own/child balance & statement
   if (user.role === 'STUDENT' || user.role === 'PARENT') {
+    const cookieStore = await cookies();
+    const activeChildId =
+      user.role === 'PARENT'
+        ? cookieStore.get(ACTIVE_CHILD_COOKIE)?.value || user.parentLinks[0]?.studentId
+        : undefined;
     const studentId =
-      user.role === 'STUDENT'
-        ? user.studentProfile?.id
-        : user.parentLinks[0]?.studentId;
+      user.role === 'STUDENT' ? user.studentProfile?.id : activeChildId;
 
     if (!studentId) {
       return NextResponse.json({ mode: 'STUDENT', student: null, debtThreshold });
@@ -46,16 +52,10 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  // TZ 5.5: Teacher/Curator sees ONLY their curated groups in Finance
   const isTeacherOrCurator = user.role === 'CURATOR' || user.role === 'TEACHER';
   const studentWhere = isTeacherOrCurator
-    ? {
-        group: {
-          OR: [
-            { curatorId: user.id },
-            { streams: { some: { teacherId: user.id } } },
-          ],
-        },
-      }
+    ? { group: { curatorId: user.id } }
     : {};
 
   const [students, recentPayments] = await Promise.all([
@@ -70,16 +70,7 @@ export async function GET() {
     }),
     prisma.paymentRecord.findMany({
       where: isTeacherOrCurator
-        ? {
-            student: {
-              group: {
-                OR: [
-                  { curatorId: user.id },
-                  { streams: { some: { teacherId: user.id } } },
-                ],
-              },
-            },
-          }
+        ? { student: { group: { curatorId: user.id } } }
         : {},
       include: {
         student: { include: { user: { select: { fullName: true } }, group: true } },
@@ -96,15 +87,19 @@ export async function GET() {
     contingentMeta: extractContingentMeta(s.user.widgetConfigJson),
   }));
 
+  // Unified metrics (TZ 2.3 & 7): match Director Dashboard & Sidebar (ACTIVE students only)
+  const activeEnriched = enrichedStudents.filter((s) => s.status === 'ACTIVE');
+  const activeDebtorsAbove = activeEnriched.filter((s) => s.tuitionDebt > debtThreshold);
+
   const totals = {
-    totalFee: enrichedStudents.reduce((a, s) => a + s.tuitionFee, 0),
-    totalPaid: enrichedStudents.reduce((a, s) => a + s.tuitionPaid, 0),
-    totalDebt: enrichedStudents.reduce((a, s) => a + s.tuitionDebt, 0),
-    debtorsAboveThreshold: enrichedStudents.filter((s) => s.tuitionDebt > debtThreshold).length,
-    debtorsAny: enrichedStudents.filter((s) => s.tuitionDebt > 0).length,
-    scholarshipRecipients: enrichedStudents.filter((s) => s.scholarshipAssigned).length,
-    paidStudentsCount: enrichedStudents.filter((s) => s.fundingType === 'PAID').length,
-    discountsCount: enrichedStudents.filter((s) => Boolean(s.contingentMeta?.discountPercent)).length,
+    totalFee: activeEnriched.reduce((a, s) => a + s.tuitionFee, 0),
+    totalPaid: activeEnriched.reduce((a, s) => a + s.tuitionPaid, 0),
+    totalDebt: activeDebtorsAbove.reduce((a, s) => a + s.tuitionDebt, 0),
+    debtorsAboveThreshold: activeDebtorsAbove.length,
+    debtorsAny: activeEnriched.filter((s) => s.tuitionDebt > 0).length,
+    scholarshipRecipients: activeEnriched.filter((s) => s.scholarshipAssigned).length,
+    paidStudentsCount: activeEnriched.filter((s) => s.fundingType === 'PAID').length,
+    discountsCount: activeEnriched.filter((s) => Boolean(s.contingentMeta?.discountPercent)).length,
   };
 
   return NextResponse.json({

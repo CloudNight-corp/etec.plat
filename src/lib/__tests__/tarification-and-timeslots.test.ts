@@ -12,22 +12,49 @@ import {
   mergeWidgetConfigWithTarification,
 } from '@/lib/tarification-meta';
 import {
+  cleanPersonName,
+  cleanSubjectDisplayName,
+  computeCourseFromGroupCode,
+  formatOrderNumber,
+  labelFundingType,
+  labelGradeType,
+  labelStudentStatus,
+} from '@/lib/labels';
+import {
   DEFAULT_TIME_SLOTS,
   isValidHHMM,
   normalizeTimeSlots,
   parseTimeSlotsJson,
   resolveSlotTime,
+  SHORTENED_50MIN_SLOTS,
+  slotDurationMinutes,
 } from '@/lib/time-slots';
 
-describe('Lesson Time Slots (Office-Registrar configuration)', () => {
-  it('defaults to 08:00–09:00 first interval', () => {
+describe('Lesson Time Slots (90-min standard & 50-min shortened day)', () => {
+  it('defaults to 90-minute college pairs starting at 08:30–10:00', () => {
     expect(DEFAULT_TIME_SLOTS[0]).toEqual({
       slot: 1,
-      start: '08:00',
-      end: '09:00',
+      start: '08:30',
+      end: '10:00',
       shift: 1,
     });
-    expect(parseTimeSlotsJson(null)[0].start).toBe('08:00');
+    expect(slotDurationMinutes(DEFAULT_TIME_SLOTS[0])).toBe(90);
+    expect(slotDurationMinutes(SHORTENED_50MIN_SLOTS[0])).toBe(50);
+    expect(parseTimeSlotsJson(null)[0].start).toBe('08:30');
+  });
+
+  it('computes course from group code and sanitizes labels/names/typos', () => {
+    expect(computeCourseFromGroupCode('МПО 9-25-2', 1, 2026)).toBe(2);
+    expect(computeCourseFromGroupCode('МПО 9-24-2', 1, 2026)).toBe(3);
+    expect(computeCourseFromGroupCode('КПО 9-23-1', 1, 2026)).toBe(4);
+    expect(cleanPersonName('Тестов Айдос Серикович .')).toBe('Тестов Айдос Серикович');
+    expect(formatOrderNumber('№№ 115-Л')).toBe('№ 115-Л');
+    expect(cleanSubjectDisplayName('[1SBUHG-D2D0] Финпансы и поанирование не дел')).toBe(
+      'Финансы и планирование'
+    );
+    expect(labelStudentStatus('ACTIVE')).toBe('Обучается');
+    expect(labelFundingType('PAID')).toBe('Платное');
+    expect(labelGradeType('CURRENT')).toBe('Текущая');
   });
 
   it('validates HH:MM, rejects inverted intervals, and sorts chronologically', () => {

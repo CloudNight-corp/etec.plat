@@ -107,6 +107,11 @@ export function NotificationsBanner({
     setPushState('enabled');
   }
 
+  // TZ 2.3: Hide empty blocks completely (no full-width "Новых уведомлений нет" strip)
+  if (items.length === 0) {
+    return null;
+  }
+
   return (
     <>
       <button

@@ -16,6 +16,7 @@ export type NavIconKey =
   | 'CalendarDays'
   | 'CalendarRange'
   | 'ClipboardCheck'
+  | 'Clock'
   | 'FileSpreadsheet'
   | 'Award'
   | 'BookOpen'
@@ -33,7 +34,15 @@ export type NavIconKey =
   | 'Map'
   | 'FileCheck'
   | 'Settings'
-  | 'KeyRound';
+  | 'KeyRound'
+  | 'Table2';
+
+export interface NavVisibilityContext {
+  /** For TEACHER: true if teacher is curator of at least 1 group */
+  hasCuratedGroups?: boolean;
+  /** For STUDENT / PARENT: true if student (or active child) is on PAID funding */
+  isPaidStudent?: boolean;
+}
 
 export interface NavItemConfig {
   href: string;
@@ -43,6 +52,8 @@ export interface NavItemConfig {
   description: string;
   icon: NavIconKey;
   roles: UserRole[];
+  requiresCurator?: boolean;
+  requiresPaidStudent?: boolean;
 }
 
 export const ALL_ROLES: UserRole[] = [
@@ -58,9 +69,8 @@ export const ALL_ROLES: UserRole[] = [
 ];
 
 /**
- * Unified etecSpace navigation tree.
- * Strictly strips irrelevant modules per role (e.g. REGISTRAR/DEPT_HEAD/DIRECTOR/DISPATCHER do not see Journal;
- * DISPATCHER only sees Schedule/Substitutions/Exams/Calendar/Mail).
+ * Exact etecSpace role-based navigation matrix (TZ v1.0, Section 4, pp. 6–7).
+ * Removed globally: /sitemap, /library, /applicants, /curator, /reports, /security (moved to Profile menu).
  */
 export const NAV_ITEMS: NavItemConfig[] = [
   // Overview
@@ -68,16 +78,8 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/dashboard',
     group: 'overview',
     labelKey: 'dashboard',
-    description: 'Персональная стартовая панель и календарь событий',
+    description: 'Стартовая панель и оперативные показатели',
     icon: 'LayoutDashboard',
-    roles: ALL_ROLES,
-  },
-  {
-    href: '/sitemap',
-    group: 'overview',
-    labelKey: 'sitemap',
-    description: 'Полная карта доступных модулей системы по активной роли',
-    icon: 'Map',
     roles: ALL_ROLES,
   },
 
@@ -86,24 +88,25 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/schedule',
     group: 'academic',
     labelKey: 'schedule',
-    description: 'Расписание занятий, оперативные замены и расписание экзаменов',
+    description: 'Расписание занятий, замены и расписание экзаменов',
     icon: 'CalendarDays',
-    roles: ALL_ROLES,
+    roles: ['DIRECTOR', 'DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
   {
     href: '/academic-calendar',
     group: 'academic',
     labelKey: 'academicCalendar',
-    description: 'График семестров, недель РК1/РК2, экзаменационных сессий и каникул',
+    shortLabel: () => 'Календарь',
+    description: 'График семестров, рубежных контролей, сессий и каникул',
     icon: 'CalendarRange',
-    roles: ALL_ROLES,
+    roles: ['DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
   {
     href: '/journal',
     group: 'academic',
     labelKey: 'journal',
     shortLabel: (l) => (l === 'en' ? 'Grades' : 'Журнал'),
-    description: '100-балльный журнал ТиПО РК, посещаемость н.у./н.п. и Grade-Lock',
+    description: '100-балльный журнал ТиПО РК и посещаемость',
     icon: 'ClipboardCheck',
     roles: ['TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
@@ -111,34 +114,45 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/classroom',
     group: 'academic',
     labelKey: 'classroom',
-    shortLabel: (l) => (l === 'kk' ? 'ОӘК' : l === 'en' ? 'UMK' : 'УМК'),
-    description: 'Учебная аудитория и учебно-методический комплекс дисциплин (УМКД)',
+    shortLabel: (l) => (l === 'kk' ? 'ОӘК' : l === 'en' ? 'UMK' : 'УМКД'),
+    description: 'Учебно-методические комплексы дисциплин (силлабусы, КТП, конспекты)',
     icon: 'BookOpen',
-    roles: ['TEACHER', 'STUDENT', 'DEPT_HEAD'],
+    roles: ['DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'ADMIN'],
   },
   {
     href: '/assignments',
     group: 'academic',
     labelKey: 'assignments',
-    description: 'Задания LMS, проверка работ, контекстный чат и перенос в журнал',
+    description: 'Задания по дисциплинам, сдача и проверка работ',
     icon: 'FileText',
-    roles: ['TEACHER', 'STUDENT'],
+    roles: ['TEACHER', 'CURATOR', 'STUDENT', 'ADMIN'],
   },
   {
     href: '/unlock-requests',
     group: 'academic',
     labelKey: 'unlockRequests',
-    description: 'Заявки на разблокировку оценок после 48ч / закрытия РК (Grade-Lock)',
+    shortLabel: () => 'Разблок.',
+    description: 'Заявки на разблокировку оценок после 48 ч (Grade-Lock)',
     icon: 'LockOpen',
-    roles: ['TEACHER', 'DEPT_HEAD', 'ADMIN'],
+    roles: ['DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/rup',
     group: 'academic',
     labelKey: 'rup',
-    description: 'Тарификация педагогов, рабочие учебные планы и распределение часов нагрузки',
+    shortLabel: () => 'Тарификация',
+    description: 'Тарификация педагогов, распределение часов и РУП',
     icon: 'Layers',
-    roles: ['REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'TEACHER', 'CURATOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'TEACHER', 'CURATOR', 'ADMIN'],
+  },
+  {
+    href: '/workload-audit',
+    group: 'academic',
+    labelKey: 'workloadAudit',
+    shortLabel: () => 'Вычитка',
+    description: 'Фактическая вычитка часов преподавателей по расписанию (день, неделя, месяц)',
+    icon: 'Clock',
+    roles: ['DISPATCHER', 'ADMIN'],
   },
 
   // Statements & Finance
@@ -147,129 +161,105 @@ export const NAV_ITEMS: NavItemConfig[] = [
     group: 'statements',
     labelKey: 'statements',
     shortLabel: () => 'Ведомости',
-    description: 'Зачётная (ОН 1–5) и экзаменационная ведомости Приказа №130, Сводная ведомость со стипендиями и запросом доступа',
+    description: 'Зачётные, экзаменационные, индивидуальные ведомости и ведомость учёта часов',
     icon: 'FileSpreadsheet',
-    roles: ['TEACHER', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'CURATOR', 'STUDENT', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
+  },
+  {
+    href: '/summary-statements',
+    group: 'statements',
+    labelKey: 'summaryStatements',
+    shortLabel: () => 'Сводные',
+    description: 'Сводные ведомости групп с цветовой индикацией стипендии',
+    icon: 'Table2',
+    roles: ['DIRECTOR', 'ADMIN'],
   },
   {
     href: '/finance',
     group: 'statements',
     labelKey: 'finance',
     shortLabel: () => 'Оплата',
-    description: 'Баланс обучения, поступления, контроль задолженности > 100 000 ₸ и стипендии',
+    description: 'Оплата обучения, поступления и контроль задолженностей',
     icon: 'Wallet',
-    roles: ['STUDENT', 'PARENT', 'REGISTRAR', 'DIRECTOR', 'TEACHER', 'CURATOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
+    requiresCurator: true,
+    requiresPaidStudent: true,
   },
   {
     href: '/academic-debts',
     group: 'statements',
     labelKey: 'academicDebts',
     shortLabel: () => 'Долги',
-    description: 'Реестр академических задолженностей: несданные экзамены, РК1/РК2, недопуски и зачёты',
+    description: 'Реестр академических задолженностей: экзамены, РК1/РК2, недопуски',
     icon: 'AlertTriangle',
-    roles: ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'TEACHER', 'CURATOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/transcript',
     group: 'statements',
     labelKey: 'transcript',
-    description: 'Академический транскрипт, освоенные кредиты и кумулятивный GPA',
+    description: 'Академический транскрипт, кредиты и средний GPA',
     icon: 'Award',
-    roles: ['STUDENT', 'PARENT', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR'],
+    roles: ['REGISTRAR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
   {
     href: '/gpa-calculator',
     group: 'statements',
     labelKey: 'gpaCalculator',
-    description: 'Интерактивный расчёт целевого GPA по кредитам и баллам ТиПО РК',
+    shortLabel: () => 'GPA',
+    description: 'Калькулятор целевого GPA по 100-балльной шкале ТиПО РК',
     icon: 'Calculator',
-    roles: ['STUDENT', 'CURATOR', 'TEACHER', 'REGISTRAR'],
-  },
-  {
-    href: '/reports',
-    group: 'statements',
-    labelKey: 'reports',
-    description: 'Генерация PDF-справок и транскриптов с QR-верификацией (RU/KK/EN)',
-    icon: 'FileCheck',
-    roles: ['REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'STUDENT', 'DIRECTOR', 'ADMIN'],
+    roles: ['STUDENT', 'ADMIN'],
   },
 
-  // Contingent & Admissions
+  // Contingent
   {
     href: '/registrar',
     group: 'contingent',
     labelKey: 'registrar',
-    description: 'База контингента, 1-клик импорт НОБД (UTF-16LE CSV / XLSX), отделения и группы',
+    shortLabel: () => 'Контингент',
+    description: 'База контингента обучающихся, отделения, группы и импорт НОБД',
     icon: 'Users',
-    roles: ['REGISTRAR', 'DIRECTOR', 'ADMIN'],
-  },
-  {
-    href: '/applicants',
-    group: 'contingent',
-    labelKey: 'applicants',
-    description: 'Приёмная комиссия: заявления абитуриентов, экспорт Excel и зачисление в группу',
-    icon: 'UserPlus',
-    roles: ['REGISTRAR', 'DIRECTOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'ADMIN'],
   },
   {
     href: '/orders',
     group: 'contingent',
     labelKey: 'orders',
-    description: 'Атомарные приказы по движению контингента (зачисление, перевод, академ, отчисление)',
+    shortLabel: () => 'Приказы',
+    description: 'Приказы по движению контингента (перевод, академ. отпуск, отчисление)',
     icon: 'ScrollText',
-    roles: ['REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'ADMIN'],
-  },
-  {
-    href: '/curator',
-    group: 'contingent',
-    labelKey: 'curatorPanel',
-    description: 'Мониторинг курируемых и учебных групп, пропуски, контакты родителей и объявления',
-    icon: 'Users',
-    roles: ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'],
+    roles: ['REGISTRAR', 'ADMIN'],
   },
 
-  // Services & Materials
+  // Services & Communications
   {
     href: '/services',
     group: 'services',
     labelKey: 'services',
-    description: 'Центр обслуживания обучающихся: онлайн-заявки на справки и выписки',
+    shortLabel: () => 'Справки',
+    description: 'Справки и выписки (ЦОО): заказ и выдача документов с QR-кодом',
     icon: 'Inbox',
-    roles: ['STUDENT', 'REGISTRAR', 'ADMIN'],
+    roles: ['REGISTRAR', 'STUDENT', 'ADMIN'],
   },
   {
     href: '/mail',
     group: 'services',
     labelKey: 'mail',
-    description: 'Внутренняя почта (входящие, исходящие, черновики) и официальные объявления',
+    shortLabel: () => 'Почта',
+    description: 'Внутренняя почта и объявления колледжа',
     icon: 'Mail',
     roles: ALL_ROLES,
   },
-  {
-    href: '/library',
-    group: 'services',
-    labelKey: 'library',
-    description: 'Электронная библиотека колледжа: учебники, пособия и методички',
-    icon: 'Library',
-    roles: ['STUDENT', 'TEACHER', 'CURATOR', 'DEPT_HEAD', 'REGISTRAR', 'DIRECTOR', 'ADMIN'],
-  },
 
-  // System
+  // System (Admin only)
   {
     href: '/admin',
     group: 'system',
     labelKey: 'admin',
-    description: 'Пользователи, совмещение ролей, настройки порогов (Grade-Lock, долг) и аудит',
+    description: 'Пользователи, системные настройки и журнал аудита',
     icon: 'Settings',
     roles: ['ADMIN'],
-  },
-  {
-    href: '/security',
-    group: 'system',
-    labelKey: 'security',
-    description: 'Быстрый вход по 4-значному PIN и биометрии (Face ID / Touch ID)',
-    icon: 'KeyRound',
-    roles: ALL_ROLES,
   },
 ];
 
@@ -282,8 +272,24 @@ export const NAV_GROUP_ORDER: NavGroupKey[] = [
   'system',
 ];
 
-export function getGroupedNavForRole(role: UserRole, dict: Dictionary, locale: AppLocale) {
-  const allowed = NAV_ITEMS.filter((item) => item.roles.includes(role));
+function isItemVisible(item: NavItemConfig, role: UserRole, ctx: NavVisibilityContext): boolean {
+  if (!item.roles.includes(role)) return false;
+  if (item.requiresCurator && (role === 'TEACHER' || role === 'CURATOR')) {
+    if (ctx.hasCuratedGroups === false) return false;
+  }
+  if (item.requiresPaidStudent && (role === 'STUDENT' || role === 'PARENT')) {
+    if (ctx.isPaidStudent === false) return false;
+  }
+  return true;
+}
+
+export function getGroupedNavForRole(
+  role: UserRole,
+  dict: Dictionary,
+  locale: AppLocale,
+  ctx: NavVisibilityContext = {}
+) {
+  const allowed = NAV_ITEMS.filter((item) => isItemVisible(item, role, ctx));
   return NAV_GROUP_ORDER.map((groupKey) => ({
     key: groupKey,
     title: dict.nav.groups[groupKey],
@@ -295,4 +301,35 @@ export function getGroupedNavForRole(role: UserRole, dict: Dictionary, locale: A
         mobileLabel: i.shortLabel ? i.shortLabel(locale) : dict.nav[i.labelKey],
       })),
   })).filter((g) => g.items.length > 0);
+}
+
+/**
+ * Server-side route permission check: hidden menu items cannot be opened by direct URL either.
+ * `/security` is always allowed (accessible from Profile menu).
+ */
+export function isPathAllowedForRole(
+  pathname: string,
+  role: UserRole,
+  ctx: NavVisibilityContext = {}
+): boolean {
+  const clean = pathname.split('?')[0].replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '/dashboard' || clean === '/security') return true;
+  if (role === 'ADMIN') return true;
+
+  // Globally removed legacy routes
+  if (
+    clean === '/sitemap' ||
+    clean === '/library' ||
+    clean === '/applicants' ||
+    clean === '/curator' ||
+    clean === '/reports'
+  ) {
+    return false;
+  }
+
+  const matched = NAV_ITEMS.find(
+    (item) => clean === item.href || clean.startsWith(`${item.href}/`)
+  );
+  if (!matched) return true;
+  return isItemVisible(matched, role, ctx);
 }

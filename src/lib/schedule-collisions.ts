@@ -81,12 +81,10 @@ export function detectScheduleCollisions(
 }
 
 export const PAIR_TIMES: Record<number, { start: string; end: string }> = {
-  1: { start: '08:00', end: '09:00' },
-  2: { start: '09:10', end: '10:10' },
-  3: { start: '10:20', end: '11:20' },
-  4: { start: '11:30', end: '12:30' },
-  5: { start: '12:40', end: '13:40' },
-  6: { start: '14:00', end: '15:00' },
-  7: { start: '15:10', end: '16:10' },
-  8: { start: '16:20', end: '17:20' },
+  1: { start: '08:30', end: '10:00' },
+  2: { start: '10:10', end: '11:40' },
+  3: { start: '12:10', end: '13:40' },
+  4: { start: '13:50', end: '15:20' },
+  5: { start: '15:30', end: '17:00' },
+  6: { start: '17:10', end: '18:40' },
 };

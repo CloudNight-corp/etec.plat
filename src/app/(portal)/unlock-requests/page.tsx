@@ -5,6 +5,7 @@ import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { cleanSubjectDisplayName, labelGradeType } from '@/lib/labels';
 
 interface UnlockRequestItem {
   id: string;
@@ -143,11 +144,11 @@ export default function UnlockRequestsPage() {
 
                     <p className="text-base font-bold text-slate-900">
                       {r.grade.student.user.fullName} ({r.grade.student.group.name}) —{' '}
-                      {r.grade.stream.subject.nameRu}
+                      {cleanSubjectDisplayName(r.grade.stream.subject.nameRu)}
                     </p>
                     <p className="text-xs text-slate-600">
-                      Преподаватель: <strong>{r.teacher.fullName}</strong> • Неделя {r.grade.weekNumber} ({r.grade.gradeType}) •{' '}
-                      Изменение:{' '}
+                      Преподаватель: <strong>{r.teacher.fullName}</strong> · Неделя{' '}
+                      {r.grade.weekNumber} ({labelGradeType(r.grade.gradeType)}) · Изменение:{' '}
                       <span className="font-bold text-slate-800">
                         {r.oldScore ?? r.oldAttendance} → {r.newScore ?? r.newAttendance}
                       </span>

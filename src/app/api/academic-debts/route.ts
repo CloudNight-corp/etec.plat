@@ -2,6 +2,9 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { getAcademicDebtsReport } from '@/lib/academic-debts';
 import { getCurrentUser } from '@/lib/auth';
+import { cleanSubjectDisplayName } from '@/lib/labels';
+import { groupAcademicDebtsByStudent } from '@/lib/metrics';
+import { prisma } from '@/lib/prisma';
 
 const ALLOWED_ROLES = ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'TEACHER', 'CURATOR', 'ADMIN'];
 
@@ -19,6 +22,33 @@ export async function GET(req: Request) {
   const format = searchParams.get('format') || 'json';
 
   const report = await getAcademicDebtsReport({ groupId, debtType, search });
+
+  // Clean subject display names (strip auto-codes & fix typos)
+  let items = report.items.map((it) => ({
+    ...it,
+    subjectName: cleanSubjectDisplayName(it.subjectName),
+  }));
+
+  let curatedGroups: Array<{ id: string; name: string }> = [];
+  if (user.role === 'TEACHER' || user.role === 'CURATOR') {
+    const [curGroups, taughtStreams] = await Promise.all([
+      prisma.group.findMany({
+        where: { curatorId: user.id },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.stream.findMany({
+        where: { teacherId: user.id },
+        select: { id: true },
+      }),
+    ]);
+    curatedGroups = curGroups;
+    const curatedIds = new Set(curGroups.map((g) => g.id));
+    const taughtStreamIds = new Set(taughtStreams.map((s) => s.id));
+    items = items.filter(
+      (it) => curatedIds.has(it.groupId) || taughtStreamIds.has(it.streamId)
+    );
+  }
 
   if (format === 'xlsx') {
     const wb = new ExcelJS.Workbook();
@@ -57,13 +87,13 @@ export async function GET(req: Request) {
       };
     });
 
-    report.items.forEach((item, idx) => {
+    items.forEach((item, idx) => {
       const row = ws.addRow([
         idx + 1,
         item.studentName,
         item.iin,
         item.groupName,
-        `[${item.subjectCode}] ${item.subjectName}`,
+        item.subjectName,
         item.debtLabel,
         item.score !== null ? `${item.score} / ${item.threshold}` : `— / ${item.threshold}`,
         item.details,
@@ -83,9 +113,9 @@ export async function GET(req: Request) {
       { width: 5 },
       { width: 30 },
       { width: 15 },
-      { width: 12 },
+      { width: 14 },
       { width: 34 },
-      { width: 26 },
+      { width: 24 },
       { width: 14 },
       { width: 30 },
       { width: 26 },
@@ -104,5 +134,28 @@ export async function GET(req: Request) {
     });
   }
 
-  return NextResponse.json(report);
+  const groupedStudents = groupAcademicDebtsByStudent(items);
+
+  return NextResponse.json({
+    role: user.role,
+    canCreateIndividual: ['DEPT_HEAD', 'ADMIN'].includes(user.role),
+    curatedGroups,
+    items,
+    groupedStudents,
+    stats: {
+      totalDebtItems: items.length,
+      uniqueStudentsCount: groupedStudents.length,
+      failedExamsCount: items.filter(
+        (i) => i.debtType === 'FAILED_EXAM' || i.debtType === 'MISSING_EXAM'
+      ).length,
+      failedMidtermsCount: items.filter(
+        (i) =>
+          i.debtType === 'FAILED_PK1' ||
+          i.debtType === 'FAILED_PK2' ||
+          i.debtType === 'NOT_ADMITTED'
+      ).length,
+      failedCreditsCount: items.filter((i) => i.debtType === 'FAILED_CREDIT').length,
+    },
+    groups: report.groups,
+  });
 }

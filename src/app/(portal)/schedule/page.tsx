@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   CalendarDays,
-  CheckCircle2,
   Clock,
   MapPin,
   Pencil,
@@ -12,9 +11,12 @@ import {
   Search,
   Trash2,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
+import { CourseGroupPicker } from '@/components/course-group-picker';
 import { TimeSlotsEditor } from '@/components/time-slots-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,8 +28,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { DEFAULT_TIME_SLOTS, type LessonTimeSlot } from '@/lib/time-slots';
-import { getCurrentWeekParity } from '@/lib/utils';
+import { CLASS_TYPE_RU, cleanSubjectDisplayName } from '@/lib/labels';
+import {
+  DEFAULT_TIME_SLOTS,
+  type DayBellOverride,
+  type LessonTimeSlot,
+} from '@/lib/time-slots';
 
 interface ScheduleCardItem {
   id: string;
@@ -38,8 +44,8 @@ interface ScheduleCardItem {
   room: string;
   building: string;
   classType: string;
-  weekType: 'ALL' | 'NUMERATOR' | 'DENOMINATOR';
   status: 'DRAFT' | 'APPROVED';
+  overlaps?: string[];
   substitutionDate: string | null;
   substitutionNote: string | null;
   substituteTeacher: { id: string; fullName: string } | null;
@@ -57,7 +63,7 @@ interface StreamOption {
   id: string;
   code: string;
   subject: { nameRu: string };
-  group: { name: string };
+  group: { id: string; name: string };
   teacher: { fullName: string };
 }
 
@@ -70,18 +76,11 @@ const DAYS = [
   { num: 6, label: 'Суббота' },
 ];
 
-const CLASS_TYPE_LABEL: Record<string, string> = {
-  LECTURE: 'Лекция',
-  LAB: 'ЛПЗ',
-  PRACTICE: 'Практика',
-  SROP: 'СРОП',
-};
-
 function StreamSearchPicker({
   streams,
   value,
   onChange,
-  placeholder = 'Поиск урока по группе, предмету, преподавателю...',
+  placeholder = 'Поиск урока по группе, дисциплине или преподавателю...',
   className = '',
 }: {
   streams: StreamOption[];
@@ -101,14 +100,15 @@ function StreamSearchPicker({
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return streams;
-    return streams.filter(
-      (s) =>
-        s.group.name.toLowerCase().includes(q) ||
-        s.subject.nameRu.toLowerCase().includes(q) ||
-        s.teacher.fullName.toLowerCase().includes(q) ||
-        s.code.toLowerCase().includes(q)
-    );
+    if (!q) return streams.slice(0, 60);
+    return streams
+      .filter(
+        (s) =>
+          s.group.name.toLowerCase().includes(q) ||
+          s.subject.nameRu.toLowerCase().includes(q) ||
+          s.teacher.fullName.toLowerCase().includes(q)
+      )
+      .slice(0, 60);
   }, [streams, query]);
 
   React.useEffect(() => {
@@ -122,7 +122,7 @@ function StreamSearchPicker({
   }, []);
 
   const displayLabel = selected
-    ? `${selected.group.name} • ${selected.subject.nameRu} (${selected.teacher.fullName}) [${selected.code}]`
+    ? `${selected.group.name} · ${cleanSubjectDisplayName(selected.subject.nameRu)} (${selected.teacher.fullName})`
     : '';
 
   return (
@@ -141,14 +141,13 @@ function StreamSearchPicker({
             if (!open) setOpen(true);
           }}
           placeholder={placeholder}
-          className="h-10 w-full rounded-xl border border-input bg-white pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-etec-500/30 focus:border-etec-400"
+          className="h-10 w-full rounded-lg border border-input bg-white pl-9 pr-8 text-sm text-[#182840] placeholder:text-slate-400 focus:outline-none focus:border-[#182840]/40"
         />
         {open && query && (
           <button
             type="button"
             onClick={() => setQuery('')}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-            aria-label="Очистить поиск"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -156,41 +155,31 @@ function StreamSearchPicker({
       </div>
 
       {open && (
-        <div className="absolute left-0 right-0 top-11 z-40 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
+        <div className="absolute left-0 right-0 top-11 z-40 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
           {filtered.length === 0 ? (
             <p className="p-3 text-xs text-slate-500 text-center">
-              Подходящих уроков / потоков не найдено
+              Подходящих уроков не найдено
             </p>
           ) : (
-            filtered.map((st) => {
-              const isSelected = st.id === value;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => {
-                    onChange(st.id);
-                    setOpen(false);
-                    setQuery('');
-                  }}
-                  className={`w-full text-left px-3 py-2.5 text-xs transition hover:bg-etec-50/70 ${
-                    isSelected ? 'bg-etec-50/90' : 'bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900">
-                      {st.group.name} • {st.subject.nameRu}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                      {st.code}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Преподаватель: {st.teacher.fullName}
-                  </p>
-                </button>
-              );
-            })
+            filtered.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => {
+                  onChange(st.id);
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className={`w-full text-left px-3 py-2 text-xs transition hover:bg-[#F3F5F8] ${
+                  st.id === value ? 'bg-[#FDF2EA]' : 'bg-white'
+                }`}
+              >
+                <p className="font-bold text-[#182840]">
+                  {st.group.name} · {cleanSubjectDisplayName(st.subject.nameRu)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">{st.teacher.fullName}</p>
+              </button>
+            ))
           )}
         </div>
       )}
@@ -199,27 +188,35 @@ function StreamSearchPicker({
 }
 
 export default function SchedulePage() {
+  const searchParams = useSearchParams();
+  const initialGroup = searchParams.get('groupId') || '';
+  const initialView = searchParams.get('view') === 'exams' ? 'EXAMS' : 'CLASSES';
+
   const [role, setRole] = React.useState('');
+  const [canManage, setCanManage] = React.useState(false);
+  const [canEditBell, setCanEditBell] = React.useState(false);
   const [schedules, setSchedules] = React.useState<ScheduleCardItem[]>([]);
-  const [groups, setGroups] = React.useState<Array<{ id: string; name: string }>>([]);
+  const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
+  const [curatedGroups, setCuratedGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
   const [streams, setStreams] = React.useState<StreamOption[]>([]);
   const [teachers, setTeachers] = React.useState<Array<{ id: string; fullName: string }>>([]);
   const [timeSlots, setTimeSlots] = React.useState<LessonTimeSlot[]>(DEFAULT_TIME_SLOTS);
+  const [dayOverrides, setDayOverrides] = React.useState<DayBellOverride[]>([]);
   const [timeSlotsModalOpen, setTimeSlotsModalOpen] = React.useState(false);
-  const [groupId, setGroupId] = React.useState('');
+
+  const [groupId, setGroupId] = React.useState(initialGroup);
   const [gridSearch, setGridSearch] = React.useState('');
-  const [parityFilter, setParityFilter] = React.useState<'ALL' | 'NUMERATOR' | 'DENOMINATOR'>('ALL');
+  const [overlapWarning, setOverlapWarning] = React.useState('');
   const [error, setError] = React.useState('');
   const [notice, setNotice] = React.useState('');
 
-  // Builder form
+  // Builder form (Dispatcher)
   const [streamId, setStreamId] = React.useState('');
   const [dayOfWeek, setDayOfWeek] = React.useState(1);
   const [pairNumber, setPairNumber] = React.useState(1);
   const [building, setBuilding] = React.useState('Главный корпус');
-  const [room, setRoom] = React.useState('305');
+  const [room, setRoom] = React.useState('305-IT');
   const [classType, setClassType] = React.useState('LECTURE');
-  const [weekType, setWeekType] = React.useState('ALL');
 
   // Edit lesson modal
   const [editTarget, setEditTarget] = React.useState<ScheduleCardItem | null>(null);
@@ -229,8 +226,8 @@ export default function SchedulePage() {
   const [editBuilding, setEditBuilding] = React.useState('');
   const [editRoom, setEditRoom] = React.useState('');
   const [editClassType, setEditClassType] = React.useState('LECTURE');
-  const [editWeekType, setEditWeekType] = React.useState('ALL');
   const [editClearSub, setEditClearSub] = React.useState(false);
+  const [editOverlapWarning, setEditOverlapWarning] = React.useState('');
   const [editError, setEditError] = React.useState('');
   const [editSaving, setEditSaving] = React.useState(false);
 
@@ -241,7 +238,7 @@ export default function SchedulePage() {
   const [subNote, setSubNote] = React.useState('');
 
   // Exam schedule state
-  const [viewMode, setViewMode] = React.useState<'CLASSES' | 'EXAMS'>('CLASSES');
+  const [viewMode, setViewMode] = React.useState<'CLASSES' | 'EXAMS'>(initialView);
   const [exams, setExams] = React.useState<
     Array<{
       id: string;
@@ -261,15 +258,13 @@ export default function SchedulePage() {
   const [exStart, setExStart] = React.useState('09:00');
   const [exEnd, setExEnd] = React.useState('11:00');
   const [exBuilding, setExBuilding] = React.useState('Главный корпус');
-  const [exRoom, setExRoom] = React.useState('305');
+  const [exRoom, setExRoom] = React.useState('305-IT');
   const [exExaminerId, setExExaminerId] = React.useState('');
   const [exType, setExType] = React.useState('Экзамен');
 
-  const currentParity = getCurrentWeekParity();
-
   const load = React.useCallback(async () => {
     const [meRes, schRes, exRes] = await Promise.all([
-      fetch('/api/auth/me'),
+      fetch('/api/auth/me', { cache: 'no-store' }),
       fetch(`/api/schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
       fetch(`/api/exam-schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
     ]);
@@ -281,11 +276,15 @@ export default function SchedulePage() {
       const data = await schRes.json();
       setSchedules(data.schedules || []);
       setGroups(data.groups || []);
+      setCuratedGroups(data.curatedGroups || []);
       setStreams(data.streams || []);
       setTeachers(data.teachers || []);
+      setCanManage(Boolean(data.canManage));
+      setCanEditBell(Boolean(data.canEditBellSchedule));
       if (Array.isArray(data.timeSlots) && data.timeSlots.length > 0) {
         setTimeSlots(data.timeSlots);
       }
+      setDayOverrides(data.dayOverrides || []);
       if (!streamId && data.streams?.[0]) setStreamId(data.streams[0].id);
       if (!exStreamId && data.streams?.[0]) setExStreamId(data.streams[0].id);
       if (!subTeacherId && data.teachers?.[0]) setSubTeacherId(data.teachers[0].id);
@@ -301,9 +300,12 @@ export default function SchedulePage() {
     void load();
   }, [load]);
 
-  const canManage = ['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
-  const canEditTimeSlots = ['REGISTRAR', 'ADMIN'].includes(role);
-  const canApprove = ['DEPT_HEAD', 'ADMIN'].includes(role);
+  // Filter constructor streams by selected group if a group is selected
+  const builderStreams = React.useMemo(() => {
+    if (!groupId) return streams;
+    const byG = streams.filter((s) => s.group.id === groupId);
+    return byG.length > 0 ? byG : streams;
+  }, [streams, groupId]);
 
   function openEditModal(item: ScheduleCardItem) {
     setEditTarget(item);
@@ -313,16 +315,50 @@ export default function SchedulePage() {
     setEditBuilding(item.building);
     setEditRoom(item.room);
     setEditClassType(item.classType);
-    setEditWeekType(item.weekType);
     setEditClearSub(false);
     setEditError('');
+    setEditOverlapWarning('');
   }
 
-  async function saveEditSlot(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitCreateSlot(allowOverlap = false) {
+    setError('');
+    setOverlapWarning('');
+    setNotice('');
+    const res = await fetch('/api/schedules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        streamId,
+        dayOfWeek,
+        pairNumber,
+        building,
+        room,
+        classType,
+        allowOverlap,
+      }),
+    });
+    const j = await res.json();
+    if (res.status === 409 && j.canForceOverlap) {
+      setOverlapWarning(j.error || 'Обнаружена накладка по аудитории, преподавателю или группе.');
+      return;
+    }
+    if (!res.ok) {
+      setError(j.error || 'Не удалось добавить занятие');
+      return;
+    }
+    setNotice(
+      j.hasOverlap
+        ? 'Занятие добавлено с отметкой «Накладка» и передано в блок проверки.'
+        : 'Занятие добавлено в расписание.'
+    );
+    await load();
+  }
+
+  async function submitEditSlot(allowOverlap = false) {
     if (!editTarget) return;
     setEditSaving(true);
     setEditError('');
+    setEditOverlapWarning('');
     setNotice('');
     try {
       const res = await fetch('/api/schedules', {
@@ -337,17 +373,21 @@ export default function SchedulePage() {
           building: editBuilding,
           room: editRoom,
           classType: editClassType,
-          weekType: editWeekType,
           clearSubstitution: editClearSub,
+          allowOverlap,
         }),
       });
       const j = await res.json();
+      if (res.status === 409 && j.canForceOverlap) {
+        setEditOverlapWarning(j.error || 'Обнаружена накладка.');
+        return;
+      }
       if (!res.ok) {
         setEditError(j.error || 'Не удалось сохранить изменения');
         return;
       }
       setEditTarget(null);
-      setNotice('Занятие в расписании успешно обновлено без коллизий.');
+      setNotice('Занятие обновлено.');
       await load();
     } finally {
       setEditSaving(false);
@@ -377,7 +417,7 @@ export default function SchedulePage() {
       setError(j.error || 'Не удалось назначить экзамен');
       return;
     }
-    setNotice('Экзамен добавлен в расписание сессии без коллизий.');
+    setNotice('Экзамен добавлен в расписание сессии.');
     await load();
   }
 
@@ -386,42 +426,8 @@ export default function SchedulePage() {
     await load();
   }
 
-  async function createSlot(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    setNotice('');
-    const res = await fetch('/api/schedules', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        streamId,
-        dayOfWeek,
-        pairNumber,
-        building,
-        room,
-        classType,
-        weekType,
-      }),
-    });
-    const j = await res.json();
-    if (!res.ok) {
-      setError(j.error || 'Не удалось добавить занятие');
-      return;
-    }
-    setNotice('Занятие добавлено в расписание без коллизий.');
-    await load();
-  }
-
-  async function approveSlot(scheduleId: string) {
-    await fetch('/api/schedules', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'APPROVE', scheduleId }),
-    });
-    await load();
-  }
-
   async function deleteSlot(id: string) {
+    if (!window.confirm('Удалить занятие из расписания?')) return;
     await fetch(`/api/schedules?id=${id}`, { method: 'DELETE' });
     await load();
   }
@@ -441,14 +447,11 @@ export default function SchedulePage() {
       }),
     });
     setSubTarget(null);
-    setNotice('Замена преподавателя оформлена и уведомление отправлено.');
+    setNotice('Замена преподавателя оформлена (на вычитку и часы не влияет).');
     await load();
   }
 
   const visibleSchedules = schedules.filter((s) => {
-    const parityOk =
-      parityFilter === 'ALL' || s.weekType === 'ALL' || s.weekType === parityFilter;
-    if (!parityOk) return false;
     if (!gridSearch.trim()) return true;
     const q = gridSearch.trim().toLowerCase();
     return (
@@ -456,135 +459,148 @@ export default function SchedulePage() {
       s.stream.group.name.toLowerCase().includes(q) ||
       s.stream.teacher.fullName.toLowerCase().includes(q) ||
       (s.substituteTeacher?.fullName.toLowerCase().includes(q) ?? false) ||
-      s.room.toLowerCase().includes(q) ||
-      s.building.toLowerCase().includes(q) ||
-      s.stream.code.toLowerCase().includes(q)
+      s.room.toLowerCase().includes(q)
     );
   });
 
-  // Check if any exam is within the next 14 days
-  const upcomingExamsSoon = exams.filter((ex) => {
-    const t = new Date(ex.examDate).getTime();
-    const now = Date.now();
-    return t >= now - 24 * 3600 * 1000 && t <= now + 14 * 24 * 3600 * 1000;
-  }).length;
+  const showGroupCoursePicker = ['DIRECTOR', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-            <CalendarDays className="h-6 w-6 text-etec-600" />
+          <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
+            <CalendarDays className="h-6 w-6 text-[#EA580C]" />
             Расписание занятий
           </h1>
-          <p className="text-xs text-slate-600 mt-0.5">
-            Текущая неделя:{' '}
-            <strong className="text-etec-700">
-              {currentParity === 'NUMERATOR'
-                ? 'Числитель (нечетная)'
-                : 'Знаменатель (четная)'}
-            </strong>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Стандартная пара — 90 минут · Единая сетка занятий для преподавателей, групп и студентов
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
             <button
               type="button"
               onClick={() => setViewMode('CLASSES')}
-              className={`rounded-lg px-3 py-1 text-xs font-bold ${
-                viewMode === 'CLASSES' ? 'bg-etec-600 text-white' : 'text-slate-600'
+              className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                viewMode === 'CLASSES' ? 'bg-[#182840] text-white' : 'text-slate-600'
               }`}
             >
-              Расписание занятий
+              Занятия ({visibleSchedules.length})
             </button>
             <button
               type="button"
               onClick={() => setViewMode('EXAMS')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold ${
-                viewMode === 'EXAMS' ? 'bg-etec-600 text-white' : 'text-slate-600'
+              className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                viewMode === 'EXAMS' ? 'bg-[#182840] text-white' : 'text-slate-600'
               }`}
             >
               Расписание экзаменов ({exams.length})
-              {upcomingExamsSoon > 0 && (
-                <span
-                  title="Экзаменационная сессия в ближайшие 14 дней"
-                  className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${
-                    viewMode === 'EXAMS'
-                      ? 'bg-white text-etec-700'
-                      : 'bg-red-500/15 text-red-600 ring-1 ring-red-400/50'
-                  }`}
-                >
-                  !
-                </span>
-              )}
             </button>
           </div>
 
-          {canEditTimeSlots && (
+          {canEditBell && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setTimeSlotsModalOpen(true)}
-              className="h-10 rounded-xl border-slate-200 bg-white text-xs font-semibold text-[#182840]"
+              className="h-9 rounded-lg border-slate-200 bg-white text-xs font-semibold text-[#182840]"
             >
-              <Clock className="h-3.5 w-3.5 text-[#D95B16]" />
-              Настроить время занятий
+              <Clock className="h-3.5 w-3.5 text-[#EA580C]" />
+              Сетка звонков
             </Button>
           )}
-
-          {!['STUDENT', 'PARENT'].includes(role) && groups.length > 0 && (
-            <select
-              value={groupId}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold"
-            >
-              <option value="">Все / Мои группы</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  Группа {g.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <div className="inline-flex rounded-xl border border-etec-200 bg-etec-50 p-1">
-            {(
-              [
-                { val: 'ALL', label: 'Вся неделя' },
-                { val: 'NUMERATOR', label: 'Числитель' },
-                { val: 'DENOMINATOR', label: 'Знаменатель' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.val}
-                type="button"
-                onClick={() => setParityFilter(opt.val)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-                  parityFilter === opt.val
-                    ? 'bg-etec-600 text-white'
-                    : 'text-slate-600'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
+      {/* Special shortened day overrides banner if any exist */}
+      {dayOverrides.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center gap-2">
+          <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+          <span className="font-semibold">Особая сетка звонков:</span>
+          {dayOverrides.slice(0, 3).map((ovr) => (
+            <span key={ovr.date} className="rounded bg-white px-2 py-0.5 border border-amber-200">
+              {new Date(`${ovr.date}T00:00:00`).toLocaleDateString('ru-RU')} — {ovr.label}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Teacher Curator Quick-Switch (TZ 5.5: Curated groups inside Schedule) */}
+      {role === 'TEACHER' && curatedGroups.length > 0 && (
+        <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold text-[#182840] inline-flex items-center gap-1.5 mr-1">
+            <Users className="h-3.5 w-3.5 text-[#EA580C]" />
+            Мои кураторские группы:
+          </span>
+          <button
+            type="button"
+            onClick={() => setGroupId('')}
+            className={`rounded-md border px-2.5 py-1 font-semibold transition ${
+              groupId === ''
+                ? 'border-[#182840] bg-[#182840] text-white'
+                : 'border-slate-200 bg-[#F7F9FC] text-[#182840]'
+            }`}
+          >
+            Моё индивидуальное расписание
+          </button>
+          {curatedGroups.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setGroupId(g.id)}
+              className={`rounded-md border px-2.5 py-1 font-semibold transition ${
+                groupId === g.id
+                  ? 'border-[#EA580C] bg-[#FDF2EA] text-[#C25314]'
+                  : 'border-slate-200 bg-[#F7F9FC] text-[#182840] hover:border-slate-300'
+              }`}
+            >
+              Группа {g.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Course-grouped Group Picker for Director, Dept Head, Dispatcher (TZ 2.3 & 5.1/5.3/5.4) */}
+      {showGroupCoursePicker && groups.length > 0 && (
+        <CourseGroupPicker
+          groups={groups}
+          value={groupId}
+          onChange={setGroupId}
+          allowAll
+          allLabel="Все группы колледжа"
+        />
+      )}
+
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">
-          <AlertTriangle className="h-5 w-5 shrink-0" />
-          <div>
-            <p className="font-bold">Обнаружена коллизия расписания!</p>
-            <p className="text-xs mt-0.5">{error}</p>
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs font-semibold text-red-700">
+          {error}
+        </div>
+      )}
+      {overlapWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4.5 w-4.5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Обнаружена накладка расписания</p>
+              <p className="mt-0.5">{overlapWarning}</p>
+            </div>
           </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="border-amber-400 bg-white text-amber-900 hover:bg-amber-100"
+            onClick={() => void submitCreateSlot(true)}
+          >
+            Сохранить с отметкой «Накладка»
+          </Button>
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
           {notice}
         </div>
       )}
@@ -592,26 +608,31 @@ export default function SchedulePage() {
       {viewMode === 'CLASSES' && (
         <>
           {canManage && (
-            <Card className="border-etec-200">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">
-                  Конструктор расписания (поиск урока и автоматическая проверка накладок)
+            <Card className="border-slate-200">
+              <CardHeader className="pb-3 border-b border-slate-100">
+                <CardTitle className="text-base text-[#182840]">
+                  Конструктор расписания (диспетчер)
                 </CardTitle>
               </CardHeader>
-              <CardContent>
-                <form onSubmit={createSlot} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <CardContent className="pt-4">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submitCreateSlot(false);
+                  }}
+                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                >
                   <StreamSearchPicker
-                    streams={streams}
+                    streams={builderStreams}
                     value={streamId}
                     onChange={setStreamId}
-                    placeholder="Начните вводить группу, дисциплину или преподавателя..."
                     className="sm:col-span-2"
                   />
 
                   <select
                     value={dayOfWeek}
                     onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     {DAYS.map((d) => (
                       <option key={d.num} value={d.num}>
@@ -623,11 +644,11 @@ export default function SchedulePage() {
                   <select
                     value={pairNumber}
                     onChange={(e) => setPairNumber(Number(e.target.value))}
-                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     {timeSlots.map((ts) => (
                       <option key={ts.slot} value={ts.slot}>
-                        {ts.start}–{ts.end}
+                        {ts.slot} пара ({ts.start}–{ts.end})
                       </option>
                     ))}
                   </select>
@@ -648,7 +669,7 @@ export default function SchedulePage() {
                   <select
                     value={classType}
                     onChange={(e) => setClassType(e.target.value)}
-                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     <option value="LECTURE">Лекция</option>
                     <option value="LAB">ЛПЗ</option>
@@ -656,44 +677,32 @@ export default function SchedulePage() {
                     <option value="SROP">СРОП</option>
                   </select>
 
-                  <select
-                    value={weekType}
-                    onChange={(e) => setWeekType(e.target.value)}
-                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
-                  >
-                    <option value="ALL">Каждую неделю</option>
-                    <option value="NUMERATOR">Числитель</option>
-                    <option value="DENOMINATOR">Знаменатель</option>
-                  </select>
-
-                  <Button type="submit" className="sm:col-span-2 lg:col-span-4 w-fit">
+                  <Button type="submit" className="w-full">
                     <Plus className="h-4 w-4" />
-                    Добавить занятие в сетку
+                    Добавить в сетку
                   </Button>
                 </form>
               </CardContent>
             </Card>
           )}
 
-          {/* Quick Search Across Grid */}
           <div className="relative max-w-md">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <Input
               value={gridSearch}
               onChange={(e) => setGridSearch(e.target.value)}
-              placeholder="Фильтр по сетке: предмет, группа, преподаватель, ауд..."
+              placeholder="Поиск по сетке: предмет, группа, преподаватель, ауд..."
               className="pl-9 bg-white"
             />
           </div>
 
-          {/* Weekly Grid of Class Cards */}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {DAYS.map((day) => {
               const dayItems = visibleSchedules.filter((s) => s.dayOfWeek === day.num);
               return (
-                <Card key={day.num} className="border-slate-200 flex flex-col">
-                  <CardHeader className="bg-etec-50/70 py-3 border-b border-etec-100">
-                    <CardTitle className="text-base flex items-center justify-between">
+                <Card key={day.num} className="border-slate-200 flex flex-col overflow-hidden">
+                  <CardHeader className="bg-[#F7F9FC] py-3 border-b border-slate-200/80">
+                    <CardTitle className="text-sm font-bold text-[#182840] flex items-center justify-between">
                       <span>{day.label}</span>
                       <Badge variant="outline">{dayItems.length}</Badge>
                     </CardTitle>
@@ -705,48 +714,49 @@ export default function SchedulePage() {
                       dayItems.map((s) => (
                         <div
                           key={s.id}
-                          className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 shadow-xs"
+                          className={`rounded-lg border p-3 space-y-1.5 ${
+                            s.overlaps && s.overlaps.length > 0
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-slate-200 bg-white'
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-extrabold text-etec-700 tabular-nums">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-extrabold text-[#182840] tabular-nums">
                               {s.startTime}–{s.endTime}
                             </span>
                             <div className="flex items-center gap-1">
-                              <Badge variant="outline" className="text-[10px]">
-                                {s.weekType === 'ALL'
-                                  ? 'Еженед.'
-                                  : s.weekType === 'NUMERATOR'
-                                  ? 'Числ.'
-                                  : 'Знам.'}
-                              </Badge>
-                              <Badge
-                                variant={s.status === 'APPROVED' ? 'success' : 'warning'}
-                                className="text-[10px]"
-                              >
-                                {s.status === 'APPROVED' ? 'Утв.' : 'Проект'}
+                              {s.overlaps && s.overlaps.length > 0 && (
+                                <Badge
+                                  variant="warning"
+                                  className="text-[10px]"
+                                  title={s.overlaps.join('; ')}
+                                >
+                                  Накладка
+                                </Badge>
+                              )}
+                              <Badge variant="secondary" className="text-[10px]">
+                                {CLASS_TYPE_RU[s.classType] || s.classType}
                               </Badge>
                             </div>
                           </div>
 
-                          <p className="text-sm font-bold text-slate-900 leading-snug">
-                            {s.stream.subject.nameRu}
+                          <p className="text-sm font-bold text-[#182840] leading-snug">
+                            {cleanSubjectDisplayName(s.stream.subject.nameRu)}
                           </p>
 
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-                            <Badge variant="secondary" className="text-[10px]">
-                              {CLASS_TYPE_LABEL[s.classType] || s.classType}
-                            </Badge>
-                            <span className="font-semibold">{s.stream.code}</span>
-                          </div>
+                          <p className="text-xs font-semibold text-slate-700">
+                            Группа {s.stream.group.name}
+                            {s.stream.subgroup > 0 ? ` · Подгр. ${s.stream.subgroup}` : ''}
+                          </p>
 
-                          <p className="text-xs text-slate-700 flex items-center gap-1">
-                            <UserCheck className="h-3.5 w-3.5 text-etec-600 shrink-0" />
+                          <p className="text-xs text-slate-600 flex items-center gap-1">
+                            <UserCheck className="h-3.5 w-3.5 text-[#EA580C] shrink-0" />
                             {s.substituteTeacher ? (
                               <span>
                                 <span className="line-through text-slate-400 mr-1">
                                   {s.stream.teacher.fullName}
                                 </span>
-                                <strong className="text-amber-700">
+                                <strong className="text-amber-800">
                                   Замена: {s.substituteTeacher.fullName}
                                 </strong>
                               </span>
@@ -762,17 +772,6 @@ export default function SchedulePage() {
 
                           {canManage && (
                             <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-                              {canApprove && s.status === 'DRAFT' && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 px-2 text-xs text-emerald-700"
-                                  onClick={() => void approveSlot(s.id)}
-                                >
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  Утвердить
-                                </Button>
-                              )}
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -817,21 +816,15 @@ export default function SchedulePage() {
         <div className="space-y-4">
           {canManage && (
             <Card className="border-slate-200">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">
-                  Назначить экзамен / зачёт в расписание сессии (поиск и проверка коллизий)
-                </CardTitle>
+              <CardHeader className="pb-3 border-b border-slate-100">
+                <CardTitle className="text-base">Назначить экзамен в расписание сессии</CardTitle>
               </CardHeader>
-              <CardContent>
-                <form
-                  onSubmit={createExamSlot}
-                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
-                >
+              <CardContent className="pt-4">
+                <form onSubmit={createExamSlot} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <StreamSearchPicker
-                    streams={streams}
+                    streams={builderStreams}
                     value={exStreamId}
                     onChange={setExStreamId}
-                    placeholder="Поиск группы или дисциплины..."
                     className="sm:col-span-2"
                   />
                   <Input
@@ -840,24 +833,10 @@ export default function SchedulePage() {
                     onChange={(e) => setExDate(e.target.value)}
                     required
                   />
-                  <div className="flex gap-2">
-                    <Input
-                      type="time"
-                      value={exStart}
-                      onChange={(e) => setExStart(e.target.value)}
-                      required
-                    />
-                    <Input
-                      type="time"
-                      value={exEnd}
-                      onChange={(e) => setExEnd(e.target.value)}
-                      required
-                    />
-                  </div>
                   <select
                     value={exExaminerId}
                     onChange={(e) => setExExaminerId(e.target.value)}
-                    className="h-10 rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     {teachers.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -865,26 +844,18 @@ export default function SchedulePage() {
                       </option>
                     ))}
                   </select>
-                  <Input
-                    value={exBuilding}
-                    onChange={(e) => setExBuilding(e.target.value)}
-                    placeholder="Корпус"
-                    required
-                  />
-                  <Input
-                    value={exRoom}
-                    onChange={(e) => setExRoom(e.target.value)}
-                    placeholder="Аудитория"
-                    required
-                  />
+                  <Input type="time" value={exStart} onChange={(e) => setExStart(e.target.value)} required />
+                  <Input type="time" value={exEnd} onChange={(e) => setExEnd(e.target.value)} required />
+                  <Input value={exBuilding} onChange={(e) => setExBuilding(e.target.value)} placeholder="Корпус" required />
+                  <Input value={exRoom} onChange={(e) => setExRoom(e.target.value)} placeholder="Аудитория" required />
                   <Input
                     value={exType}
                     onChange={(e) => setExType(e.target.value)}
-                    placeholder="Тип (Экзамен / Зачёт)"
-                    required
+                    placeholder="Форма (Экзамен / Зачёт)"
+                    className="sm:col-span-2"
                   />
-                  <Button type="submit" className="sm:col-span-2 lg:col-span-4 w-fit">
-                    <Plus className="h-4 w-4 mr-1" />
+                  <Button type="submit" className="sm:col-span-2">
+                    <Plus className="h-4 w-4" />
                     Добавить экзамен
                   </Button>
                 </form>
@@ -893,113 +864,97 @@ export default function SchedulePage() {
           )}
 
           <Card className="border-slate-200 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 border-b text-xs text-slate-600">
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-[#F7F9FC] border-b text-xs text-slate-500">
                   <tr>
                     <th className="p-3 text-left">Дата и время</th>
-                    <th className="p-3 text-left">Группа и дисциплина</th>
+                    <th className="p-3 text-left">Группа</th>
+                    <th className="p-3 text-left">Дисциплина</th>
                     <th className="p-3 text-left">Экзаменатор</th>
                     <th className="p-3 text-left">Аудитория</th>
-                    <th className="p-3 text-left">Формат</th>
-                    {canManage && <th className="p-3 text-center">Действие</th>}
+                    {canManage && <th className="p-3 text-right" />}
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y divide-slate-100">
                   {exams.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-6 text-center text-slate-500 text-xs">
+                      <td colSpan={6} className="p-8 text-center text-xs text-slate-400">
                         Экзамены пока не назначены.
                       </td>
                     </tr>
                   ) : (
-                    exams.map((ex) => {
-                      const exTime = new Date(ex.examDate).getTime();
-                      const isSoon =
-                        exTime >= Date.now() - 24 * 3600 * 1000 &&
-                        exTime <= Date.now() + 14 * 24 * 3600 * 1000;
-                      return (
-                        <tr key={ex.id}>
-                          <td className="p-3">
-                            <div className="flex items-center gap-1.5">
-                              {isSoon && (
-                                <span
-                                  title="Скоро экзамен"
-                                  className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-red-500/15 text-red-600 ring-1 ring-red-400/50 text-[10px] font-black"
-                                >
-                                  !
-                                </span>
-                              )}
-                              <p className="font-bold text-slate-900">
-                                {new Date(ex.examDate).toLocaleDateString('ru-RU')}
-                              </p>
-                            </div>
-                            <p className="text-xs text-etec-700 font-semibold">
-                              {ex.startTime} – {ex.endTime}
-                            </p>
+                    exams.map((ex) => (
+                      <tr key={ex.id} className="hover:bg-slate-50">
+                        <td className="p-3 font-bold text-[#182840] whitespace-nowrap tabular-nums">
+                          {new Date(ex.examDate).toLocaleDateString('ru-RU')} · {ex.startTime}–{ex.endTime}
+                        </td>
+                        <td className="p-3 font-semibold whitespace-nowrap">{ex.stream.group.name}</td>
+                        <td className="p-3">{cleanSubjectDisplayName(ex.stream.subject.nameRu)}</td>
+                        <td className="p-3 text-slate-600">{ex.examiner.fullName}</td>
+                        <td className="p-3 text-slate-500 whitespace-nowrap">
+                          {ex.building}, ауд. {ex.room}
+                        </td>
+                        {canManage && (
+                          <td className="p-3 text-right">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-red-600"
+                              onClick={() => void deleteExamSlot(ex.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
                           </td>
-                          <td className="p-3">
-                            <Badge variant="outline" className="mb-1">
-                              {ex.stream.group.name}
-                            </Badge>
-                            <p className="font-semibold text-slate-900">
-                              {ex.stream.subject.nameRu}
-                            </p>
-                          </td>
-                          <td className="p-3 text-xs text-slate-700">{ex.examiner.fullName}</td>
-                          <td className="p-3 text-xs text-slate-700">
-                            {ex.building}, ауд. {ex.room}
-                          </td>
-                          <td className="p-3 text-xs">
-                            <Badge variant="secondary">{ex.examType}</Badge>
-                            {ex.notes && (
-                              <p className="text-[11px] text-slate-500 mt-1">{ex.notes}</p>
-                            )}
-                          </td>
-                          {canManage && (
-                            <td className="p-3 text-center">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => deleteExamSlot(ex.id)}
-                              >
-                                <Trash2 className="h-4 w-4 text-red-600" />
-                              </Button>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })
+                        )}
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
-            </div>
+            </CardContent>
           </Card>
         </div>
       )}
 
-      {/* Edit Schedule Slot Dialog */}
+      {/* Edit Lesson Dialog */}
       <Dialog open={Boolean(editTarget)} onOpenChange={(o) => !o && setEditTarget(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Pencil className="h-4 w-4 text-etec-600" />
-              Редактировать занятие в расписании
+              <Pencil className="h-4 w-4 text-[#EA580C]" />
+              Редактировать занятие
             </DialogTitle>
           </DialogHeader>
           {editTarget && (
-            <form onSubmit={saveEditSlot} className="space-y-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitEditSlot(false);
+              }}
+              className="space-y-3"
+            >
               {editError && (
-                <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{editError}</span>
+                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+                  {editError}
+                </div>
+              )}
+              {editOverlapWarning && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <p className="font-bold">Накладка: {editOverlapWarning}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void submitEditSlot(true)}
+                  >
+                    Подтвердить сохранение с накладкой
+                  </Button>
                 </div>
               )}
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">
-                  Урок / Учебный поток (поиск)
-                </label>
+                <label className="text-xs font-semibold text-slate-600">Учебный поток</label>
                 <StreamSearchPicker
                   streams={streams}
                   value={editStreamId}
@@ -1013,7 +968,7 @@ export default function SchedulePage() {
                   <select
                     value={editDayOfWeek}
                     onChange={(e) => setEditDayOfWeek(Number(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     {DAYS.map((d) => (
                       <option key={d.num} value={d.num}>
@@ -1022,17 +977,16 @@ export default function SchedulePage() {
                     ))}
                   </select>
                 </div>
-
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Время занятия</label>
+                  <label className="text-xs font-semibold text-slate-600">Время пары</label>
                   <select
                     value={editPairNumber}
                     onChange={(e) => setEditPairNumber(Number(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
+                    className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm"
                   >
                     {timeSlots.map((ts) => (
                       <option key={ts.slot} value={ts.slot}>
-                        {ts.start}–{ts.end}
+                        {ts.slot} пара ({ts.start}–{ts.end})
                       </option>
                     ))}
                   </select>
@@ -1040,75 +994,38 @@ export default function SchedulePage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Корпус</label>
-                  <Input
-                    value={editBuilding}
-                    onChange={(e) => setEditBuilding(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Аудитория</label>
-                  <Input
-                    value={editRoom}
-                    onChange={(e) => setEditRoom(e.target.value)}
-                    required
-                  />
-                </div>
+                <Input value={editBuilding} onChange={(e) => setEditBuilding(e.target.value)} required />
+                <Input value={editRoom} onChange={(e) => setEditRoom(e.target.value)} required />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Тип занятия</label>
-                  <select
-                    value={editClassType}
-                    onChange={(e) => setEditClassType(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
-                  >
-                    <option value="LECTURE">Лекция</option>
-                    <option value="LAB">ЛПЗ</option>
-                    <option value="PRACTICE">Практика</option>
-                    <option value="SROP">СРОП</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600">Периодичность</label>
-                  <select
-                    value={editWeekType}
-                    onChange={(e) => setEditWeekType(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
-                  >
-                    <option value="ALL">Каждую неделю</option>
-                    <option value="NUMERATOR">Числитель</option>
-                    <option value="DENOMINATOR">Знаменатель</option>
-                  </select>
-                </div>
-              </div>
+              <select
+                value={editClassType}
+                onChange={(e) => setEditClassType(e.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm"
+              >
+                <option value="LECTURE">Лекция</option>
+                <option value="LAB">ЛПЗ</option>
+                <option value="PRACTICE">Практика</option>
+                <option value="SROP">СРОП</option>
+              </select>
 
               {editTarget.substituteTeacher && (
-                <label className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 text-xs font-medium text-amber-900 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={editClearSub}
                     onChange={(e) => setEditClearSub(e.target.checked)}
-                    className="rounded border-amber-400"
                   />
                   Снять активную замену ({editTarget.substituteTeacher.fullName})
                 </label>
               )}
 
               <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setEditTarget(null)}
-                >
+                <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
                   Отмена
                 </Button>
                 <Button type="submit" disabled={editSaving}>
-                  {editSaving ? 'Сохранение...' : 'Сохранить изменения'}
+                  {editSaving ? 'Сохранение...' : 'Сохранить'}
                 </Button>
               </div>
             </form>
@@ -1116,26 +1033,27 @@ export default function SchedulePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Time Slots Configuration Modal (Office-Registrar / Admin) */}
+      {/* Bell Schedule Modal (90 min & Shortened 50 min days) */}
       <Dialog open={timeSlotsModalOpen} onOpenChange={setTimeSlotsModalOpen}>
-        <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Clock className="h-4.5 w-4.5 text-[#D95B16]" />
-              Время занятий (настройка офис-регистратора)
+              <Clock className="h-4.5 w-4.5 text-[#EA580C]" />
+              Сетка звонков (90 мин и сокращённые дни)
             </DialogTitle>
           </DialogHeader>
           <TimeSlotsEditor
             compact
-            onSaved={(updated) => {
+            onSaved={(updated, ovr) => {
               setTimeSlots(updated);
+              setDayOverrides(ovr);
               void load();
             }}
           />
         </DialogContent>
       </Dialog>
 
-      {/* Teacher Substitution Dialog */}
+      {/* Substitution Dialog */}
       <Dialog open={Boolean(subTarget)} onOpenChange={(o) => !o && setSubTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -1144,7 +1062,7 @@ export default function SchedulePage() {
           {subTarget && (
             <form onSubmit={saveSubstitution} className="space-y-3">
               <p className="text-xs text-slate-600">
-                {subTarget.stream.subject.nameRu} ({subTarget.stream.group.name})
+                {cleanSubjectDisplayName(subTarget.stream.subject.nameRu)} ({subTarget.stream.group.name})
               </p>
               <select
                 value={subTeacherId}
@@ -1168,6 +1086,9 @@ export default function SchedulePage() {
                 onChange={(e) => setSubNote(e.target.value)}
                 placeholder="Причина замены (командировка, больничный...)"
               />
+              <p className="text-[11px] text-slate-400">
+                Замена отображается только в расписании и не влияет на учёт часов вычитки.
+              </p>
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setSubTarget(null)}>
                   Отмена

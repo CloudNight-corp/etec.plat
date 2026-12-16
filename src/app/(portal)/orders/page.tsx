@@ -1,11 +1,20 @@
 'use client';
 
-import { FileCheck2, FileSpreadsheet } from 'lucide-react';
+import { AlertTriangle, FileCheck2, FileSpreadsheet, Paperclip } from 'lucide-react';
 import * as React from 'react';
+import { CourseGroupPicker } from '@/components/course-group-picker';
+import { StudentSearchPicker } from '@/components/student-search-picker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { formatOrderNumber, labelStudentStatus } from '@/lib/labels';
 
 interface OrderItemView {
   id: string;
@@ -40,17 +49,26 @@ const ORDER_LABELS: Record<string, string> = {
 export default function OrdersPage() {
   const [orders, setOrders] = React.useState<OrderRecord[]>([]);
   const [students, setStudents] = React.useState<
-    Array<{ id: string; course: number; status: string; user: { fullName: string; iin: string }; group: { name: string } }>
+    Array<{
+      id: string;
+      course: number;
+      status: string;
+      user: { fullName: string; iin: string };
+      group: { id: string; name: string };
+    }>
   >([]);
-  const [groups, setGroups] = React.useState<Array<{ id: string; name: string }>>([]);
+  const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
 
   const [number, setNumber] = React.useState('');
   const [date, setDate] = React.useState(new Date().toISOString().slice(0, 10));
   const [type, setType] = React.useState('GROUP_TRANSFER');
   const [reason, setReason] = React.useState('');
+  const [attachmentNote, setAttachmentNote] = React.useState('');
   const [selectedStudentId, setSelectedStudentId] = React.useState('');
   const [toGroupId, setToGroupId] = React.useState('');
   const [toCourse, setToCourse] = React.useState(2);
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
 
@@ -61,8 +79,8 @@ export default function OrdersPage() {
       setOrders(json.orders || []);
       setStudents(json.students || []);
       setGroups(json.groups || []);
-      if (!selectedStudentId && json.students[0]) setSelectedStudentId(json.students[0].id);
-      if (!toGroupId && json.groups[0]) setToGroupId(json.groups[0].id);
+      if (!selectedStudentId && json.students?.[0]) setSelectedStudentId(json.students[0].id);
+      if (!toGroupId && json.groups?.[0]) setToGroupId(json.groups[0].id);
     }
   }, [selectedStudentId, toGroupId]);
 
@@ -70,69 +88,107 @@ export default function OrdersPage() {
     void load();
   }, [load]);
 
-  async function submitOrder(e: React.FormEvent) {
+  const studentOptions = React.useMemo(
+    () =>
+      students.map((st) => ({
+        id: st.id,
+        fullName: st.user.fullName,
+        iin: st.user.iin,
+        groupId: st.group.id,
+        groupName: st.group.name,
+        status: st.status,
+        course: st.course,
+      })),
+    [students]
+  );
+
+  const selectedStudent = students.find((s) => s.id === selectedStudentId) || null;
+  const targetGroup = groups.find((g) => g.id === toGroupId) || null;
+
+  function openConfirmation(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setNotice('');
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        number,
-        date,
-        type,
-        reason,
-        studentIds: [selectedStudentId],
-        toGroupId: ['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type)
-          ? toGroupId
-          : undefined,
-        toCourse: type === 'COURSE_TRANSFER' ? toCourse : undefined,
-      }),
-    });
-    const j = await res.json();
-    if (!res.ok) {
-      setError(j.error || 'Ошибка проведения приказа');
+    if (!selectedStudentId) {
+      setError('Выберите обучающегося');
       return;
     }
-    setNotice(`Приказ ${number} атомарно проведен, статус студента обновлен.`);
-    setNumber('');
-    setReason('');
-    await load();
+    setConfirmOpen(true);
+  }
+
+  async function executeOrder() {
+    setSubmitting(true);
+    setError('');
+    setNotice('');
+    try {
+      const fullReason = attachmentNote.trim()
+        ? `${reason.trim()} (Основание: ${attachmentNote.trim()})`
+        : reason.trim();
+
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          number: number.replace(/№+/g, '').trim(),
+          date,
+          type,
+          reason: fullReason,
+          studentIds: [selectedStudentId],
+          toGroupId: ['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type)
+            ? toGroupId
+            : undefined,
+          toCourse: type === 'COURSE_TRANSFER' ? toCourse : undefined,
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Ошибка проведения приказа');
+        return;
+      }
+      setConfirmOpen(false);
+      setNotice(`Приказ ${formatOrderNumber(number)} проведён, данные обучающегося обновлены.`);
+      setNumber('');
+      setReason('');
+      setAttachmentNote('');
+      await load();
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-          <FileSpreadsheet className="h-6 w-6 text-etec-600" />
-          Приказы по движению контингента
+        <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
+          <FileSpreadsheet className="h-6 w-6 text-[#EA580C]" />
+          Приказы по контингенту
         </h1>
-        <p className="text-sm text-slate-600">
-          Атомарное обновление статуса, курса и учебной группы с сохранением истории приказов и аудита
+        <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+          Оформление переводов, академических отпусков, отчислений и восстановлений с сохранением истории
         </p>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
           {notice}
         </div>
       )}
 
-      <Card className="border-etec-200">
-        <CardHeader>
-          <CardTitle className="text-base">Провести новый приказ</CardTitle>
+      <Card className="border-slate-200">
+        <CardHeader className="border-b border-slate-100 pb-3">
+          <CardTitle className="text-base text-[#182840]">Оформить новый приказ</CardTitle>
         </CardHeader>
-        <CardContent>
-          <form onSubmit={submitOrder} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <CardContent className="pt-4">
+          <form onSubmit={openConfirmation} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Input
               value={number}
               onChange={(e) => setNumber(e.target.value)}
-              placeholder="Номер приказа (напр. № 301-П)"
+              placeholder="Номер приказа (напр., 301-П)"
               required
             />
             <Input
@@ -153,30 +209,22 @@ export default function OrdersPage() {
               ))}
             </select>
 
-            <select
-              value={selectedStudentId}
-              onChange={(e) => setSelectedStudentId(e.target.value)}
-              className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
-            >
-              {students.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.user.fullName} ({st.group.name} • {st.status})
-                </option>
-              ))}
-            </select>
+            <div className="sm:col-span-2 lg:col-span-3">
+              <StudentSearchPicker
+                students={studentOptions}
+                value={selectedStudentId}
+                onChange={setSelectedStudentId}
+                placeholder="Поиск обучающегося по ФИО или ИИН..."
+              />
+            </div>
 
             {['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type) && (
-              <select
+              <CourseGroupPicker
+                groups={groups}
                 value={toGroupId}
-                onChange={(e) => setToGroupId(e.target.value)}
-                className="h-10 rounded-lg border border-input bg-white px-3 text-sm"
-              >
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    В группу: {g.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setToGroupId}
+                mode="select"
+              />
             )}
 
             {type === 'COURSE_TRANSFER' && (
@@ -196,13 +244,24 @@ export default function OrdersPage() {
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Основание приказа (заявление, протокол...)"
-              className="sm:col-span-2 lg:col-span-3"
+              placeholder="Причина / содержание приказа..."
+              className="sm:col-span-2"
               required
             />
-            <Button type="submit" className="sm:col-span-2 lg:col-span-1">
+
+            <div className="relative sm:col-span-2">
+              <Paperclip className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={attachmentNote}
+                onChange={(e) => setAttachmentNote(e.target.value)}
+                placeholder="Документ-основание (скан заявления, протокол педсовета №...)"
+                className="pl-9"
+              />
+            </div>
+
+            <Button type="submit" className="w-full">
               <FileCheck2 className="h-4 w-4" />
-              Провести приказ
+              Проверить и провести
             </Button>
           </form>
         </CardContent>
@@ -214,19 +273,37 @@ export default function OrdersPage() {
             <CardContent className="p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Badge variant="default">{o.number}</Badge>
+                  <Badge variant="default">{formatOrderNumber(o.number)}</Badge>
                   <Badge variant="secondary">{ORDER_LABELS[o.type] || o.type}</Badge>
                 </div>
                 <span className="text-xs text-slate-500">
-                  {new Date(o.date).toLocaleDateString('ru-RU')} • {o.creator.fullName}
+                  {new Date(o.date).toLocaleDateString('ru-RU')} · {o.creator.fullName}
                 </span>
               </div>
               <p className="text-sm text-slate-700">{o.reason}</p>
               <div className="space-y-1 pt-1">
                 {o.items.map((it) => (
-                  <div key={it.id} className="text-xs bg-slate-50 rounded-lg px-3 py-1.5 text-slate-700">
-                    <strong>{it.student.user.fullName}</strong> (ИИН {it.student.user.iin}):{' '}
-                    {it.fromGroup?.name || '—'} → {it.toGroup?.name || '—'} • Курс {it.fromCourse} → {it.toCourse} • Статус {it.fromStatus} → <strong>{it.toStatus}</strong>
+                  <div
+                    key={it.id}
+                    className="text-xs bg-[#F7F9FC] rounded-md border border-slate-100 px-3 py-2 text-slate-700"
+                  >
+                    <strong className="text-[#182840]">{it.student.user.fullName}</strong> (ИИН{' '}
+                    {it.student.user.iin}):{' '}
+                    {it.fromGroup?.name || it.toGroup?.name ? (
+                      <span className="font-semibold">
+                        {it.fromGroup?.name || '—'} → {it.toGroup?.name || it.fromGroup?.name || '—'}
+                      </span>
+                    ) : null}
+                    {it.fromCourse && it.toCourse && it.fromCourse !== it.toCourse
+                      ? ` · Курс ${it.fromCourse} → ${it.toCourse}`
+                      : ''}
+                    {it.fromStatus || it.toStatus ? (
+                      <>
+                        {' '}
+                        · Статус: {labelStudentStatus(it.fromStatus)} →{' '}
+                        <strong>{labelStudentStatus(it.toStatus)}</strong>
+                      </>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -234,6 +311,57 @@ export default function OrdersPage() {
           </Card>
         ))}
       </div>
+
+      {/* Confirmation Dialog (TZ 2.3 & 5.2: Irreversible actions require Check -> Confirm) */}
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[#182840]">
+              <AlertTriangle className="h-4.5 w-4.5 text-[#EA580C]" />
+              Проверьте данные приказа
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2.5 text-xs text-slate-700">
+            <p>
+              <strong>Номер и дата:</strong> {formatOrderNumber(number)} от{' '}
+              {new Date(`${date}T00:00:00`).toLocaleDateString('ru-RU')}
+            </p>
+            <p>
+              <strong>Тип приказа:</strong> {ORDER_LABELS[type] || type}
+            </p>
+            {selectedStudent && (
+              <p>
+                <strong>Обучающийся:</strong> {selectedStudent.user.fullName} (
+                {selectedStudent.group.name}, текущий статус:{' '}
+                {labelStudentStatus(selectedStudent.status)})
+              </p>
+            )}
+            {['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type) && targetGroup && (
+              <p>
+                <strong>Перевод:</strong> {selectedStudent?.group.name} →{' '}
+                <strong>{targetGroup.name}</strong>
+              </p>
+            )}
+            <p>
+              <strong>Основание:</strong> {reason}
+              {attachmentNote ? ` (${attachmentNote})` : ''}
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+              Отмена
+            </Button>
+            <Button
+              type="button"
+              variant={type === 'EXPULSION' ? 'destructive' : 'default'}
+              disabled={submitting}
+              onClick={() => void executeOrder()}
+            >
+              {submitting ? 'Проведение...' : 'Подтвердить и провести'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

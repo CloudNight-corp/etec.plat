@@ -2,21 +2,27 @@
 
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Download,
-  FileSpreadsheet,
+  FilePlus2,
   Search,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
+import { CourseGroupPicker } from '@/components/course-group-picker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import type { AcademicDebtItem } from '@/lib/academic-debts';
+import type { GroupedStudentDebt } from '@/lib/metrics';
 
 interface DebtsResponse {
-  items: AcademicDebtItem[];
+  role: string;
+  canCreateIndividual: boolean;
+  curatedGroups: Array<{ id: string; name: string }>;
+  groupedStudents: GroupedStudentDebt[];
   stats: {
     totalDebtItems: number;
     uniqueStudentsCount: number;
@@ -24,14 +30,14 @@ interface DebtsResponse {
     failedMidtermsCount: number;
     failedCreditsCount: number;
   };
-  groups: Array<{ id: string; name: string }>;
+  groups: Array<{ id: string; name: string; course?: number }>;
 }
 
 const TYPE_FILTERS = [
   { key: '', label: 'Все задолженности' },
   { key: 'EXAM', label: 'Не сданы экзамены' },
   { key: 'MIDTERM', label: 'РК1 / РК2 / Недопуск' },
-  { key: 'CREDIT', label: 'Не сданы зачёты (ОН)' },
+  { key: 'CREDIT', label: 'Не сданы зачёты' },
 ];
 
 export default function AcademicDebtsPage() {
@@ -39,7 +45,10 @@ export default function AcademicDebtsPage() {
   const [groupId, setGroupId] = React.useState('');
   const [debtType, setDebtType] = React.useState('');
   const [search, setSearch] = React.useState('');
+  const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
   const [loading, setLoading] = React.useState(true);
+  const [notice, setNotice] = React.useState('');
+  const [creatingFor, setCreatingFor] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -60,9 +69,38 @@ export default function AcademicDebtsPage() {
   }, [groupId, debtType, search]);
 
   React.useEffect(() => {
-    const t = setTimeout(() => void load(), 180);
+    const t = setTimeout(() => void load(), 160);
     return () => clearTimeout(t);
   }, [load]);
+
+  async function createIndividualStatement(streamId: string, studentName: string, subjectName: string) {
+    if (
+      !window.confirm(
+        `Создать индивидуальную ведомость пересдачи для ${studentName} по дисциплине «${subjectName}»?`
+      )
+    ) {
+      return;
+    }
+    setCreatingFor(`${streamId}-${studentName}`);
+    setNotice('');
+    try {
+      const res = await fetch('/api/statements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ streamId, type: 'EXAM' }),
+      });
+      const j = await res.json();
+      if (res.ok) {
+        setNotice(
+          `Индивидуальная ведомость для ${studentName} (${subjectName}) сформирована и доступна в разделе «Ведомости».`
+        );
+      } else {
+        setNotice(j.error || 'Не удалось создать индивидуальную ведомость');
+      }
+    } finally {
+      setCreatingFor(null);
+    }
+  }
 
   const exportUrl = React.useMemo(() => {
     const params = new URLSearchParams({ format: 'xlsx' });
@@ -80,91 +118,132 @@ export default function AcademicDebtsPage() {
     failedCreditsCount: 0,
   };
 
+  const curatedIds = new Set((data?.curatedGroups || []).map((g) => g.id));
+  const groupedStudents = data?.groupedStudents || [];
+  const curatedStudents = groupedStudents.filter((s) => curatedIds.has(s.groupId));
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+          <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
             <AlertTriangle className="h-6 w-6 text-red-600" />
             Академические задолженности
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Реестр обучающихся, не сдавших экзамены, рубежные контроли (РК1 / РК2), недопущенных к сессии (РД &lt; 50) и не закрывших зачёты
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Одна строка на обучающегося — виды долгов метками (РК1, РК2, Сессия, Недопуск). Кликните по строке для полной детализации.
           </p>
         </div>
 
         <Button asChild variant="outline" size="sm">
           <a href={exportUrl}>
             <Download className="h-4 w-4 text-emerald-600" />
-            Экспорт в Excel (.xlsx)
+            Экспорт в Excel
           </a>
         </Button>
       </div>
 
-      {/* KPI Summary Tiles */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="border-slate-200">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Студентов с долгами</p>
-              <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                {stats.uniqueStudentsCount}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Всего позиций: {stats.totalDebtItems}
-              </p>
+      {notice && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
+          <span>{notice}</span>
+          <Link href="/statements" className="text-[#EA580C] underline shrink-0">
+            Открыть ведомости →
+          </Link>
+        </div>
+      )}
+
+      {/* Teacher Curator Block (TZ 5.5) */}
+      {data?.role === 'TEACHER' && data.curatedGroups.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#182840] inline-flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-[#EA580C]" />
+              Мои кураторские группы (должников: {curatedStudents.length})
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setGroupId('')}
+                className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                  groupId === ''
+                    ? 'border-[#182840] bg-[#182840] text-white'
+                    : 'border-slate-200 bg-white text-[#182840]'
+                }`}
+              >
+                Все мои группы
+              </button>
+              {data.curatedGroups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setGroupId(g.id)}
+                  className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                    groupId === g.id
+                      ? 'border-[#EA580C] bg-[#FDF2EA] text-[#C25314]'
+                      : 'border-slate-200 bg-white text-[#182840]'
+                  }`}
+                >
+                  {g.name}
+                </button>
+              ))}
             </div>
-            <Users className="h-7 w-7 text-slate-300" />
+          </div>
+        </div>
+      )}
+
+      {/* KPI Tiles */}
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        <Card className="border-slate-200">
+          <CardContent className="p-4">
+            <p className="text-xs font-medium text-slate-500">Студентов с долгами</p>
+            <p className="text-2xl font-extrabold text-[#182840] mt-1 tabular-nums">
+              {stats.uniqueStudentsCount}
+            </p>
+            <p className="text-[11px] text-slate-400">Позиций: {stats.totalDebtItems}</p>
           </CardContent>
         </Card>
-
         <Card
           onClick={() => setDebtType(debtType === 'EXAM' ? '' : 'EXAM')}
-          className={`border-slate-200 cursor-pointer transition hover:border-red-300 ${
-            debtType === 'EXAM' ? 'ring-2 ring-red-400/50 border-red-300' : ''
+          className={`border-slate-200 cursor-pointer transition ${
+            debtType === 'EXAM' ? 'ring-1 ring-red-500 border-red-300' : ''
           }`}
         >
           <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Не сданы экзамены</p>
-            <p className="text-3xl font-extrabold text-red-600 mt-1">
+            <p className="text-xs font-medium text-slate-500">Сессия / Экзамены</p>
+            <p className="text-2xl font-extrabold text-red-600 mt-1 tabular-nums">
               {stats.failedExamsCount}
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">Балл &lt; 50 / оценка F</p>
           </CardContent>
         </Card>
-
         <Card
           onClick={() => setDebtType(debtType === 'MIDTERM' ? '' : 'MIDTERM')}
-          className={`border-slate-200 cursor-pointer transition hover:border-amber-300 ${
-            debtType === 'MIDTERM' ? 'ring-2 ring-amber-400/50 border-amber-300' : ''
+          className={`border-slate-200 cursor-pointer transition ${
+            debtType === 'MIDTERM' ? 'ring-1 ring-amber-500 border-amber-300' : ''
           }`}
         >
           <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">РК1 / РК2 / Недопуск</p>
-            <p className="text-3xl font-extrabold text-amber-600 mt-1">
+            <p className="text-xs font-medium text-slate-500">РК1 / РК2 / Недопуск</p>
+            <p className="text-2xl font-extrabold text-amber-600 mt-1 tabular-nums">
               {stats.failedMidtermsCount}
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">РК1, РК2 или РД &lt; 50</p>
           </CardContent>
         </Card>
-
         <Card
           onClick={() => setDebtType(debtType === 'CREDIT' ? '' : 'CREDIT')}
-          className={`border-slate-200 cursor-pointer transition hover:border-etec-300 ${
-            debtType === 'CREDIT' ? 'ring-2 ring-etec-400/50 border-etec-300' : ''
+          className={`border-slate-200 cursor-pointer transition ${
+            debtType === 'CREDIT' ? 'ring-1 ring-[#EA580C] border-[#EA580C]' : ''
           }`}
         >
           <CardContent className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Не сданы зачёты</p>
-            <p className="text-3xl font-extrabold text-etec-600 mt-1">
+            <p className="text-xs font-medium text-slate-500">Зачёты</p>
+            <p className="text-2xl font-extrabold text-[#EA580C] mt-1 tabular-nums">
               {stats.failedCreditsCount}
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">Модули ОН 1–5 &lt; 50</p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Filters Toolbar */}
+      {/* Filters */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {TYPE_FILTERS.map((f) => (
@@ -178,113 +257,134 @@ export default function AcademicDebtsPage() {
             </Button>
           ))}
         </div>
-
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px]">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          {data && data.groups.length > 0 && (
+            <CourseGroupPicker
+              groups={data.groups}
+              value={groupId}
+              onChange={setGroupId}
+              allowAll
+              allLabel="Все группы"
+              mode="select"
+              className="h-9 text-xs"
+            />
+          )}
+          <div className="relative w-full sm:w-64">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск ФИО, ИИН, дисциплины..."
-              className="pl-9 h-9 bg-white"
+              placeholder="Поиск ФИО, ИИН, предмет..."
+              className="h-9 pl-8 bg-white text-xs"
             />
           </div>
-
-          <select
-            value={groupId}
-            onChange={(e) => setGroupId(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-          >
-            <option value="">Все группы</option>
-            {(data?.groups || []).map((g) => (
-              <option key={g.id} value={g.id}>
-                Группа {g.name}
-              </option>
-            ))}
-          </select>
         </div>
       </div>
 
-      {/* Debts Table */}
+      {/* Grouped 1-row-per-student table (TZ 5.1 & 5.4 + responsive wrap for mobile!) */}
       <Card className="border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 border-b text-xs text-slate-600">
-              <tr>
-                <th className="p-3 text-left">Обучающийся</th>
-                <th className="p-3 text-left">Группа</th>
-                <th className="p-3 text-left">Дисциплина и преподаватель</th>
-                <th className="p-3 text-left">Вид задолженности</th>
-                <th className="p-3 text-center">Балл</th>
-                <th className="p-3 text-left">Детализация</th>
-                <th className="p-3 text-right">Ведомость</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading && !data ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-500 text-xs">
-                    Загрузка реестра академических задолженностей...
-                  </td>
-                </tr>
-              ) : (data?.items.length ?? 0) === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-500 text-sm">
-                    По выбранным фильтрам академических задолженностей не найдено.
-                  </td>
-                </tr>
-              ) : (
-                data!.items.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="p-3">
-                      <p className="font-bold text-slate-900">{item.studentName}</p>
-                      <p className="text-[11px] text-slate-500 font-mono">
-                        ИИН: {item.iin} • {item.fundingType === 'STATE_GRANT' ? 'Грант' : 'Платно'}
-                      </p>
-                    </td>
-                    <td className="p-3">
-                      <Badge variant="outline" className="whitespace-nowrap">
-                        {item.groupName}
-                      </Badge>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{item.course} курс</p>
-                    </td>
-                    <td className="p-3">
-                      <p className="font-semibold text-slate-900">
-                        <span className="text-slate-400 mr-1">[{item.subjectCode}]</span>
-                        {item.subjectName}
-                      </p>
-                      <p className="text-xs text-slate-500">{item.teacherName}</p>
-                    </td>
-                    <td className="p-3">
-                      <Badge
-                        variant={item.severity === 'critical' ? 'destructive' : 'warning'}
-                        className="whitespace-nowrap"
-                      >
-                        {item.debtLabel}
-                      </Badge>
-                    </td>
-                    <td className="p-3 text-center">
-                      <span className="font-mono font-extrabold text-red-600">
-                        {item.score !== null ? item.score : '—'}
-                      </span>
-                      <span className="text-[11px] text-slate-400"> / {item.threshold}</span>
-                    </td>
-                    <td className="p-3 text-xs text-slate-600">{item.details}</td>
-                    <td className="p-3 text-right">
-                      <Link
-                        href="/statements"
-                        className="inline-flex items-center gap-1 text-xs font-bold text-etec-600 hover:underline whitespace-nowrap"
-                      >
-                        <FileSpreadsheet className="h-3.5 w-3.5" />
-                        Ведомости
-                      </Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <CardContent className="p-0 overflow-x-auto">
+          {loading ? (
+            <p className="p-8 text-center text-xs text-slate-500">Загрузка реестра...</p>
+          ) : groupedStudents.length === 0 ? (
+            <p className="p-8 text-center text-xs text-slate-500">
+              Академических задолженностей по заданным фильтрам не найдено.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {groupedStudents.map((st) => {
+                const isOpen = Boolean(expanded[st.studentId]);
+                return (
+                  <div key={st.studentId}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpanded((prev) => ({ ...prev, [st.studentId]: !prev[st.studentId] }))
+                      }
+                      className="w-full text-left flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 hover:bg-slate-50/80 transition"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        {isOpen ? (
+                          <ChevronDown className="h-4 w-4 text-[#EA580C] shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#182840] truncate">
+                            {st.studentName}{' '}
+                            <span className="font-normal text-xs text-slate-500">
+                              ({st.groupName})
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            Задолженностей по предметам: {st.items.length}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1 shrink-0">
+                        {st.tags.map((tag) => (
+                          <Badge
+                            key={tag}
+                            variant={
+                              tag === 'Сессия' || tag === 'Недопуск' ? 'destructive' : 'warning'
+                            }
+                            className="text-[10px]"
+                          >
+                            {tag}
+                          </Badge>
+                        ))}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="bg-[#F7F9FC] border-t border-slate-100 px-4 sm:px-6 py-3 space-y-2">
+                        {st.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white p-3 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="font-bold text-[#182840]">{item.subjectName}</p>
+                              <p className="text-slate-500 mt-0.5">
+                                {item.debtLabel} · {item.details} · Преподаватель: {item.teacherName}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {item.score !== null && (
+                                <Badge variant="destructive">
+                                  {item.score} / {item.threshold}
+                                </Badge>
+                              )}
+                              {data?.canCreateIndividual && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={creatingFor === `${item.streamId}-${st.studentName}`}
+                                  onClick={() =>
+                                    void createIndividualStatement(
+                                      item.streamId,
+                                      st.studentName,
+                                      item.subjectName
+                                    )
+                                  }
+                                  className="h-7 text-[11px]"
+                                >
+                                  <FilePlus2 className="h-3.5 w-3.5 text-[#EA580C]" />
+                                  Создать индивидуальную ведомость
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
       </Card>
     </div>
   );

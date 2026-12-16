@@ -812,10 +812,50 @@ export default function StatementsPage() {
   }
 
   // =========================================================================
-  // STAFF VIEW — Hierarchy (1. Credit -> 2. Exam -> 3. Auto Summary) + Deadlines + Access Approvals
+  // DISPATCHER VIEW — Ведомость учёта часов по преподавателям (TZ 5.3)
   // =========================================================================
-  const canCreate = ['TEACHER', 'CURATOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
-  const canApprove = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  if (role === 'DISPATCHER') {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
+              <FileSpreadsheet className="h-6 w-6 text-[#EA580C]" />
+              Ведомость учёта часов преподавателей
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+              Формируется по фактическому расписанию для преподавателей, у которых есть часы в сетке.
+            </p>
+          </div>
+          <Button asChild size="sm">
+            <a href="/workload-audit">Открыть вычитку и выгрузить ведомость</a>
+          </Button>
+        </div>
+
+        <Card className="border-slate-200">
+          <CardContent className="p-5 text-sm text-slate-600 space-y-2">
+            <p>
+              Детальная таблица учёта часов по дням недели, итогам за неделю и за месяц с выгрузкой в Excel/CSV доступна в модуле{' '}
+              <a href="/workload-audit" className="font-semibold text-[#EA580C] underline">
+                «Вычитка преподавателей»
+              </a>
+              .
+            </p>
+            <p className="text-xs text-slate-500">
+              Примечание: форма справки учёта часов по индивидуальному шаблону колледжа будет подключена после утверждения бланка.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STAFF VIEW — Role-specific Statements (TZ 5.1, 5.2, 5.4, 5.5, 6.1)
+  // =========================================================================
+  const canCreate = ['DEPT_HEAD', 'ADMIN'].includes(role);
+  const canFill = ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  const canApprove = ['DEPT_HEAD', 'ADMIN'].includes(role);
   const canSetDeadlines = ['DEPT_HEAD', 'ADMIN'].includes(role);
   const canApproveAccess = ['REGISTRAR', 'ADMIN'].includes(role);
 
@@ -824,7 +864,7 @@ export default function StatementsPage() {
     newType === 'EXAM' && selectedStreamObj && !selectedStreamObj.hasCreditStatement;
 
   const canEditRows =
-    canCreate &&
+    canFill &&
     selectedStmt &&
     (selectedStmt.status !== 'APPROVED' || role === 'ADMIN');
 
@@ -834,79 +874,23 @@ export default function StatementsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-            <FileSpreadsheet className="h-6 w-6 text-etec-600" />
-            Иерархия ведомостей (Приказ МОН РК №130)
+          <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
+            <FileSpreadsheet className="h-6 w-6 text-[#EA580C]" />
+            {role === 'DIRECTOR' ? 'Утверждённые ведомости' : 'Ведомости'}
           </h1>
-          <p className="text-sm text-slate-600">
-            Ввод данных на сайте и экспорт в официальные шаблоны Excel: 1. Зачётная → 2. Экзаменационная → 3. Автоматическая Сводная ведомость
+          <p className="text-xs sm:text-sm text-slate-600">
+            {role === 'DIRECTOR'
+              ? 'Утверждённые зачётные и экзаменационные ведомости колледжа (режим просмотра)'
+              : role === 'TEACHER'
+              ? 'Ведомости, открытые зав. отделением: заполнение оценок и отправка на утверждение'
+              : 'Зачётные, экзаменационные и сводные ведомости по учебным группам с выгрузкой PDF / XLSX'}
           </p>
         </div>
         {debtHardBlock && (
           <Badge variant="destructive" className="text-xs">
-            Жёсткая блокировка экзамена при долге &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
+            Блокировка экзамена при долге &gt; {debtThreshold.toLocaleString('ru-RU')} ₸
           </Badge>
         )}
-      </div>
-
-      {/* Visual 3-Step Statement Hierarchy Strip */}
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-etec-700">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-etec-600 text-[11px] text-white">
-                1
-              </span>
-              Зачётная ведомость
-            </span>
-            <Badge variant="secondary" className="text-[10px]">Вручную • Обязательно</Badge>
-          </div>
-          <p className="text-xs text-slate-600">
-            Заполняется первой для всех потоков в конце семестра / РК (ОН 1–5 и зачёт).
-          </p>
-          {deadlines.creditDefault && (
-            <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1 pt-0.5">
-              <Clock className="h-3.5 w-3.5 text-etec-600" />
-              Дедлайн (Зав. отд.): {new Date(deadlines.creditDefault).toLocaleDateString('ru-RU')}
-            </p>
-          )}
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] text-white">
-                2
-              </span>
-              Экзаменационная
-            </span>
-            <Badge variant="outline" className="text-[10px]">Вручную • После Шага 1</Badge>
-          </div>
-          <p className="text-xs text-slate-600">
-            Открывается только после Зачётной (если предусмотрен экзамен). Рейтинг допуска подтягивается автоматически.
-          </p>
-          {deadlines.examDefault && (
-            <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1 pt-0.5">
-              <Clock className="h-3.5 w-3.5 text-etec-600" />
-              Дедлайн (Зав. отд.): {new Date(deadlines.examDefault).toLocaleDateString('ru-RU')}
-            </p>
-          )}
-        </div>
-
-        <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-[11px] text-white">
-                3
-              </span>
-              Сводная ведомость
-            </span>
-            <Badge variant="success" className="text-[10px]">Автоматически</Badge>
-          </div>
-          <p className="text-xs text-slate-600">
-            Собирается по запросу за семестр, 1 год, 3 или 4 года на основе Зачётных и Экзаменационных ведомостей.
-          </p>
-        </div>
       </div>
 
       {/* Dept Head Deadlines Management Panel */}

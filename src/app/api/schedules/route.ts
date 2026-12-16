@@ -1,15 +1,66 @@
 import { ClassType, WeekType } from '@prisma/client';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { cacheDel, cacheGet, cacheSet } from '@/lib/cache';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyStaffUser } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 import {
   detectScheduleCollisions,
   ScheduleWeekType,
 } from '@/lib/schedule-collisions';
-import { getConfiguredTimeSlots, resolveSlotTime } from '@/lib/time-slots';
+import {
+  getConfiguredTimeSlots,
+  getDayBellOverrides,
+  resolveSlotTime,
+} from '@/lib/time-slots';
+
+const ACTIVE_CHILD_COOKIE = 'etec_active_child';
+
+function computeOverlapMap(
+  slots: Array<{
+    id: string;
+    streamId: string;
+    dayOfWeek: number;
+    pairNumber: number;
+    building: string;
+    room: string;
+    substituteTeacherId: string | null;
+    stream: {
+      teacherId: string;
+      groupId: string;
+      subgroup: number;
+      semester: number;
+      academicYear: string;
+    };
+  }>
+): Record<string, string[]> {
+  const candidates = slots.map((e) => ({
+    id: e.id,
+    streamId: e.streamId,
+    dayOfWeek: e.dayOfWeek,
+    pairNumber: e.pairNumber,
+    building: e.building,
+    room: e.room,
+    weekType: 'ALL' as ScheduleWeekType,
+    teacherId: e.substituteTeacherId || e.stream.teacherId,
+    groupId: e.stream.groupId,
+    subgroup: e.stream.subgroup,
+    semester: e.stream.semester,
+    academicYear: e.stream.academicYear,
+  }));
+
+  const map: Record<string, string[]> = {};
+  for (let i = 0; i < slots.length; i++) {
+    const cols = detectScheduleCollisions(candidates[i], candidates);
+    if (cols.length > 0) {
+      map[slots[i].id] = Array.from(new Set(cols.map((c) => c.message)));
+    }
+  }
+  return map;
+}
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -18,7 +69,13 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const groupIdParam = searchParams.get('groupId') || '';
 
-  const cacheKey = `schedule:v2:${user.role}:${user.id}:${groupIdParam}`;
+  const cookieStore = await cookies();
+  const activeChildId =
+    user.role === 'PARENT'
+      ? cookieStore.get(ACTIVE_CHILD_COOKIE)?.value || user.parentLinks[0]?.studentId || ''
+      : '';
+
+  const cacheKey = `schedule:v3:${user.role}:${user.id}:${groupIdParam}:${activeChildId}`;
   const cached = await cacheGet<Record<string, unknown>>(cacheKey);
   if (cached) {
     return NextResponse.json(cached);
@@ -30,10 +87,8 @@ export async function GET(req: Request) {
   if (user.role === 'STUDENT' && user.studentProfile) {
     groupFilterId = user.studentProfile.groupId;
     subgroupFilter = user.studentProfile.subgroup;
-  } else if (user.role === 'PARENT' && user.parentLinks[0]) {
-    const st = await prisma.student.findUnique({
-      where: { id: user.parentLinks[0].studentId },
-    });
+  } else if (user.role === 'PARENT' && activeChildId) {
+    const st = await prisma.student.findUnique({ where: { id: activeChildId } });
     if (st) {
       groupFilterId = st.groupId;
       subgroupFilter = st.subgroup;
@@ -47,80 +102,101 @@ export async function GET(req: Request) {
   if (subgroupFilter) {
     streamWhere.OR = [{ subgroup: 0 }, { subgroup: subgroupFilter }];
   }
-  if (user.role === 'TEACHER' && !groupIdParam) {
-    // Teacher sees their own classes OR substituted classes
-    const schedules = await prisma.schedule.findMany({
-      where: {
-        OR: [
-          { stream: { teacherId: user.id } },
-          { substituteTeacherId: user.id },
-        ],
-      },
-      include: {
-        stream: {
-          include: {
-            subject: true,
-            group: true,
-            teacher: { select: { id: true, fullName: true } },
+
+  const scheduleWhere =
+    user.role === 'TEACHER' && !groupIdParam
+      ? {
+          OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
+        }
+      : Object.keys(streamWhere).length > 0
+      ? { stream: streamWhere }
+      : {};
+
+  const [schedules, allCollegeSchedules, groups, streams, teachers, curatedGroups, timeSlots, dayOverrides] =
+    await Promise.all([
+      prisma.schedule.findMany({
+        where: scheduleWhere,
+        include: {
+          stream: {
+            include: {
+              subject: true,
+              group: true,
+              teacher: { select: { id: true, fullName: true } },
+            },
           },
+          substituteTeacher: { select: { id: true, fullName: true } },
         },
-        substituteTeacher: { select: { id: true, fullName: true } },
-      },
-      orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
-    });
-    const [groups, streams, teachers, timeSlots] = await Promise.all([
-      prisma.group.findMany({ orderBy: { name: 'asc' } }),
-      prisma.stream.findMany({
-        include: { subject: true, group: true, teacher: { select: { id: true, fullName: true } } },
-        orderBy: { code: 'asc' },
+        orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
       }),
-      prisma.user.findMany({
-        where: { role: 'TEACHER', isActive: true },
-        select: { id: true, fullName: true },
-        orderBy: { fullName: 'asc' },
+      ['DISPATCHER', 'ADMIN'].includes(user.role)
+        ? prisma.schedule.findMany({
+            include: { stream: true },
+          })
+        : Promise.resolve([]),
+      prisma.group.findMany({
+        select: { id: true, name: true, course: true },
+        orderBy: { name: 'asc' },
       }),
+      ['DISPATCHER', 'ADMIN'].includes(user.role)
+        ? prisma.stream.findMany({
+            include: {
+              subject: true,
+              group: true,
+              teacher: { select: { id: true, fullName: true } },
+            },
+            orderBy: { code: 'asc' },
+          })
+        : Promise.resolve([]),
+      ['DISPATCHER', 'ADMIN'].includes(user.role)
+        ? prisma.user.findMany({
+            where: { role: 'TEACHER', isActive: true },
+            select: { id: true, fullName: true },
+            orderBy: { fullName: 'asc' },
+          })
+        : Promise.resolve([]),
+      user.role === 'TEACHER'
+        ? prisma.group.findMany({
+            where: { curatorId: user.id },
+            select: { id: true, name: true, course: true },
+            orderBy: { name: 'asc' },
+          })
+        : Promise.resolve([]),
       getConfiguredTimeSlots(prisma),
+      getDayBellOverrides(prisma),
     ]);
-    const payload = { schedules, groups, streams, teachers, timeSlots };
-    await cacheSet(cacheKey, payload, 60);
-    return NextResponse.json(payload);
-  }
 
-  const [schedules, groups, streams, teachers, timeSlots] = await Promise.all([
-    prisma.schedule.findMany({
-      where: {
-        ...(Object.keys(streamWhere).length > 0 ? { stream: streamWhere } : {}),
-        ...(user.role === 'STUDENT' || user.role === 'PARENT'
-          ? { status: 'APPROVED' }
-          : {}),
-      },
-      include: {
-        stream: {
-          include: {
-            subject: true,
-            group: true,
-            teacher: { select: { id: true, fullName: true } },
-          },
+  const overlapMap =
+    allCollegeSchedules.length > 0 ? computeOverlapMap(allCollegeSchedules) : {};
+
+  const payload = {
+    schedules: schedules.map((s) => ({
+      ...s,
+      overlaps: overlapMap[s.id] || [],
+      stream: {
+        ...s.stream,
+        subject: {
+          ...s.stream.subject,
+          nameRu: cleanSubjectDisplayName(s.stream.subject.nameRu),
         },
-        substituteTeacher: { select: { id: true, fullName: true } },
       },
-      orderBy: [{ dayOfWeek: 'asc' }, { pairNumber: 'asc' }],
-    }),
-    prisma.group.findMany({ orderBy: { name: 'asc' } }),
-    prisma.stream.findMany({
-      include: { subject: true, group: true, teacher: { select: { id: true, fullName: true } } },
-      orderBy: { code: 'asc' },
-    }),
-    prisma.user.findMany({
-      where: { role: 'TEACHER', isActive: true },
-      select: { id: true, fullName: true },
-      orderBy: { fullName: 'asc' },
-    }),
-    getConfiguredTimeSlots(prisma),
-  ]);
+    })),
+    groups,
+    curatedGroups,
+    streams: streams.map((st) => ({
+      ...st,
+      subject: {
+        ...st.subject,
+        nameRu: cleanSubjectDisplayName(st.subject.nameRu),
+      },
+    })),
+    teachers,
+    timeSlots,
+    dayOverrides,
+    canManage: ['DISPATCHER', 'ADMIN'].includes(user.role),
+    canEditBellSchedule: ['DISPATCHER', 'REGISTRAR', 'ADMIN'].includes(user.role),
+  };
 
-  const payload = { schedules, groups, streams, teachers, timeSlots };
-  await cacheSet(cacheKey, payload, 60);
+  await cacheSet(cacheKey, payload, 45);
   return NextResponse.json(payload);
 }
 
@@ -131,26 +207,30 @@ const createScheduleSchema = z.object({
   building: z.string().trim().min(1),
   room: z.string().trim().min(1),
   classType: z.enum(['LECTURE', 'LAB', 'PRACTICE', 'SROP']).default('LECTURE'),
-  weekType: z.enum(['ALL', 'NUMERATOR', 'DENOMINATOR']).default('ALL'),
+  allowOverlap: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!['DISPATCHER', 'ADMIN'].includes(user.role)) {
+    return NextResponse.json(
+      { error: 'Редактировать расписание может только диспетчер расписания' },
+      { status: 403 }
+    );
   }
 
   try {
     const parsed = createScheduleSchema.parse(await req.json());
-    const stream = await prisma.stream.findUnique({ where: { id: parsed.streamId } });
+    const stream = await prisma.stream.findUnique({
+      where: { id: parsed.streamId },
+      include: { subject: true, group: true },
+    });
     if (!stream) {
       return NextResponse.json({ error: 'Учебный поток не найден' }, { status: 404 });
     }
 
-    const existing = await prisma.schedule.findMany({
-      include: { stream: true },
-    });
+    const existing = await prisma.schedule.findMany({ include: { stream: true } });
 
     const collisions = detectScheduleCollisions(
       {
@@ -159,7 +239,7 @@ export async function POST(req: Request) {
         pairNumber: parsed.pairNumber,
         building: parsed.building,
         room: parsed.room,
-        weekType: parsed.weekType as ScheduleWeekType,
+        weekType: 'ALL',
         teacherId: stream.teacherId,
         groupId: stream.groupId,
         subgroup: stream.subgroup,
@@ -173,7 +253,7 @@ export async function POST(req: Request) {
         pairNumber: e.pairNumber,
         building: e.building,
         room: e.room,
-        weekType: e.weekType as ScheduleWeekType,
+        weekType: 'ALL' as ScheduleWeekType,
         teacherId: e.substituteTeacherId || e.stream.teacherId,
         groupId: e.stream.groupId,
         subgroup: e.stream.subgroup,
@@ -182,9 +262,12 @@ export async function POST(req: Request) {
       }))
     );
 
-    if (collisions.length > 0) {
+    // TZ 5.3 & 6.5: Overlaps are ALLOWED after confirmation!
+    if (collisions.length > 0 && !parsed.allowOverlap) {
       return NextResponse.json(
         {
+          warning: true,
+          canForceOverlap: true,
           error: collisions.map((c) => c.message).join('; '),
           collisions,
         },
@@ -205,9 +288,9 @@ export async function POST(req: Request) {
         room: parsed.room,
         building: parsed.building,
         classType: parsed.classType as ClassType,
-        weekType: parsed.weekType as WeekType,
-        status: user.role === 'DEPT_HEAD' || user.role === 'ADMIN' ? 'APPROVED' : 'DRAFT',
-        approvedBy: user.role === 'DEPT_HEAD' || user.role === 'ADMIN' ? user.id : null,
+        weekType: 'ALL' as WeekType,
+        status: 'APPROVED',
+        approvedBy: user.id,
       },
     });
 
@@ -215,12 +298,15 @@ export async function POST(req: Request) {
     await notifyStaffUser({
       userId: stream.teacherId,
       title: 'Обновление расписания занятий',
-      body: `Назначено занятие на ${times.start}–${times.end}, ауд. ${parsed.building}-${parsed.room}.`,
+      body: `${cleanSubjectDisplayName(stream.subject.nameRu)} (${stream.group.name}): ${times.start}–${times.end}, ${parsed.building}, ауд. ${parsed.room}.`,
       link: '/schedule',
       type: 'SCHEDULE_CHANGE',
     });
 
-    return NextResponse.json({ schedule: created }, { status: 201 });
+    return NextResponse.json(
+      { schedule: created, hasOverlap: collisions.length > 0 },
+      { status: 201 }
+    );
   } catch (err) {
     console.error('[Schedules POST]', err);
     return NextResponse.json({ error: 'Ошибка добавления занятия' }, { status: 400 });
@@ -248,15 +334,15 @@ const patchSchema = z.discriminatedUnion('action', [
     building: z.string().trim().min(1),
     room: z.string().trim().min(1),
     classType: z.enum(['LECTURE', 'LAB', 'PRACTICE', 'SROP']),
-    weekType: z.enum(['ALL', 'NUMERATOR', 'DENOMINATOR']),
     clearSubstitution: z.boolean().optional(),
+    allowOverlap: z.boolean().optional(),
   }),
 ]);
 
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -264,12 +350,6 @@ export async function PATCH(req: Request) {
     const parsed = patchSchema.parse(await req.json());
 
     if (parsed.action === 'APPROVE') {
-      if (!['DEPT_HEAD', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json(
-          { error: 'Утверждать расписание может только зав. отделением (DEPT_HEAD)' },
-          { status: 403 }
-        );
-      }
       await prisma.schedule.update({
         where: { id: parsed.scheduleId },
         data: { status: 'APPROVED', approvedBy: user.id },
@@ -294,14 +374,10 @@ export async function PATCH(req: Request) {
         return NextResponse.json({ error: 'Учебный поток не найден' }, { status: 404 });
       }
 
-      const allSlots = await prisma.schedule.findMany({
-        include: { stream: true },
-      });
-
-      const effectiveTeacherId =
-        parsed.clearSubstitution
-          ? stream.teacherId
-          : existingSlot.substituteTeacherId || stream.teacherId;
+      const allSlots = await prisma.schedule.findMany({ include: { stream: true } });
+      const effectiveTeacherId = parsed.clearSubstitution
+        ? stream.teacherId
+        : existingSlot.substituteTeacherId || stream.teacherId;
 
       const collisions = detectScheduleCollisions(
         {
@@ -311,7 +387,7 @@ export async function PATCH(req: Request) {
           pairNumber: parsed.pairNumber,
           building: parsed.building,
           room: parsed.room,
-          weekType: parsed.weekType as ScheduleWeekType,
+          weekType: 'ALL',
           teacherId: effectiveTeacherId,
           groupId: stream.groupId,
           subgroup: stream.subgroup,
@@ -325,7 +401,7 @@ export async function PATCH(req: Request) {
           pairNumber: e.pairNumber,
           building: e.building,
           room: e.room,
-          weekType: e.weekType as ScheduleWeekType,
+          weekType: 'ALL' as ScheduleWeekType,
           teacherId: e.substituteTeacherId || e.stream.teacherId,
           groupId: e.stream.groupId,
           subgroup: e.stream.subgroup,
@@ -334,9 +410,11 @@ export async function PATCH(req: Request) {
         }))
       );
 
-      if (collisions.length > 0) {
+      if (collisions.length > 0 && !parsed.allowOverlap) {
         return NextResponse.json(
           {
+            warning: true,
+            canForceOverlap: true,
             error: collisions.map((c) => c.message).join('; '),
             collisions,
           },
@@ -358,7 +436,7 @@ export async function PATCH(req: Request) {
           building: parsed.building,
           room: parsed.room,
           classType: parsed.classType as ClassType,
-          weekType: parsed.weekType as WeekType,
+          weekType: 'ALL',
           ...(parsed.clearSubstitution
             ? {
                 substituteTeacherId: null,
@@ -373,14 +451,19 @@ export async function PATCH(req: Request) {
       await notifyStaffUser({
         userId: stream.teacherId,
         title: 'Изменено занятие в расписании',
-        body: `${stream.subject.nameRu} (${stream.group.name}): ${times.start}–${times.end}, ${parsed.building}, ауд. ${parsed.room}.`,
+        body: `${cleanSubjectDisplayName(stream.subject.nameRu)} (${stream.group.name}): ${times.start}–${times.end}, ${parsed.building}, ауд. ${parsed.room}.`,
         link: '/schedule',
         type: 'SCHEDULE_CHANGE',
       });
 
-      return NextResponse.json({ ok: true, schedule: updated });
+      return NextResponse.json({
+        ok: true,
+        schedule: updated,
+        hasOverlap: collisions.length > 0,
+      });
     }
 
+    // SUBSTITUTE (TZ 5.3: substitution only affects schedule, NOT teaching hours audit)
     const slot = await prisma.schedule.findUnique({
       where: { id: parsed.scheduleId },
       include: { stream: { include: { subject: true, group: true } } },
@@ -395,40 +478,27 @@ export async function PATCH(req: Request) {
         substituteTeacherId: parsed.substituteTeacherId,
         substitutionDate: new Date(parsed.substitutionDate),
         substitutionNote: parsed.substitutionNote || 'Оперативная замена преподавателя',
-        status: 'APPROVED', // Instant substitution takes effect immediately
+        status: 'APPROVED',
       },
     });
 
     await cacheDel('schedule:', true);
-
-    const notifyTasks: Array<Promise<boolean>> = [
+    await Promise.all([
       notifyStaffUser({
         userId: slot.stream.teacherId,
         title: 'Оформлена замена преподавателя',
-        body: `${slot.stream.subject.nameRu} (${slot.stream.group.name}), дата: ${parsed.substitutionDate}`,
+        body: `${cleanSubjectDisplayName(slot.stream.subject.nameRu)} (${slot.stream.group.name}), дата: ${parsed.substitutionDate}`,
         link: '/schedule',
         type: 'SCHEDULE_SUBSTITUTION',
       }),
       notifyStaffUser({
         userId: parsed.substituteTeacherId,
         title: 'Назначена замена занятия',
-        body: `Вы назначены на замену: ${slot.stream.subject.nameRu} (${slot.stream.group.name}), ${slot.startTime}–${slot.endTime}, ауд. ${slot.room}`,
+        body: `Вы назначены на замену: ${cleanSubjectDisplayName(slot.stream.subject.nameRu)} (${slot.stream.group.name}), ${slot.startTime}–${slot.endTime}, ауд. ${slot.room}`,
         link: '/schedule',
         type: 'SCHEDULE_SUBSTITUTION',
       }),
-    ];
-    if (slot.stream.group.curatorId) {
-      notifyTasks.push(
-        notifyStaffUser({
-          userId: slot.stream.group.curatorId,
-          title: `Замена преподавателя в группе ${slot.stream.group.name}`,
-          body: `${slot.stream.subject.nameRu} (${parsed.substitutionDate}, ${slot.startTime}–${slot.endTime})`,
-          link: '/schedule',
-          type: 'SCHEDULE_SUBSTITUTION',
-        })
-      );
-    }
-    await Promise.all(notifyTasks);
+    ]);
 
     return NextResponse.json({ ok: true });
   } catch {
@@ -439,7 +509,7 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['DISPATCHER', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

@@ -3,12 +3,14 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 
 const ALLOWED_VIEW_ROLES = [
   'TEACHER',
   'REGISTRAR',
+  'DISPATCHER',
   'DEPT_HEAD',
   'DIRECTOR',
   'CURATOR',
@@ -79,11 +81,16 @@ export async function GET(req: Request) {
   }
 
   const isTeacher = user.role === 'TEACHER' || user.role === 'CURATOR';
+  const isDirector = user.role === 'DIRECTOR';
   const streamWhere = isTeacher ? { teacherId: user.id } : {};
 
-  const [statements, streams, groups] = await Promise.all([
+  const [statementsRaw, streamsRaw, groups] = await Promise.all([
     prisma.gradeStatement.findMany({
-      where: isTeacher ? { stream: { teacherId: user.id } } : {},
+      where: isTeacher
+        ? { stream: { teacherId: user.id } }
+        : isDirector
+        ? { status: 'APPROVED' }
+        : {},
       include: {
         stream: {
           include: {
@@ -119,6 +126,24 @@ export async function GET(req: Request) {
       orderBy: { name: 'asc' },
     }),
   ]);
+
+  const statements = statementsRaw.map((st) => ({
+    ...st,
+    stream: {
+      ...st.stream,
+      subject: {
+        ...st.stream.subject,
+        nameRu: cleanSubjectDisplayName(st.stream.subject.nameRu),
+      },
+    },
+  }));
+  const streams = streamsRaw.map((s) => ({
+    ...s,
+    subject: {
+      ...s.subject,
+      nameRu: cleanSubjectDisplayName(s.subject.nameRu),
+    },
+  }));
 
   // Build map of which streams already have a filled/submitted Credit Statement (Step 1 of hierarchy)
   const creditReadyByStream: Record<string, boolean> = {};

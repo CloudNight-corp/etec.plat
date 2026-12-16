@@ -34,10 +34,14 @@ export function EventCalendarWidget({
   initialEvents,
   currentUserId,
   canCreateGlobal = false,
+  canEdit = false,
+  maxEvents = 3,
 }: {
   initialEvents: CalendarEventItem[];
   currentUserId: string;
   canCreateGlobal?: boolean;
+  canEdit?: boolean;
+  maxEvents?: number;
 }) {
   const [events, setEvents] = React.useState<CalendarEventItem[]>(initialEvents);
   const [showAdd, setShowAdd] = React.useState(false);
@@ -51,7 +55,7 @@ export function EventCalendarWidget({
   const nowTs = Date.now();
   const in14DaysTs = nowTs + 14 * 24 * 60 * 60 * 1000;
 
-  // Prefer upcoming / currently active events first, matching Screenshot 2 cleanly
+  // TZ 2.3: Show only 3 nearest upcoming events on dashboards
   const prioritizedEvents = React.useMemo(() => {
     const activeOrFuture = events.filter((ev) => {
       const endTs = ev.endDate
@@ -59,15 +63,17 @@ export function EventCalendarWidget({
         : new Date(ev.startDate).getTime() + 24 * 3600 * 1000;
       return endTs >= nowTs;
     });
-    return (activeOrFuture.length > 0 ? activeOrFuture : events).slice(0, 6);
-  }, [events, nowTs]);
+    return (activeOrFuture.length > 0 ? activeOrFuture : events).slice(0, maxEvents);
+  }, [events, nowTs, maxEvents]);
 
   function getStatusNote(ev: CalendarEventItem): string | null {
     const startTs = new Date(ev.startDate).getTime();
     const endTs = ev.endDate
       ? new Date(ev.endDate).getTime() + 24 * 3600 * 1000
       : startTs + 24 * 3600 * 1000;
-    if (startTs <= nowTs && endTs >= nowTs) return 'Идёт сейчас';
+    const durationDays = (endTs - startTs) / (24 * 3600 * 1000);
+    // TZ 2.3: Do not tag semester-long events (e.g. "Начало 1 семестра") as "Идёт сейчас"
+    if (durationDays <= 25 && startTs <= nowTs && endTs >= nowTs) return 'Идёт сейчас';
     if (startTs > nowTs && startTs <= in14DaysTs) return 'Скоро';
     return null;
   }
@@ -110,13 +116,15 @@ export function EventCalendarWidget({
             Академический календарь
           </CardTitle>
         </Link>
-        <button
-          type="button"
-          onClick={() => setShowAdd((v) => !v)}
-          className="text-xs font-semibold text-[#D95B16] hover:underline"
-        >
-          {showAdd ? 'Отмена' : '+ Событие'}
-        </button>
+        {(canEdit || canCreateGlobal) && (
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="text-xs font-semibold text-[#D95B16] hover:underline"
+          >
+            {showAdd ? 'Отмена' : '+ Событие'}
+          </button>
+        )}
       </CardHeader>
 
       <CardContent className="p-0">

@@ -179,6 +179,7 @@ export default function RegistrarPage() {
   const [visibleLimit, setVisibleLimit] = React.useState(PAGE_SIZE);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
+  const [showSpecialFilters, setShowSpecialFilters] = React.useState(false);
 
   // Create student form
   const [iin, setIin] = React.useState('');
@@ -629,53 +630,76 @@ export default function RegistrarPage() {
         </TabsList>
 
         <TabsContent value="students" className="space-y-4">
-          {/* Quick special-category chips */}
+          {/* Quick special-category chips — collapsed behind "Фильтры" for Director (TZ 5.1) */}
           {stats && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  ['ORPHAN', 'Сироты'],
-                  ['DISABILITY', 'Инвалидность'],
-                  ['LARGE_FAMILY', 'Многодетные'],
-                  ['ASP', 'АСП'],
-                  ['DISCOUNT', 'Скидки'],
-                  ['DISTANCE_LEARNING', 'ДО'],
-                  ['GRANT_TRANSFER', 'Перевод на грант'],
-                  ['GROUP_TRANSFER', 'Перевод группы'],
-                  ['ELEVATED_15', '+15% стип.'],
-                  ['NO_SCHOLARSHIP', 'Без стип.'],
-                  ['ATTENDANCE_RISK', 'Пропуски'],
-                  ['FREE_ATTENDANCE', 'Своб. посещ.'],
-                  ['PAYMENT_NOTICE', 'Уведомление'],
-                ] as const
-              ).map(([code, label]) => {
-                const count = stats.byCategory[code] || 0;
-                if (count === 0) return null;
-                const active = filterCategory === code;
-                return (
-                  <button
-                    key={code}
+            <div className="space-y-2">
+              {!canEdit && (
+                <div className="flex items-center gap-2">
+                  <Button
                     type="button"
-                    onClick={() => setFilterCategory(active ? '' : code)}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
-                      active
-                        ? 'border-navy-700 bg-navy-700 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowSpecialFilters((v) => !v)}
                   >
-                    {label} ({count})
-                  </button>
-                );
-              })}
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Сбросить
-                </button>
+                    {showSpecialFilters ? 'Скрыть фильтры категорий' : 'Фильтры (особые категории)'}
+                  </Button>
+                  {hasActiveFilters && (
+                    <Button type="button" size="sm" variant="ghost" onClick={resetFilters}>
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      Сбросить
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {(canEdit || showSpecialFilters) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ['ORPHAN', 'Сироты'],
+                      ['DISABILITY', 'Инвалидность'],
+                      ['LARGE_FAMILY', 'Многодетные'],
+                      ['ASP', 'АСП'],
+                      ['DISCOUNT', 'Скидки'],
+                      ['DISTANCE_LEARNING', 'ДО'],
+                      ['GRANT_TRANSFER', 'Перевод на грант'],
+                      ['GROUP_TRANSFER', 'Перевод группы'],
+                      ['ELEVATED_15', '+15% стип.'],
+                      ['NO_SCHOLARSHIP', 'Без стип.'],
+                      ['ATTENDANCE_RISK', 'Пропуски'],
+                      ['FREE_ATTENDANCE', 'Своб. посещ.'],
+                      ['PAYMENT_NOTICE', 'Уведомление'],
+                    ] as const
+                  ).map(([code, label]) => {
+                    const count = stats.byCategory[code] || 0;
+                    if (count === 0) return null;
+                    const active = filterCategory === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setFilterCategory(active ? '' : code)}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                          active
+                            ? 'border-navy-700 bg-navy-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {label} ({count})
+                      </button>
+                    );
+                  })}
+                  {canEdit && hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Сбросить
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

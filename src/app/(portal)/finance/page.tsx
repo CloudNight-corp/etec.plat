@@ -7,6 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import type { ContingentMeta } from '@/lib/contingent-meta';
+import {
+  labelFundingType,
+  labelStudentStatus,
+  sanitizePaymentNote,
+} from '@/lib/labels';
 
 interface PaymentItem {
   id: string;
@@ -456,13 +461,15 @@ export default function FinancePage() {
                       <p className="font-bold text-slate-900">{s.user.fullName}</p>
                       <p className="text-xs text-slate-500">
                         {s.group.name} • ИИН: {s.user.iin}
-                        {s.status && s.status !== 'ACTIVE' ? ` • ${s.status}` : ''}
+                        {s.status && s.status !== 'ACTIVE'
+                          ? ` • ${labelStudentStatus(s.status)}`
+                          : ''}
                       </p>
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex flex-wrap items-center justify-center gap-1">
                         <Badge variant={s.fundingType === 'STATE_GRANT' ? 'default' : 'secondary'}>
-                          {s.fundingSource}
+                          {labelFundingType(s.fundingSource || s.fundingType)}
                         </Badge>
                         {meta?.discountPercent && (
                           <Badge variant="success">Скидка {meta.discountPercent}%</Badge>
@@ -471,9 +478,19 @@ export default function FinancePage() {
                           <Badge variant="destructive">Уведомление</Badge>
                         )}
                       </div>
-                      {meta?.paymentNote && (
-                        <p className="text-[10px] text-slate-500 mt-0.5">{meta.paymentNote}</p>
-                      )}
+                      {(() => {
+                        const cleanNote = sanitizePaymentNote(meta?.paymentNote);
+                        if (!cleanNote) return null;
+                        if (
+                          meta?.paymentStatus === 'NOTICE_SENT' &&
+                          /^уведомление$/i.test(cleanNote)
+                        ) {
+                          return null;
+                        }
+                        return (
+                          <p className="text-[10px] text-slate-500 mt-0.5">{cleanNote}</p>
+                        );
+                      })()}
                     </td>
                     <td className="p-3 text-right text-xs">
                       {s.tuitionFee.toLocaleString('ru-RU')} ₸

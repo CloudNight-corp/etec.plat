@@ -63,6 +63,20 @@ export async function POST(req: Request) {
     const requestNumber = `ЦОО-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
     const plannedAt = new Date(Date.now() + 2 * 24 * 3600 * 1000);
 
+    // TZ 5.2 & 6.2: "Справка с места учёбы / обучается в колледже" is auto-issued immediately
+    // if student status is ACTIVE and there are no financial blocks!
+    const isAutoStudyCert =
+      /справка\s+с\s+места\s+уч[её]бы|обучается\s+в\s+колледже/i.test(parsed.serviceName) &&
+      !/военкомат/i.test(parsed.serviceName);
+    const thresholdSetting = await prisma.systemSetting.findUnique({
+      where: { key: 'debt_block_threshold_kzt' },
+    });
+    const debtThreshold = Number(thresholdSetting?.value || 100000);
+    const eligibleForAuto =
+      isAutoStudyCert &&
+      user.studentProfile.status === 'ACTIVE' &&
+      user.studentProfile.tuitionDebt <= debtThreshold;
+
     const created = await prisma.serviceRequest.create({
       data: {
         requestNumber,
@@ -70,20 +84,32 @@ export async function POST(req: Request) {
         category: parsed.category,
         serviceName: parsed.serviceName,
         comment: parsed.comment || null,
-        status: 'NEW',
+        status: eligibleForAuto ? 'READY' : 'NEW',
         plannedAt,
+        completedAt: eligibleForAuto ? new Date() : null,
+        resultNote: eligibleForAuto
+          ? 'Справка сформирована автоматически (статус «Обучается», ограничений нет).'
+          : null,
+        resultFileKey: eligibleForAuto
+          ? `/api/reports/certificate?studentId=${user.studentProfile.id}&purpose=PSC`
+          : null,
+        resultFileName: eligibleForAuto
+          ? `Справка_с_места_учёбы_${requestNumber}.pdf`
+          : null,
       },
     });
 
-    await notifyRoleGroup(
-      ['REGISTRAR'],
-      `Новая заявка ЦОО ${requestNumber}`,
-      `${user.fullName}: ${parsed.serviceName}`,
-      '/services',
-      'SERVICE_REQUEST'
-    );
+    if (!eligibleForAuto) {
+      await notifyRoleGroup(
+        ['REGISTRAR'],
+        `Новая заявка ЦОО ${requestNumber}`,
+        `${user.fullName}: ${parsed.serviceName}`,
+        '/services',
+        'SERVICE_REQUEST'
+      );
+    }
 
-    return NextResponse.json({ request: created }, { status: 201 });
+    return NextResponse.json({ request: created, autoIssued: eligibleForAuto }, { status: 201 });
   } catch (err) {
     console.error('[Services POST]', err);
     return NextResponse.json({ error: 'Ошибка подачи заявки' }, { status: 400 });
