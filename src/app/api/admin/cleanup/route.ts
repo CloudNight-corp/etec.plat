@@ -34,6 +34,7 @@ export async function POST() {
     separatedRoleAssignments: 0,
     migratedTestGroupStudents: 0,
     removedTestGroups: 0,
+    removedStaleNotifications: 0,
   };
 
   // 1. Clean trailing dots & double spaces in User.fullName
@@ -182,6 +183,21 @@ export async function POST() {
       report.updatedGroupCourses++;
     }
   }
+
+  // 8. Remove stale notifications referencing deleted test groups or legacy 80-min times
+  const deletedNotifs = await prisma.notification.deleteMany({
+    where: {
+      OR: [
+        { body: { contains: 'ИС-21-А' } },
+        { body: { contains: 'УА-21-А' } },
+        { title: { contains: 'ИС-21-А' } },
+        { title: { contains: 'УА-21-А' } },
+        { body: { contains: '08:30–09:50' } },
+        { body: { contains: '08:30-09:50' } },
+      ],
+    },
+  });
+  report.removedStaleNotifications = deletedNotifs.count;
 
   await cacheDel('schedule:', true);
 
