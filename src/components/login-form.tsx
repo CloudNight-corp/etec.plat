@@ -12,44 +12,6 @@ import { Input } from '@/components/ui/input';
 import { Dictionary } from '@/lib/i18n';
 import { AppLocale } from '@/lib/utils';
 
-/**
- * Low-contrast Kazakh national ornament (қошқар мүйіз motif) SVG strip for the login backdrop.
- */
-function KazakhOrnamentPattern() {
-  return (
-    <svg
-      className="pointer-events-none select-none absolute inset-0 h-full w-full opacity-[0.07]"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <pattern
-          id="kz-ornament-bottom"
-          x="0"
-          y="0"
-          width="96"
-          height="64"
-          patternUnits="userSpaceOnUse"
-        >
-          <path
-            d="M48 8 C38 8, 30 16, 30 26 C30 34, 36 38, 41 36 C45 34, 46 28, 42 25 C39 23, 36 25, 37 28 M48 8 C58 8, 66 16, 66 26 C66 34, 60 38, 55 36 C51 34, 50 28, 54 25 C57 23, 60 25, 59 28 M48 8 L48 54 M24 54 C32 42, 40 42, 48 54 C56 42, 64 42, 72 54 M12 32 C4 32, 0 24, 6 18 C12 12, 20 18, 16 26 M84 32 C92 32, 96 24, 90 18 C84 12, 76 18, 80 26"
-            fill="none"
-            stroke="#94D2DC"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </pattern>
-      </defs>
-      {/* Bottom border ornament band */}
-      <rect x="0" y="84%" width="100%" height="16%" fill="url(#kz-ornament-bottom)" />
-      {/* Subtle left and right side strips */}
-      <rect x="0" y="0" width="72" height="100%" fill="url(#kz-ornament-bottom)" opacity="0.55" />
-      <rect x="calc(100% - 72px)" y="0" width="72" height="100%" fill="url(#kz-ornament-bottom)" opacity="0.55" />
-    </svg>
-  );
-}
-
 export function LoginForm({
   locale,
   dict,
@@ -188,33 +150,43 @@ export function LoginForm({
   }, []);
 
   return (
-    <div className="relative min-h-screen flex flex-col overflow-hidden bg-gradient-to-br from-[#0F2C38] via-[#133A4B] to-[#0B202C] text-white">
-      <KazakhOrnamentPattern />
-
-      {/* Top Bar: Language Switcher Only (Қаз | Рус | Eng) */}
-      <div className="relative z-10 mx-auto flex w-full max-w-[1160px] items-center justify-end px-6 pt-5">
+    <div
+      className="relative min-h-screen flex flex-col overflow-hidden text-white"
+      style={{
+        background:
+          'radial-gradient(ellipse 68% 58% at 36% 46%, #133140 0%, #0C212E 52%, #081822 100%)',
+      }}
+    >
+      {/* Top Bar: Language Switcher Only (ҚАЗ | РУС | ENG) */}
+      <div className="relative z-10 mx-auto flex w-full max-w-[1180px] items-center justify-end px-6 pt-5">
         <LanguageSwitcher currentLocale={locale} variant="dark-inline" />
       </div>
 
       {/* Center Stage: Left Brand Emblem + Right White Auth Card */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-8 lg:py-12">
-        <div className="w-full max-w-[960px] grid gap-10 lg:grid-cols-12 items-center">
-          {/* Left Column: Official Large Shield-Orbit Emblem + White etecSpace + College Name */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 pt-6 pb-32 lg:py-10 lg:pb-36">
+        <div className="w-full max-w-[920px] grid gap-10 lg:grid-cols-12 items-center">
+          {/* Left Column: Official Large Shield-Orbit Emblem + Warm Glow + White etecSpace + College Name */}
           <div className="lg:col-span-6 flex flex-col items-center text-center space-y-4">
-            <EtecCrestSvg className="h-32 w-32 sm:h-40 sm:w-40 drop-shadow-[0_10px_28px_rgba(234,88,12,0.22)]" />
+            <div className="relative flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute h-40 w-40 rounded-full bg-[#EA580C]/20 blur-2xl"
+              />
+              <EtecCrestSvg className="relative h-32 w-32 sm:h-40 sm:w-40 drop-shadow-[0_0_26px_rgba(234,88,12,0.36)]" />
+            </div>
             <div className="space-y-1.5">
               <h1 className="font-display text-4xl sm:text-[42px] font-extrabold tracking-tight text-white leading-none">
                 etecSpace
               </h1>
-              <p className="text-sm sm:text-[15px] text-slate-300/90 font-normal">
+              <p className="text-sm sm:text-[15px] text-slate-300/80 font-normal">
                 {dict.brand.collegeFull}
               </p>
             </div>
           </div>
 
-          {/* Right Column: Crisp White Auth Card (TZ Section 3) */}
+          {/* Right Column: Crisp White Auth Card */}
           <div className="lg:col-span-6 flex justify-center lg:justify-end">
-            <div className="w-full max-w-[400px] rounded-xl bg-white text-[#182840] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.45)] p-6 sm:p-7 space-y-5">
+            <div className="w-full max-w-[392px] rounded-2xl bg-white text-[#182840] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.55)] p-6 sm:p-7 space-y-5">
               <h2 className="font-display text-xl font-extrabold text-[#182840]">
                 Авторизация
               </h2>
@@ -411,8 +383,11 @@ export function LoginForm({
         </div>
       </main>
 
-      {/* Bottom Institutional Copyright */}
-      <footer className="relative z-10 py-4 px-6 text-center text-[11px] text-slate-300/70">
+      {/* Bottom Glass Band with Repeating Kazakh Ornament Frieze */}
+      <div className="login-bottom-pattern" aria-hidden="true" />
+
+      {/* Bottom Institutional Copyright over Glass Ornament Band */}
+      <footer className="fixed bottom-0 left-0 right-0 z-10 pointer-events-none py-3.5 px-6 text-center text-[11px] text-slate-300/80 tracking-[0.01em]">
         © {dict.brand.collegeFull} — etecSpace
       </footer>
     </div>

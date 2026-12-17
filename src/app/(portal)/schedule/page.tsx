@@ -31,6 +31,7 @@ import { Input } from '@/components/ui/input';
 import { CLASS_TYPE_RU, cleanSubjectDisplayName } from '@/lib/labels';
 import {
   DEFAULT_TIME_SLOTS,
+  slotDurationMinutes,
   type DayBellOverride,
   type LessonTimeSlot,
 } from '@/lib/time-slots';
@@ -474,7 +475,7 @@ export default function SchedulePage() {
             Расписание занятий
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Стандартная пара — 90 минут · Единая сетка занятий для преподавателей, групп и студентов
+            Стандартная пара — {timeSlots[0] ? slotDurationMinutes(timeSlots[0]) : 80} минут · Единая сетка занятий для преподавателей, групп и студентов
           </p>
         </div>
 
