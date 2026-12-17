@@ -100,12 +100,63 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  let body: { initialPassword?: string } = {};
+  let body: { initialPassword?: string; action?: string } = {};
   try {
     body = await req.json();
   } catch {
     body = {};
   }
+
+  // Dedicated action: completely remove fictional seeded demo accounts so nobody can log into them
+  if (body.action === 'PURGE_DEMO_ACCOUNTS') {
+    const demoLogins = ['student1', 'student2', 'student3', 'student4', 'student6', 'parent1', 'teacher2', 'curator'];
+    const removed: string[] = [];
+    const deactivated: string[] = [];
+
+    for (const login of demoLogins) {
+      const target = await prisma.user.findUnique({
+        where: { login },
+        include: { studentProfile: { select: { id: true } } },
+      });
+      if (!target) continue;
+
+      if (target.studentProfile) {
+        const sid = target.studentProfile.id;
+        await prisma.parentStudentLink.deleteMany({ where: { studentId: sid } });
+        await prisma.grade.deleteMany({ where: { studentId: sid } });
+        await prisma.gradeStatementRow.deleteMany({ where: { studentId: sid } });
+        await prisma.submission.deleteMany({ where: { studentId: sid } });
+        await prisma.paymentRecord.deleteMany({ where: { studentId: sid } });
+        await prisma.orderItem.deleteMany({ where: { studentId: sid } });
+        await prisma.serviceRequest.deleteMany({ where: { studentId: sid } });
+        await prisma.student.delete({ where: { id: sid } });
+      }
+
+      await prisma.parentStudentLink.deleteMany({ where: { parentUserId: target.id } });
+      await prisma.notification.deleteMany({ where: { userId: target.id } });
+      await prisma.mailMessage.deleteMany({
+        where: { OR: [{ senderId: target.id }, { recipientId: target.id }] },
+      });
+      await prisma.userRoleAssignment.deleteMany({ where: { userId: target.id } });
+      await prisma.auditLog.deleteMany({
+        where: { OR: [{ actorId: target.id }, { approverId: target.id }] },
+      });
+
+      try {
+        await prisma.user.delete({ where: { id: target.id } });
+        removed.push(`${login} (${target.fullName})`);
+      } catch {
+        await prisma.user.update({
+          where: { id: target.id },
+          data: { isActive: false, login: `disabled_${target.id.slice(-8)}` },
+        });
+        deactivated.push(`${login} (${target.fullName})`);
+      }
+    }
+
+    return NextResponse.json({ ok: true, removed, deactivated });
+  }
+
   const initialPassword = (body.initialPassword || 'Etec2026!').trim();
   if (initialPassword.length < 6) {
     return NextResponse.json({ error: 'Стартовый пароль должен быть не короче 6 символов' }, { status: 400 });
