@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, ChevronRight, Clock, Download, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -42,6 +42,27 @@ export default function WorkloadAuditPage() {
   const [search, setSearch] = React.useState('');
   const [onlyWithHours, setOnlyWithHours] = React.useState(true);
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
+  const [downloadingId, setDownloadingId] = React.useState<string | null>(null);
+
+  async function downloadTeacherRegister(teacherId: string, fullName: string) {
+    setDownloadingId(teacherId);
+    try {
+      const res = await fetch(
+        `/api/workload-audit/export?teacherId=${encodeURIComponent(teacherId)}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Вычитка_${fullName.trim().replace(/\s+/g, '_')}_2026-2027.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   React.useEffect(() => {
     void (async () => {
@@ -103,7 +124,7 @@ export default function WorkloadAuditPage() {
             Вычитка преподавателей
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            Фактические часы по расписанию (1 пара 90 мин = 2 ак. ч.): разбивка по дням, итог за неделю и месяц. Замены на учёт часов не влияют.
+            Фактические часы по расписанию (1 пара = 2 ак. ч.): разбивка по дням, итог за неделю/месяц и выгрузка ведомости по Приказу №130 (Приложение 7) для каждого педагога. Замены на учёт часов не влияют.
           </p>
         </div>
 
@@ -186,12 +207,13 @@ export default function WorkloadAuditPage() {
                 <th className="p-3 text-center">Сб</th>
                 <th className="p-3 text-right">Неделя</th>
                 <th className="p-3 text-right">Месяц</th>
+                <th className="p-3 text-right">Ведомость (Приказ №130)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-xs text-slate-400">
+                  <td colSpan={11} className="p-8 text-center text-xs text-slate-400">
                     Занятий по заданным условиям не найдено.
                   </td>
                 </tr>
@@ -225,10 +247,30 @@ export default function WorkloadAuditPage() {
                         <td className="p-3 text-right font-extrabold text-[#182840] tabular-nums">
                           {r.monthlyHours} ч
                         </td>
+                        <td
+                          className="p-3 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={downloadingId === r.teacherId}
+                            onClick={() => void downloadTeacherRegister(r.teacherId, r.fullName)}
+                            className="h-8 gap-1.5 border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 hover:text-emerald-900 font-semibold text-xs"
+                          >
+                            {downloadingId === r.teacherId ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                            )}
+                            Скачать
+                          </Button>
+                        </td>
                       </tr>
                       {isOpen && (
                         <tr className="bg-[#F7F9FC]">
-                          <td colSpan={10} className="p-4">
+                          <td colSpan={11} className="p-4">
                             {r.lessons.length === 0 ? (
                               <p className="text-xs text-slate-400">Занятий в расписании нет.</p>
                             ) : (
