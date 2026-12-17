@@ -108,7 +108,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: (l) => (l === 'en' ? 'Grades' : 'Журнал'),
     description: '100-балльный журнал ТиПО РК и посещаемость',
     icon: 'ClipboardCheck',
-    roles: ['TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
+    roles: ['DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
   {
     href: '/classroom',
@@ -181,7 +181,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Оплата',
     description: 'Оплата обучения, поступления и контроль задолженностей',
     icon: 'Wallet',
-    roles: ['DIRECTOR', 'REGISTRAR', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
     requiresCurator: true,
     requiresPaidStudent: true,
   },
@@ -192,7 +192,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Долги',
     description: 'Реестр академических задолженностей: экзамены, РК1/РК2, недопуски',
     icon: 'AlertTriangle',
-    roles: ['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/transcript',
@@ -274,7 +274,10 @@ export const NAV_GROUP_ORDER: NavGroupKey[] = [
 
 function isItemVisible(item: NavItemConfig, role: UserRole, ctx: NavVisibilityContext): boolean {
   if (!item.roles.includes(role)) return false;
-  if (item.requiresCurator && (role === 'TEACHER' || role === 'CURATOR')) {
+  if (
+    item.requiresCurator &&
+    (role === 'TEACHER' || role === 'CURATOR' || role === 'DISPATCHER' || role === 'DEPT_HEAD')
+  ) {
     if (ctx.hasCuratedGroups === false) return false;
   }
   if (item.requiresPaidStudent && (role === 'STUDENT' || role === 'PARENT')) {

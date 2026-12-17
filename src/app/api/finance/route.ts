@@ -48,13 +48,17 @@ export async function GET() {
     });
   }
 
-  if (!['REGISTRAR', 'ADMIN', 'DIRECTOR', 'CURATOR', 'TEACHER'].includes(user.role)) {
+  if (
+    !['REGISTRAR', 'ADMIN', 'DIRECTOR', 'CURATOR', 'TEACHER', 'DISPATCHER', 'DEPT_HEAD'].includes(
+      user.role
+    )
+  ) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  // TZ 5.5: Teacher/Curator sees ONLY their curated groups in Finance
-  const isTeacherOrCurator = user.role === 'CURATOR' || user.role === 'TEACHER';
-  const studentWhere = isTeacherOrCurator
+  // TZ 5.5: Curator-scoped staff see ONLY their curated groups in Finance
+  const isCuratorScoped = ['CURATOR', 'TEACHER', 'DISPATCHER', 'DEPT_HEAD'].includes(user.role);
+  const studentWhere = isCuratorScoped
     ? { group: { curatorId: user.id } }
     : {};
 
@@ -69,7 +73,7 @@ export async function GET() {
       orderBy: [{ tuitionDebt: 'desc' }, { user: { fullName: 'asc' } }],
     }),
     prisma.paymentRecord.findMany({
-      where: isTeacherOrCurator
+      where: isCuratorScoped
         ? { student: { group: { curatorId: user.id } } }
         : {},
       include: {

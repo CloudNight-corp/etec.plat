@@ -89,6 +89,8 @@ export async function GET(req: Request) {
 
   if (user.role === 'TEACHER') {
     whereStream.teacherId = user.id;
+  } else if (user.role === 'DISPATCHER') {
+    whereStream.OR = [{ teacherId: user.id }, { group: { curatorId: user.id } }];
   } else if (user.role === 'CURATOR') {
     whereStream.group = { curatorId: user.id };
   }
@@ -168,7 +170,7 @@ export async function POST(req: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['TEACHER', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!['TEACHER', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -183,7 +185,7 @@ export async function POST(req: Request) {
     if (!stream) {
       return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
     }
-    if (user.role === 'TEACHER' && stream.teacherId !== user.id) {
+    if ((user.role === 'TEACHER' || user.role === 'DISPATCHER') && stream.teacherId !== user.id) {
       return NextResponse.json(
         { error: 'Можно редактировать только свои учебные потоки' },
         { status: 403 }

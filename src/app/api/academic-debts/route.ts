@@ -6,7 +6,7 @@ import { cleanSubjectDisplayName } from '@/lib/labels';
 import { groupAcademicDebtsByStudent } from '@/lib/metrics';
 import { prisma } from '@/lib/prisma';
 
-const ALLOWED_ROLES = ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'TEACHER', 'CURATOR', 'ADMIN'];
+const ALLOWED_ROLES = ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'DISPATCHER', 'TEACHER', 'CURATOR', 'ADMIN'];
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
   }));
 
   let curatedGroups: Array<{ id: string; name: string }> = [];
-  if (user.role === 'TEACHER' || user.role === 'CURATOR') {
+  if (user.role === 'TEACHER' || user.role === 'CURATOR' || user.role === 'DISPATCHER') {
     const [curGroups, taughtStreams] = await Promise.all([
       prisma.group.findMany({
         where: { curatorId: user.id },

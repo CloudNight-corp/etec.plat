@@ -149,12 +149,12 @@ export async function GET(req: Request) {
         : Promise.resolve([]),
       ['DISPATCHER', 'ADMIN'].includes(user.role)
         ? prisma.user.findMany({
-            where: { role: 'TEACHER', isActive: true },
+            where: { role: { in: ['TEACHER', 'DISPATCHER', 'DEPT_HEAD'] }, isActive: true },
             select: { id: true, fullName: true },
             orderBy: { fullName: 'asc' },
           })
         : Promise.resolve([]),
-      user.role === 'TEACHER'
+      ['TEACHER', 'CURATOR', 'DISPATCHER', 'DEPT_HEAD'].includes(user.role)
         ? prisma.group.findMany({
             where: { curatorId: user.id },
             select: { id: true, name: true, course: true },

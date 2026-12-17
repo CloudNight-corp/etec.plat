@@ -529,8 +529,8 @@ export default function SchedulePage() {
         </div>
       )}
 
-      {/* Teacher Curator Quick-Switch (TZ 5.5: Curated groups inside Schedule) */}
-      {role === 'TEACHER' && curatedGroups.length > 0 && (
+      {/* Staff Curator Quick-Switch (TZ 5.5: Curated groups inside Schedule) */}
+      {curatedGroups.length > 0 && (
         <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-bold text-[#182840] inline-flex items-center gap-1.5 mr-1">
             <Users className="h-3.5 w-3.5 text-[#EA580C]" />

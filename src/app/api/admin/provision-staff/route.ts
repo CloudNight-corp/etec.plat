@@ -157,6 +157,164 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, removed, deactivated });
   }
 
+  // Dedicated action: sync real administrative staff (Registrar, Dept Head + Curator, Dispatcher + Curator)
+  if (body.action === 'SYNC_ADMIN_STAFF') {
+    const initialPwd = (body.initialPassword || 'Etec2026!').trim();
+    const pwdHash = await hashPassword(initialPwd);
+    const changes: string[] = [];
+
+    // 1. Офис-регистратор -> Мадалимова Гүлзат Амантайқызы (login: madalimova.g)
+    const regUser =
+      (await prisma.user.findUnique({ where: { login: 'madalimova.g' } })) ||
+      (await prisma.user.findUnique({ where: { login: 'registrar' } })) ||
+      (await prisma.user.findFirst({ where: { role: 'REGISTRAR', isActive: true } }));
+    if (regUser) {
+      await prisma.user.update({
+        where: { id: regUser.id },
+        data: {
+          fullName: 'Мадалимова Гүлзат Амантайқызы',
+          login: 'madalimova.g',
+          email: 'madalimova.g@etec.edu.kz',
+          role: 'REGISTRAR',
+          passwordHash: pwdHash,
+          isActive: true,
+          widgetConfigJson: patchWidgetConfigJson(regUser.widgetConfigJson, {
+            mustChangePassword: true,
+          }),
+        },
+      });
+      changes.push(`REGISTRAR: ${regUser.login} -> madalimova.g (Мадалимова Гүлзат Амантайқызы)`);
+    }
+
+    // 2. Зав. отделением + Куратор -> Акжанов Ерлан Құандыкович (login: akzhanov.e)
+    const akzhanov = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { login: 'akzhanov.e' },
+          { fullName: { contains: 'Акжанов', mode: 'insensitive' } },
+        ],
+      },
+    });
+    const oldDeptHead = await prisma.user.findUnique({ where: { login: 'depthead' } });
+
+    if (akzhanov) {
+      if (oldDeptHead && oldDeptHead.id !== akzhanov.id) {
+        await mergeUserInto(oldDeptHead.id, akzhanov.id);
+        changes.push(`Merged old placeholder depthead (${oldDeptHead.fullName}) into akzhanov.e`);
+      }
+      await prisma.user.update({
+        where: { id: akzhanov.id },
+        data: {
+          fullName: 'Акжанов Ерлан Құандыкович',
+          login: 'akzhanov.e',
+          email: 'akzhanov.e@etec.edu.kz',
+          role: 'DEPT_HEAD',
+          passwordHash: pwdHash,
+          isActive: true,
+          widgetConfigJson: patchWidgetConfigJson(akzhanov.widgetConfigJson, {
+            mustChangePassword: true,
+          }),
+        },
+      });
+      changes.push(`DEPT_HEAD (+Curator): akzhanov.e (Акжанов Ерлан Құандыкович)`);
+    } else if (oldDeptHead) {
+      await prisma.user.update({
+        where: { id: oldDeptHead.id },
+        data: {
+          fullName: 'Акжанов Ерлан Құандыкович',
+          login: 'akzhanov.e',
+          email: 'akzhanov.e@etec.edu.kz',
+          role: 'DEPT_HEAD',
+          passwordHash: pwdHash,
+          isActive: true,
+          widgetConfigJson: patchWidgetConfigJson(oldDeptHead.widgetConfigJson, {
+            mustChangePassword: true,
+          }),
+        },
+      });
+      changes.push(`DEPT_HEAD: depthead -> akzhanov.e (Акжанов Ерлан Құандыкович)`);
+    }
+
+    // 3. Диспетчер + Куратор + Преподаватель -> Қалижан Арайлым Қалижанқызы (login: kalizhan.a)
+    const kalizhan = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { login: 'kalizhan.a' },
+          { fullName: { contains: 'Қалижан', mode: 'insensitive' } },
+          { fullName: { contains: 'Калижан', mode: 'insensitive' } },
+        ],
+      },
+    });
+    const oldDispatcher = await prisma.user.findUnique({ where: { login: 'dispatcher' } });
+
+    if (kalizhan) {
+      if (oldDispatcher && oldDispatcher.id !== kalizhan.id) {
+        await mergeUserInto(oldDispatcher.id, kalizhan.id);
+        changes.push(`Merged old placeholder dispatcher (${oldDispatcher.fullName}) into kalizhan.a`);
+      }
+      await prisma.user.update({
+        where: { id: kalizhan.id },
+        data: {
+          fullName: 'Қалижан Арайлым Қалижанқызы',
+          login: 'kalizhan.a',
+          email: 'kalizhan.a@etec.edu.kz',
+          role: 'DISPATCHER',
+          passwordHash: pwdHash,
+          isActive: true,
+          widgetConfigJson: patchWidgetConfigJson(kalizhan.widgetConfigJson, {
+            mustChangePassword: true,
+          }),
+        },
+      });
+      changes.push(`DISPATCHER (+Curator): kalizhan.a (Қалижан Арайлым Қалижанқызы)`);
+    } else if (oldDispatcher) {
+      await prisma.user.update({
+        where: { id: oldDispatcher.id },
+        data: {
+          fullName: 'Қалижан Арайлым Қалижанқызы',
+          login: 'kalizhan.a',
+          email: 'kalizhan.a@etec.edu.kz',
+          role: 'DISPATCHER',
+          passwordHash: pwdHash,
+          isActive: true,
+          widgetConfigJson: patchWidgetConfigJson(oldDispatcher.widgetConfigJson, {
+            mustChangePassword: true,
+          }),
+        },
+      });
+      changes.push(`DISPATCHER: dispatcher -> kalizhan.a (Қалижан Арайлым Қалижанқызы)`);
+    }
+
+    // Return complete active staff roster for fresh Excel export
+    const roster = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        role: { in: ['DIRECTOR', 'DEPT_HEAD', 'REGISTRAR', 'DISPATCHER', 'TEACHER', 'CURATOR'] },
+      },
+      select: {
+        id: true,
+        role: true,
+        fullName: true,
+        login: true,
+        _count: { select: { teachingStreams: true } },
+        curatedGroups: { select: { name: true }, orderBy: { name: 'asc' } },
+      },
+      orderBy: [{ fullName: 'asc' }],
+    });
+
+    return NextResponse.json({
+      ok: true,
+      changes,
+      roster: roster.map((r) => ({
+        role: r.role,
+        fullName: r.fullName,
+        login: r.login,
+        streamsCount: r._count.teachingStreams,
+        curatedGroups: r.curatedGroups.map((g) => g.name),
+      })),
+    });
+  }
+
   const initialPassword = (body.initialPassword || 'Etec2026!').trim();
   if (initialPassword.length < 6) {
     return NextResponse.json({ error: 'Стартовый пароль должен быть не короче 6 символов' }, { status: 400 });

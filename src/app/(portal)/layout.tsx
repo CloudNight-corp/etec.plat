@@ -42,10 +42,9 @@ export default async function PortalLayout({
     parentChildren.find((c) => c.studentId === cookieChildId) ?? parentChildren[0] ?? null;
 
   // Determine dynamic nav visibility (Curator status & Paid funding)
-  const curatedGroupsCount =
-    user.role === 'TEACHER' || user.role === 'CURATOR'
-      ? await prisma.group.count({ where: { curatorId: user.id } })
-      : 0;
+  const curatedGroupsCount = ['TEACHER', 'CURATOR', 'DISPATCHER', 'DEPT_HEAD'].includes(user.role)
+    ? await prisma.group.count({ where: { curatorId: user.id } })
+    : 0;
 
   const isPaidStudent =
     user.role === 'STUDENT'
