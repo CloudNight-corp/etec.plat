@@ -55,15 +55,34 @@ async function mergeUserInto(sourceId: string, targetId: string) {
     where: { substituteTeacherId: sourceId },
     data: { substituteTeacherId: targetId },
   });
+  await prisma.schedule.updateMany({ where: { approvedBy: sourceId }, data: { approvedBy: targetId } });
   await prisma.umkMaterial.updateMany({ where: { uploadedBy: sourceId }, data: { uploadedBy: targetId } });
   await prisma.assignment.updateMany({ where: { createdBy: sourceId }, data: { createdBy: targetId } });
+  await prisma.libraryBook.updateMany({ where: { uploadedBy: sourceId }, data: { uploadedBy: targetId } });
+  await prisma.announcement.updateMany({ where: { authorId: sourceId }, data: { authorId: targetId } });
+  await prisma.academicCalendarEvent.updateMany({ where: { createdBy: sourceId }, data: { createdBy: targetId } });
+  await prisma.examSchedule.updateMany({ where: { examinerId: sourceId }, data: { examinerId: targetId } });
+  await prisma.examSchedule.updateMany({ where: { createdBy: sourceId }, data: { createdBy: targetId } });
+  await prisma.gradeStatement.updateMany({ where: { submittedBy: sourceId }, data: { submittedBy: targetId } });
+  await prisma.gradeStatement.updateMany({ where: { approvedBy: sourceId }, data: { approvedBy: targetId } });
+  await prisma.gradeUnlockRequest.updateMany({ where: { teacherId: sourceId }, data: { teacherId: targetId } });
+  await prisma.gradeUnlockRequest.updateMany({ where: { reviewedBy: sourceId }, data: { reviewedBy: targetId } });
+  await prisma.submission.updateMany({ where: { gradedBy: sourceId }, data: { gradedBy: targetId } });
+  await prisma.documentVerification.updateMany({ where: { issuedBy: sourceId }, data: { issuedBy: targetId } });
   await prisma.mailMessage.updateMany({ where: { senderId: sourceId }, data: { senderId: targetId } });
   await prisma.mailMessage.updateMany({ where: { recipientId: sourceId }, data: { recipientId: targetId } });
   await prisma.notification.deleteMany({ where: { userId: sourceId } });
   await prisma.userRoleAssignment.deleteMany({ where: { userId: sourceId } });
   await prisma.auditLog.updateMany({ where: { actorId: sourceId }, data: { actorId: targetId } });
   await prisma.auditLog.updateMany({ where: { approverId: sourceId }, data: { approverId: targetId } });
-  await prisma.user.delete({ where: { id: sourceId } });
+  try {
+    await prisma.user.delete({ where: { id: sourceId } });
+  } catch {
+    await prisma.user.update({
+      where: { id: sourceId },
+      data: { isActive: false, login: `archived_${sourceId.slice(-8)}` },
+    });
+  }
 }
 
 /**
@@ -133,15 +152,7 @@ export async function POST(req: Request) {
       stub._count.curatedGroups === 0 &&
       stub._count.substituteSchedules === 0
     ) {
-      await prisma.notification.deleteMany({ where: { userId: stub.id } });
-      await prisma.mailMessage.deleteMany({
-        where: { OR: [{ senderId: stub.id }, { recipientId: stub.id }] },
-      });
-      await prisma.userRoleAssignment.deleteMany({ where: { userId: stub.id } });
-      await prisma.auditLog.deleteMany({
-        where: { OR: [{ actorId: stub.id }, { approverId: stub.id }] },
-      });
-      await prisma.user.delete({ where: { id: stub.id } });
+      await mergeUserInto(stub.id, user.id);
       removedStubs.push(`${stubLogin} (${stub.fullName})`);
     }
   }
