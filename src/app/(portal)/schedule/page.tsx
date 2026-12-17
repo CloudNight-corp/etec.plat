@@ -3,7 +3,10 @@
 import {
   AlertTriangle,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Info,
   MapPin,
   Pencil,
   Plus,
@@ -206,6 +209,32 @@ export default function SchedulePage() {
   const [timeSlotsModalOpen, setTimeSlotsModalOpen] = React.useState(false);
 
   const [groupId, setGroupId] = React.useState(initialGroup);
+  const [weekStart, setWeekStart] = React.useState('');
+  const [showAllTemplate, setShowAllTemplate] = React.useState(false);
+  const [weekMeta, setWeekMeta] = React.useState<{
+    weekStart: string;
+    weekEnd: string;
+    prevWeekStart: string;
+    nextWeekStart: string;
+    todayIso: string;
+    rangeLabel: string;
+    days: Array<{
+      dayOfWeek: number;
+      date: string;
+      label: string;
+      shortDay: string;
+      fullDay: string;
+      isToday: boolean;
+    }>;
+  } | null>(null);
+  const [inactiveGroups, setInactiveGroups] = React.useState<
+    Array<{
+      groupName: string;
+      kind: string;
+      statusLabel: string;
+      nextTheoryStart: string | null;
+    }>
+  >([]);
   const [gridSearch, setGridSearch] = React.useState('');
   const [overlapWarning, setOverlapWarning] = React.useState('');
   const [error, setError] = React.useState('');
@@ -264,9 +293,15 @@ export default function SchedulePage() {
   const [exType, setExType] = React.useState('Экзамен');
 
   const load = React.useCallback(async () => {
+    const qs = new URLSearchParams();
+    if (groupId) qs.set('groupId', groupId);
+    if (weekStart) qs.set('weekStart', weekStart);
+    if (showAllTemplate) qs.set('showAll', '1');
+    const qsStr = qs.toString() ? `?${qs.toString()}` : '';
+
     const [meRes, schRes, exRes] = await Promise.all([
       fetch('/api/auth/me', { cache: 'no-store' }),
-      fetch(`/api/schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
+      fetch(`/api/schedules${qsStr}`, { cache: 'no-store' }),
       fetch(`/api/exam-schedules${groupId ? `?groupId=${groupId}` : ''}`, { cache: 'no-store' }),
     ]);
     if (meRes.ok) {
@@ -282,6 +317,8 @@ export default function SchedulePage() {
       setTeachers(data.teachers || []);
       setCanManage(Boolean(data.canManage));
       setCanEditBell(Boolean(data.canEditBellSchedule));
+      if (data.weekMeta) setWeekMeta(data.weekMeta);
+      setInactiveGroups(data.inactiveGroups || []);
       if (Array.isArray(data.timeSlots) && data.timeSlots.length > 0) {
         setTimeSlots(data.timeSlots);
       }
@@ -295,7 +332,7 @@ export default function SchedulePage() {
       const exData = await exRes.json();
       setExams(exData.exams || []);
     }
-  }, [groupId, streamId, exStreamId, subTeacherId, exExaminerId]);
+  }, [groupId, weekStart, showAllTemplate, streamId, exStreamId, subTeacherId, exExaminerId]);
 
   React.useEffect(() => {
     void load();
@@ -608,6 +645,104 @@ export default function SchedulePage() {
 
       {viewMode === 'CLASSES' && (
         <>
+          {/* Calendar Week Navigator + Study-Graph Mode Toggle */}
+          {weekMeta && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs"
+                  onClick={() => setWeekStart(weekMeta.prevWeekStart)}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Пред. неделя
+                </Button>
+                <div className="rounded-md bg-[#F7F9FC] border border-slate-200 px-3 py-1.5 text-xs font-extrabold text-[#182840] tabular-nums">
+                  {weekMeta.rangeLabel}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs"
+                  onClick={() => setWeekStart(weekMeta.nextWeekStart)}
+                >
+                  След. неделя
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+                {weekStart && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2.5 text-xs text-[#EA580C]"
+                    onClick={() => setWeekStart('')}
+                  >
+                    Текущая неделя
+                  </Button>
+                )}
+                <input
+                  type="date"
+                  value={weekStart || weekMeta.todayIso}
+                  onChange={(e) => setWeekStart(e.target.value)}
+                  aria-label="Выбрать дату недели"
+                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-[#182840]"
+                />
+              </div>
+
+              {canManage && (
+                <div className="inline-flex rounded-lg border border-slate-200 bg-[#F7F9FC] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTemplate(false)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      !showAllTemplate ? 'bg-[#182840] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    По графику недели
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTemplate(true)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      showAllTemplate ? 'bg-[#182840] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Все шаблонные пары
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Informational note when groups are on practice / session / vacation on selected week */}
+          {!showAllTemplate && inactiveGroups.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] px-4 py-2.5 text-xs text-slate-600 flex flex-wrap items-center gap-2">
+              <Info className="h-4 w-4 text-[#EA580C] shrink-0" />
+              <span className="font-semibold text-[#182840]">
+                По графику учебного процесса на этой неделе не на теоретическом обучении ({inactiveGroups.length}):
+              </span>
+              {inactiveGroups.slice(0, 6).map((ig) => (
+                <span
+                  key={ig.groupName}
+                  className="rounded bg-white px-2 py-0.5 border border-slate-200 text-[11px]"
+                >
+                  <strong>{ig.groupName}</strong> — {ig.statusLabel}
+                  {ig.nextTheoryStart
+                    ? ` (учёба с ${ig.nextTheoryStart.slice(8, 10)}.${ig.nextTheoryStart.slice(5, 7)})`
+                    : ''}
+                </span>
+              ))}
+              {inactiveGroups.length > 6 && (
+                <span className="text-[11px] text-slate-400">
+                  и ещё {inactiveGroups.length - 6} гр.
+                </span>
+              )}
+            </div>
+          )}
+
           {canManage && (
             <Card className="border-slate-200">
               <CardHeader className="pb-3 border-b border-slate-100">
@@ -700,11 +835,35 @@ export default function SchedulePage() {
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {DAYS.map((day) => {
               const dayItems = visibleSchedules.filter((s) => s.dayOfWeek === day.num);
+              const metaDay = weekMeta?.days.find((d) => d.dayOfWeek === day.num);
               return (
-                <Card key={day.num} className="border-slate-200 flex flex-col overflow-hidden">
-                  <CardHeader className="bg-[#F7F9FC] py-3 border-b border-slate-200/80">
-                    <CardTitle className="text-sm font-bold text-[#182840] flex items-center justify-between">
-                      <span>{day.label}</span>
+                <Card
+                  key={day.num}
+                  className={`flex flex-col overflow-hidden ${
+                    metaDay?.isToday ? 'border-[#EA580C]/60 ring-1 ring-[#EA580C]/20' : 'border-slate-200'
+                  }`}
+                >
+                  <CardHeader
+                    className={`py-3 border-b ${
+                      metaDay?.isToday
+                        ? 'bg-[#FDF2EA]/80 border-[#EA580C]/20'
+                        : 'bg-[#F7F9FC] border-slate-200/80'
+                    }`}
+                  >
+                    <CardTitle className="text-sm font-bold text-[#182840] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5">
+                        <span>{day.label}</span>
+                        {metaDay && (
+                          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                            · {metaDay.label}
+                          </span>
+                        )}
+                        {metaDay?.isToday && (
+                          <span className="rounded bg-[#182840] px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                            Сегодня
+                          </span>
+                        )}
+                      </span>
                       <Badge variant="outline">{dayItems.length}</Badge>
                     </CardTitle>
                   </CardHeader>

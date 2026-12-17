@@ -12,6 +12,14 @@ import {
   ScheduleWeekType,
 } from '@/lib/schedule-collisions';
 import {
+  getGroupPeriodOnDate,
+  getGroupStudyGraph,
+  getNextTheoryStart,
+  getWeekMeta,
+  isGroupStudyingOnDate,
+  STUDY_PERIOD_LABELS,
+} from '@/lib/study-graph';
+import {
   getConfiguredTimeSlots,
   getDayBellOverrides,
   resolveSlotTime,
@@ -68,6 +76,10 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const groupIdParam = searchParams.get('groupId') || '';
+  const weekStartParam = searchParams.get('weekStart') || '';
+  const showAllParam =
+    searchParams.get('showAll') === '1' && ['DISPATCHER', 'ADMIN'].includes(user.role);
+  const weekMeta = getWeekMeta(weekStartParam);
 
   const cookieStore = await cookies();
   const activeChildId =
@@ -75,7 +87,7 @@ export async function GET(req: Request) {
       ? cookieStore.get(ACTIVE_CHILD_COOKIE)?.value || user.parentLinks[0]?.studentId || ''
       : '';
 
-  const cacheKey = `schedule:v3:${user.role}:${user.id}:${groupIdParam}:${activeChildId}`;
+  const cacheKey = `schedule:v4:${user.role}:${user.id}:${groupIdParam}:${activeChildId}:${weekMeta.weekStart}:${showAllParam ? 'all' : 'graph'}`;
   const cached = await cacheGet<Record<string, unknown>>(cacheKey);
   if (cached) {
     return NextResponse.json(cached);
@@ -112,7 +124,7 @@ export async function GET(req: Request) {
       ? { stream: streamWhere }
       : {};
 
-  const [schedules, allCollegeSchedules, groups, streams, teachers, curatedGroups, timeSlots, dayOverrides] =
+  const [schedules, allCollegeSchedules, groups, streams, teachers, curatedGroups, timeSlots, dayOverrides, studyGraph] =
     await Promise.all([
       prisma.schedule.findMany({
         where: scheduleWhere,
@@ -163,23 +175,72 @@ export async function GET(req: Request) {
         : Promise.resolve([]),
       getConfiguredTimeSlots(prisma),
       getDayBellOverrides(prisma),
+      getGroupStudyGraph(prisma),
     ]);
+
+  const dayDateByDow = new Map<number, { date: string; label: string }>();
+  for (const d of weekMeta.days) {
+    dayDateByDow.set(d.dayOfWeek, { date: d.date, label: d.label });
+  }
+
+  // Filter lessons by per-group Study Process Graph (unless Dispatcher toggles master template mode)
+  const inactiveGroupMap = new Map<
+    string,
+    { groupName: string; kind: string; statusLabel: string; nextTheoryStart: string | null }
+  >();
+  const activeGroupNames = new Set<string>();
+
+  const filteredSchedules = schedules.filter((s) => {
+    const gName = s.stream.group.name;
+    const dayInfo = dayDateByDow.get(s.dayOfWeek);
+    if (!dayInfo) return true;
+    const active = isGroupStudyingOnDate(studyGraph, gName, dayInfo.date);
+    if (active) {
+      activeGroupNames.add(gName);
+      return true;
+    }
+    if (!inactiveGroupMap.has(gName)) {
+      const period = getGroupPeriodOnDate(studyGraph, gName, dayInfo.date);
+      const kind = period?.kind || 'VACATION';
+      inactiveGroupMap.set(gName, {
+        groupName: gName,
+        kind,
+        statusLabel: STUDY_PERIOD_LABELS[kind] || kind,
+        nextTheoryStart: getNextTheoryStart(studyGraph, gName, weekMeta.weekStart),
+      });
+    }
+    return showAllParam;
+  });
+
+  // Only list groups that had NO active theory days on this week as inactive
+  const inactiveGroups = Array.from(inactiveGroupMap.values())
+    .filter((ig) => !activeGroupNames.has(ig.groupName))
+    .sort((a, b) => a.groupName.localeCompare(b.groupName, 'ru'));
 
   const overlapMap =
     allCollegeSchedules.length > 0 ? computeOverlapMap(allCollegeSchedules) : {};
 
   const payload = {
-    schedules: schedules.map((s) => ({
-      ...s,
-      overlaps: overlapMap[s.id] || [],
-      stream: {
-        ...s.stream,
-        subject: {
-          ...s.stream.subject,
-          nameRu: cleanSubjectDisplayName(s.stream.subject.nameRu),
+    schedules: filteredSchedules.map((s) => {
+      const dayInfo = dayDateByDow.get(s.dayOfWeek);
+      return {
+        ...s,
+        lessonDate: dayInfo?.date || null,
+        lessonDateLabel: dayInfo?.label || null,
+        overlaps: overlapMap[s.id] || [],
+        stream: {
+          ...s.stream,
+          subject: {
+            ...s.stream.subject,
+            nameRu: cleanSubjectDisplayName(s.stream.subject.nameRu),
+          },
         },
-      },
-    })),
+      };
+    }),
+    weekMeta,
+    inactiveGroups,
+    showAll: showAllParam,
+    totalTemplateSchedules: schedules.length,
     groups,
     curatedGroups,
     streams: streams.map((st) => ({

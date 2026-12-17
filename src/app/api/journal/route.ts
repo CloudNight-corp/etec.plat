@@ -9,6 +9,11 @@ import {
   getGradeLockStatus,
 } from '@/lib/grading';
 import { prisma } from '@/lib/prisma';
+import {
+  generateLessonDatesForStream,
+  getAlmatyTodayIso,
+  getGroupStudyGraph,
+} from '@/lib/study-graph';
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -22,7 +27,11 @@ export async function GET(req: Request) {
   const semester = searchParams.get('semester')
     ? Number(searchParams.get('semester'))
     : undefined;
-  const lockHours = await getGradeLockHours();
+  const [lockHours, studyGraph] = await Promise.all([
+    getGradeLockHours(),
+    getGroupStudyGraph(prisma),
+  ]);
+  const todayIso = getAlmatyTodayIso();
 
   // Student or Parent view
   if (user.role === 'STUDENT' || user.role === 'PARENT') {
@@ -53,6 +62,7 @@ export async function GET(req: Request) {
       include: {
         subject: true,
         teacher: { select: { id: true, fullName: true } },
+        schedules: { select: { dayOfWeek: true } },
         grades: {
           where: { studentId: student.id },
           orderBy: [{ weekNumber: 'asc' }],
@@ -61,23 +71,34 @@ export async function GET(req: Request) {
       orderBy: [{ semester: 'asc' }, { code: 'asc' }],
     });
 
-    const formatted = streams.map((s) => ({
-      id: s.id,
-      code: s.code,
-      semester: s.semester,
-      academicYear: s.academicYear,
-      subject: s.subject,
-      teacherName: s.teacher.fullName,
-      grades: s.grades.map((g) => ({
-        ...g,
-        lockStatus: getGradeLockStatus(g, s, lockHours),
-      })),
-      summary: calculateStreamSummary(s.grades, s.subject.controlForm),
-    }));
+    const formatted = streams.map((s) => {
+      const datePlan = generateLessonDatesForStream({
+        graph: studyGraph,
+        groupName: student.group.name,
+        scheduledDaysOfWeek: s.schedules.map((sc) => sc.dayOfWeek),
+        semester: s.semester,
+      });
+      return {
+        id: s.id,
+        code: s.code,
+        semester: s.semester,
+        academicYear: s.academicYear,
+        subject: s.subject,
+        teacherName: s.teacher.fullName,
+        lessonDates: datePlan.slots,
+        studyPeriodLabel: datePlan.summaryLabel,
+        grades: s.grades.map((g) => ({
+          ...g,
+          lockStatus: getGradeLockStatus(g, s, lockHours),
+        })),
+        summary: calculateStreamSummary(s.grades, s.subject.controlForm),
+      };
+    });
 
     return NextResponse.json({
       mode: 'STUDENT',
       lockHours,
+      todayIso,
       streams: formatted,
     });
   }
@@ -112,25 +133,41 @@ export async function GET(req: Request) {
     return NextResponse.json({
       mode: 'STAFF',
       lockHours,
+      todayIso,
       streams: [],
       activeStream: null,
+      lessonDates: [],
+      studyPeriodLabel: '',
       rows: [],
     });
   }
 
-  const students = await prisma.student.findMany({
-    where: {
-      groupId: activeStream.groupId,
-      status: 'ACTIVE',
-      ...(activeStream.subgroup > 0 ? { subgroup: activeStream.subgroup } : {}),
-    },
-    include: {
-      user: { select: { id: true, fullName: true, iin: true } },
-      grades: {
-        where: { streamId: activeStream.id },
+  const [students, streamSchedules] = await Promise.all([
+    prisma.student.findMany({
+      where: {
+        groupId: activeStream.groupId,
+        status: 'ACTIVE',
+        ...(activeStream.subgroup > 0 ? { subgroup: activeStream.subgroup } : {}),
       },
-    },
-    orderBy: { user: { fullName: 'asc' } },
+      include: {
+        user: { select: { id: true, fullName: true, iin: true } },
+        grades: {
+          where: { streamId: activeStream.id },
+        },
+      },
+      orderBy: { user: { fullName: 'asc' } },
+    }),
+    prisma.schedule.findMany({
+      where: { streamId: activeStream.id },
+      select: { dayOfWeek: true },
+    }),
+  ]);
+
+  const datePlan = generateLessonDatesForStream({
+    graph: studyGraph,
+    groupName: activeStream.group.name,
+    scheduledDaysOfWeek: streamSchedules.map((sc) => sc.dayOfWeek),
+    semester: activeStream.semester,
   });
 
   const rows = students.map((st) => ({
@@ -148,8 +185,11 @@ export async function GET(req: Request) {
   return NextResponse.json({
     mode: 'STAFF',
     lockHours,
+    todayIso,
     streams,
     activeStream,
+    lessonDates: datePlan.slots,
+    studyPeriodLabel: datePlan.summaryLabel,
     rows,
   });
 }
@@ -158,7 +198,7 @@ const upsertGradeSchema = z.object({
   action: z.enum(['UPSERT_GRADE', 'AUTO_CALC_PK', 'CLOSE_PERIOD']).default('UPSERT_GRADE'),
   streamId: z.string().min(1),
   studentId: z.string().optional(),
-  weekNumber: z.number().int().min(1).max(16).optional(),
+  weekNumber: z.number().int().min(1).max(60).optional(),
   gradeType: z.enum(['CURRENT', 'PK1', 'PK2', 'EXAM']).optional(),
   score: z.number().min(0).max(100).nullable().optional(),
   attendance: z.enum(['PRESENT', 'NU', 'NP']).optional(),
@@ -180,7 +220,7 @@ export async function POST(req: Request) {
 
     const stream = await prisma.stream.findUnique({
       where: { id: parsed.streamId },
-      include: { subject: true },
+      include: { subject: true, group: true, schedules: { select: { dayOfWeek: true } } },
     });
     if (!stream) {
       return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
@@ -192,7 +232,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const lockHours = await getGradeLockHours();
+    const [lockHours, studyGraph] = await Promise.all([
+    getGradeLockHours(),
+    getGroupStudyGraph(prisma),
+  ]);
+  const todayIso = getAlmatyTodayIso();
 
     if (parsed.action === 'CLOSE_PERIOD') {
       const period = parsed.period;
@@ -231,18 +275,30 @@ export async function POST(req: Request) {
     }
 
     if (parsed.action === 'AUTO_CALC_PK') {
-      const students = await prisma.student.findMany({
-        where: {
-          groupId: stream.groupId,
-          status: 'ACTIVE',
-          ...(stream.subgroup > 0 ? { subgroup: stream.subgroup } : {}),
-        },
-        include: { grades: { where: { streamId: stream.id } } },
+      const [students, studyGraph] = await Promise.all([
+        prisma.student.findMany({
+          where: {
+            groupId: stream.groupId,
+            status: 'ACTIVE',
+            ...(stream.subgroup > 0 ? { subgroup: stream.subgroup } : {}),
+          },
+          include: { grades: { where: { streamId: stream.id } } },
+        }),
+        getGroupStudyGraph(prisma),
+      ]);
+
+      const datePlan = generateLessonDatesForStream({
+        graph: studyGraph,
+        groupName: stream.group.name,
+        scheduledDaysOfWeek: stream.schedules.map((sc) => sc.dayOfWeek),
+        semester: stream.semester,
       });
+      const totalSlots = Math.max(datePlan.slots.length, 2);
+      const midSlot = Math.ceil(totalSlots / 2);
 
       for (const st of students) {
-        const pk1Val = calculateCurrentAverage(st.grades, 1, 7);
-        const pk2Val = calculateCurrentAverage(st.grades, 8, 15);
+        const pk1Val = calculateCurrentAverage(st.grades, 1, midSlot);
+        const pk2Val = calculateCurrentAverage(st.grades, midSlot + 1, Math.max(totalSlots, 60));
 
         if (pk1Val !== null && !stream.pk1Closed) {
           const existingPk1 = st.grades.find((g) => g.gradeType === 'PK1');

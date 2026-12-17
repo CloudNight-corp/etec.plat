@@ -73,6 +73,13 @@ interface StaffRow {
   summary: GradeSummary;
 }
 
+interface JournalLessonSlot {
+  slotIndex: number;
+  date: string;
+  label: string;
+  weekdayShort: string;
+}
+
 interface StudentStream {
   id: string;
   code: string;
@@ -86,6 +93,8 @@ interface StudentStream {
     credits: number;
   };
   teacherName: string;
+  lessonDates?: JournalLessonSlot[];
+  studyPeriodLabel?: string;
   grades: GradeCell[];
   summary: GradeSummary;
 }
@@ -120,6 +129,9 @@ export function JournalClient({
   // Staff state
   const [streams, setStreams] = React.useState<StaffStream[]>([]);
   const [activeStream, setActiveStream] = React.useState<StaffStream | null>(null);
+  const [lessonDates, setLessonDates] = React.useState<JournalLessonSlot[]>([]);
+  const [studyPeriodLabel, setStudyPeriodLabel] = React.useState('');
+  const [todayIso, setTodayIso] = React.useState('');
   const [staffRows, setStaffRows] = React.useState<StaffRow[]>([]);
   const [lockHours, setLockHours] = React.useState(48);
 
@@ -131,6 +143,7 @@ export function JournalClient({
     studentId: string;
     studentName: string;
     weekNumber: number;
+    dateLabel?: string;
     gradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM';
     existing?: GradeCell;
   } | null>(null);
@@ -152,7 +165,7 @@ export function JournalClient({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const canEdit = ['TEACHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
+  const canEdit = ['TEACHER', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const isStudentOrParent = role === 'STUDENT' || role === 'PARENT';
 
   const loadJournal = React.useCallback(async () => {
@@ -171,11 +184,14 @@ export function JournalClient({
       }
 
       setLockHours(data.lockHours ?? 48);
+      if (data.todayIso) setTodayIso(data.todayIso);
       if (data.mode === 'STUDENT') {
         setStudentStreams(data.streams || []);
       } else {
         setStreams(data.streams || []);
         setActiveStream(data.activeStream || null);
+        setLessonDates(data.lessonDates || []);
+        setStudyPeriodLabel(data.studyPeriodLabel || '');
         setStaffRows(data.rows || []);
         if (data.activeStream && !streamId) {
           setStreamId(data.activeStream.id);
@@ -195,10 +211,11 @@ export function JournalClient({
     studentName: string,
     weekNumber: number,
     gradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM',
-    existing?: GradeCell
+    existing?: GradeCell,
+    dateLabel?: string
   ) {
     if (!canEdit) return;
-    setEditingCell({ studentId, studentName, weekNumber, gradeType, existing });
+    setEditingCell({ studentId, studentName, weekNumber, dateLabel, gradeType, existing });
     setScoreInput(
       existing?.score !== null && existing?.score !== undefined
         ? String(existing.score)
@@ -296,7 +313,17 @@ export function JournalClient({
     await loadJournal();
   }
 
-  const weeks = Array.from({ length: 15 }, (_, i) => i + 1);
+  const fallbackDates: JournalLessonSlot[] = React.useMemo(
+    () =>
+      Array.from({ length: 15 }, (_, i) => ({
+        slotIndex: i + 1,
+        date: '',
+        label: `Зан. ${i + 1}`,
+        weekdayShort: '',
+      })),
+    []
+  );
+  const displaySlots = lessonDates.length > 0 ? lessonDates : fallbackDates;
 
   // Group teacher/staff streams by clean subject name (NO subject codes like [INFORM-D203])
   const subjectBuckets = React.useMemo(() => {
@@ -454,6 +481,7 @@ export function JournalClient({
                       </CardTitle>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {s.teacherName} · {s.subject.credits} кр. · {s.academicYear} ({s.semester} сем.)
+                        {s.studyPeriodLabel ? ` · График: ${s.studyPeriodLabel}` : ''}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -468,12 +496,25 @@ export function JournalClient({
                     </div>
                   </CardHeader>
                   <CardContent className="p-0 overflow-x-auto">
+                    {(() => {
+                      const stSlots = s.lessonDates && s.lessonDates.length > 0 ? s.lessonDates : fallbackDates;
+                      return (
                     <table className="w-full text-xs text-center border-collapse">
                       <thead>
                         <tr className="bg-[#F7F9FC] text-slate-500 border-b border-slate-200">
-                          {weeks.map((w) => (
-                            <th key={w} className="px-2 py-2 font-semibold min-w-[36px]">
-                              {w}н
+                          {stSlots.map((slot) => (
+                            <th
+                              key={slot.slotIndex}
+                              className={`px-2 py-2 font-semibold min-w-[46px] ${
+                                slot.date && slot.date === todayIso ? 'bg-[#FDF2EA] text-[#C25314]' : ''
+                              }`}
+                            >
+                              <div className="leading-tight tabular-nums">{slot.label}</div>
+                              {slot.weekdayShort && (
+                                <div className="text-[10px] font-normal text-slate-400">
+                                  {slot.weekdayShort}
+                                </div>
+                              )}
                             </th>
                           ))}
                           <th className="px-2.5 py-2 font-bold bg-[#EEF2F7] text-[#182840]">РК1</th>
@@ -485,14 +526,14 @@ export function JournalClient({
                       </thead>
                       <tbody>
                         <tr>
-                          {weeks.map((w) => {
+                          {stSlots.map((slot) => {
                             const g = s.grades.find(
-                              (x) => x.gradeType === 'CURRENT' && x.weekNumber === w
+                              (x) => x.gradeType === 'CURRENT' && x.weekNumber === slot.slotIndex
                             );
                             const txt = renderCellText(g);
                             const low = g?.score !== null && g?.score !== undefined && g.score < 50;
                             return (
-                              <td key={w} className="px-1.5 py-2.5 font-semibold">
+                              <td key={slot.slotIndex} className="px-1.5 py-2.5 font-semibold">
                                 {g?.attendance === 'NP' ? (
                                   <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 text-[11px] font-semibold text-[#2B5EA7]">
                                     н/п
@@ -529,6 +570,8 @@ export function JournalClient({
                         </tr>
                       </tbody>
                     </table>
+                      );
+                    })()}
                   </CardContent>
                 </Card>
               ))
@@ -537,10 +580,11 @@ export function JournalClient({
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {studentStreams.map((s) => {
-              const points = weeks
-                .map((w) => {
+              const stSlots = s.lessonDates && s.lessonDates.length > 0 ? s.lessonDates : fallbackDates;
+              const points = stSlots
+                .map((slot) => {
                   const g = s.grades.find(
-                    (x) => x.gradeType === 'CURRENT' && x.weekNumber === w
+                    (x) => x.gradeType === 'CURRENT' && x.weekNumber === slot.slotIndex
                   );
                   const val =
                     g?.attendance === 'NU'
@@ -548,15 +592,16 @@ export function JournalClient({
                       : g?.attendance === 'NP'
                       ? null
                       : g?.score ?? null;
-                  return { week: w, val };
+                  return { idx: slot.slotIndex, label: slot.label, val };
                 })
-                .filter((p): p is { week: number; val: number } => p.val !== null);
+                .filter((p): p is { idx: number; label: string; val: number } => p.val !== null);
 
               const width = 460;
               const height = 180;
               const pad = 28;
+              const denom = Math.max(1, stSlots.length - 1);
               const coords = points.map((p) => {
-                const x = pad + ((p.week - 1) / 14) * (width - pad * 2);
+                const x = pad + ((p.idx - 1) / denom) * (width - pad * 2);
                 const y = height - pad - (p.val / 100) * (height - pad * 2);
                 return { ...p, x, y };
               });
@@ -566,10 +611,10 @@ export function JournalClient({
                 <Card key={s.id}>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-sm">
-                      {pickLocalized(s.subject, locale)}
+                      {cleanSubjectDisplayName(pickLocalized(s.subject, locale))}
                     </CardTitle>
                     <p className="text-xs text-slate-500">
-                      Динамика оценок (1–15 недели) · Итог: {s.summary.finalScore ?? '—'}
+                      Динамика оценок по датам · Итог: {s.summary.finalScore ?? '—'}
                     </p>
                   </CardHeader>
                   <CardContent>
@@ -609,13 +654,13 @@ export function JournalClient({
                           />
                         )}
                         {coords.map((c) => (
-                          <g key={c.week}>
+                          <g key={c.idx}>
                             <circle cx={c.x} cy={c.y} r="4" fill="#D95B16" stroke="#FFF" strokeWidth="1.5" />
                             <text x={c.x} y={c.y - 8} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#182840">
                               {c.val}
                             </text>
                             <text x={c.x} y={height - 8} textAnchor="middle" fontSize="9" fill="#64748B">
-                              {c.week}н
+                              {c.label}
                             </text>
                           </g>
                         ))}
@@ -789,26 +834,33 @@ export function JournalClient({
             )}
           </div>
 
-          {/* Crisp Inline Legend Strip (matching Screenshot 3) */}
-          <div className="px-4 py-2.5 bg-[#FAFBFD] border-b border-slate-100 flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 font-semibold text-[#2B5EA7]">
-                н/п
+          {/* Crisp Inline Legend Strip + Per-Group Study Graph Window */}
+          <div className="px-4 py-2.5 bg-[#FAFBFD] border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 font-semibold text-[#2B5EA7]">
+                  н/п
+                </span>
+                уважительный пропуск (по справке)
               </span>
-              уважительный пропуск (по справке)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="rounded bg-red-50 px-1.5 py-0.5 font-semibold text-red-700">
-                н/у
+              <span className="inline-flex items-center gap-1.5">
+                <span className="rounded bg-red-50 px-1.5 py-0.5 font-semibold text-red-700">
+                  н/у
+                </span>
+                неуважительный пропуск
               </span>
-              неуважительный пропуск
-            </span>
-            <span>
-              <strong className="text-red-600">красным</strong> — ниже 50 баллов
-            </span>
+              <span>
+                <strong className="text-red-600">красным</strong> — ниже 50 баллов
+              </span>
+            </div>
+            {studyPeriodLabel && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF2EA] border border-[#EA580C]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#C25314]">
+                График обучения {activeStream?.group.name}: {studyPeriodLabel} ({displaySlots.length} зан.)
+              </span>
+            )}
           </div>
 
-          {/* Ultra-clean Spreadsheet Table */}
+          {/* Ultra-clean Spreadsheet Table (Real Calendar Lesson Dates by Study Graph) */}
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
@@ -816,11 +868,29 @@ export function JournalClient({
                   <th className="sticky left-0 z-10 bg-[#FAFBFD] px-4 py-3 text-left font-semibold min-w-[205px] border-r border-slate-100">
                     Студент
                   </th>
-                  {weeks.map((w) => (
-                    <th key={w} className="px-1.5 py-2.5 text-center font-semibold min-w-[38px]">
-                      {w}н
-                    </th>
-                  ))}
+                  {displaySlots.map((slot) => {
+                    const isToday = Boolean(slot.date && slot.date === todayIso);
+                    return (
+                      <th
+                        key={slot.slotIndex}
+                        title={slot.date ? `${slot.label} (${slot.weekdayShort})` : slot.label}
+                        className={`px-1.5 py-2 text-center font-semibold min-w-[46px] ${
+                          isToday ? 'bg-[#FDF2EA] text-[#C25314]' : ''
+                        }`}
+                      >
+                        <div className="leading-tight tabular-nums">{slot.label}</div>
+                        {slot.weekdayShort && (
+                          <div
+                            className={`text-[10px] font-normal mt-0.5 ${
+                              isToday ? 'text-[#EA580C] font-semibold' : 'text-slate-400'
+                            }`}
+                          >
+                            {slot.weekdayShort}
+                          </div>
+                        )}
+                      </th>
+                    );
+                  })}
                   <th className="px-2.5 py-2.5 text-center font-semibold bg-[#F3F6FA] text-[#182840] min-w-[52px]">
                     РК1
                   </th>
@@ -853,7 +923,8 @@ export function JournalClient({
                       </div>
                     </td>
 
-                    {weeks.map((w) => {
+                    {displaySlots.map((slot) => {
+                      const w = slot.slotIndex;
                       const cell = row.grades.find(
                         (g) => g.gradeType === 'CURRENT' && g.weekNumber === w
                       );
@@ -862,8 +933,12 @@ export function JournalClient({
                         cell?.attendance === 'PRESENT' &&
                         cell?.score !== null &&
                         cell.score < 50;
+                      const isToday = Boolean(slot.date && slot.date === todayIso);
                       return (
-                        <td key={w} className="p-0.5 text-center">
+                        <td
+                          key={w}
+                          className={`p-0.5 text-center ${isToday ? 'bg-[#FDF2EA]/35' : ''}`}
+                        >
                           <button
                             type="button"
                             onClick={() =>
@@ -872,10 +947,15 @@ export function JournalClient({
                                 row.fullName,
                                 w,
                                 'CURRENT',
-                                cell
+                                cell,
+                                slot.date ? `${slot.label} (${slot.weekdayShort})` : slot.label
                               )
                             }
-                            title={locked ? 'Заблокировано (Grade-Lock) — нажмите для заявки' : 'Нажмите для ввода оценки'}
+                            title={
+                              locked
+                                ? 'Заблокировано (Grade-Lock) — нажмите для заявки'
+                                : `Ввести оценку за ${slot.label}${slot.weekdayShort ? ` (${slot.weekdayShort})` : ''}`
+                            }
                             className="relative w-full h-9 rounded transition hover:bg-slate-100 flex items-center justify-center font-semibold"
                           >
                             {cell?.attendance === 'NP' ? (
@@ -1052,8 +1132,22 @@ export function JournalClient({
               <div className="rounded-lg bg-[#F7F9FC] border border-slate-200 p-3 text-xs space-y-1">
                 <p className="font-bold text-[#182840]">{editingCell.studentName}</p>
                 <p className="text-slate-500">
-                  Тип: <strong>{editingCell.gradeType}</strong> · Неделя{' '}
-                  <strong>{editingCell.weekNumber}</strong>
+                  Тип:{' '}
+                  <strong>
+                    {editingCell.gradeType === 'CURRENT'
+                      ? 'Текущая оценка'
+                      : editingCell.gradeType}
+                  </strong>{' '}
+                  ·{' '}
+                  {editingCell.dateLabel ? (
+                    <>
+                      Дата занятия: <strong>{editingCell.dateLabel}</strong>
+                    </>
+                  ) : (
+                    <>
+                      Занятие <strong>№ {editingCell.weekNumber}</strong>
+                    </>
+                  )}
                 </p>
                 {editingCell.existing?.lockStatus.locked && (
                   <p className="flex items-center gap-1 font-semibold text-amber-800 pt-1">

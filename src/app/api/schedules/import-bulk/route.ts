@@ -7,6 +7,7 @@ import { cacheDel } from '@/lib/cache';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { normalizeTimeSlots, TIME_SLOTS_SETTING_KEY } from '@/lib/time-slots';
+import { GROUP_STUDY_GRAPH_KEY } from '@/lib/study-graph';
 
 export const maxDuration = 60;
 
@@ -38,6 +39,22 @@ const bulkImportSchema = z.object({
         semester: z.number().int().min(1).max(2).default(1),
       })
     )
+    .optional(),
+  studyGraph: z
+    .object({
+      academicYear: z.string().default('2026-2027'),
+      groups: z.record(
+        z.string(),
+        z.array(
+          z.object({
+            start: z.string(),
+            end: z.string(),
+            kind: z.enum(['THEORY', 'PO', 'UP', 'PP', 'AA', 'IA', 'VACATION']),
+            semester: z.union([z.literal(1), z.literal(2)]),
+          })
+        )
+      ),
+    })
     .optional(),
   items: z
     .array(
@@ -166,6 +183,21 @@ export async function POST(req: Request) {
         },
       });
       savedTimeSlots = normalized;
+    }
+
+    // 1b. Save per-group 2026-2027 Study Process Graph if supplied
+    let studyGraphGroupsCount = 0;
+    if (payload.studyGraph && Object.keys(payload.studyGraph.groups).length > 0) {
+      await prisma.systemSetting.upsert({
+        where: { key: GROUP_STUDY_GRAPH_KEY },
+        update: { value: JSON.stringify(payload.studyGraph) },
+        create: {
+          key: GROUP_STUDY_GRAPH_KEY,
+          value: JSON.stringify(payload.studyGraph),
+          description: 'График учебного процесса по группам (2026-2027)',
+        },
+      });
+      studyGraphGroupsCount = Object.keys(payload.studyGraph.groups).length;
     }
 
     // 2. Sync Academic Calendar events if supplied
@@ -434,6 +466,7 @@ export async function POST(req: Request) {
       createdStreams,
       createdTeachers,
       calendarImported,
+      studyGraphGroupsCount,
       timeSlotsCount: savedTimeSlots?.length ?? 0,
       unmatchedGroups: Array.from(unmatchedGroups),
       unmatchedTeachers: Array.from(unmatchedTeachers),

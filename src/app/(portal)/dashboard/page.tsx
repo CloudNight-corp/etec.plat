@@ -39,6 +39,11 @@ import { getCollegeMetrics } from '@/lib/metrics';
 import { NOTIFICATION_ELIGIBLE_ROLES } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 import { detectScheduleCollisions, ScheduleWeekType } from '@/lib/schedule-collisions';
+import {
+  getGroupStudyGraph,
+  getWeekMeta,
+  isGroupStudyingOnDate,
+} from '@/lib/study-graph';
 import { getConfiguredTimeSlots } from '@/lib/time-slots';
 import { pickLocalized } from '@/lib/utils';
 
@@ -172,7 +177,7 @@ export default async function DashboardPage() {
     const st = user.studentProfile;
     const course = computeCourseFromGroupCode(st.group.name, st.course);
 
-    const [announcementsRaw, streams, timeSlots, debtThresholdSetting] = await Promise.all([
+    const [announcementsRaw, streams, timeSlots, debtThresholdSetting, studyGraph] = await Promise.all([
       prisma.announcement.findMany({
         where: { OR: [{ groupId: null }, { groupId: st.groupId }] },
         orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
@@ -193,25 +198,32 @@ export default async function DashboardPage() {
       }),
       getConfiguredTimeSlots(prisma),
       prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
+      getGroupStudyGraph(prisma),
     ]);
 
     const debtThreshold = Number(debtThresholdSetting?.value || 100000);
     const announcements = announcementsRaw.filter(isAnnouncementFresh).slice(0, 4);
+    const weekMeta = getWeekMeta();
 
-    // Same single source of truth as teacher schedule (no weekType filter!)
+    // Filter student's weekly schedule strictly by per-group Study Process Graph
     const weekLessons: WeeklyGridLesson[] = streams.flatMap((s) =>
-      s.schedules.map((sch) => ({
-        id: sch.id,
-        dayOfWeek: sch.dayOfWeek,
-        pairNumber: sch.pairNumber,
-        startTime: sch.startTime,
-        endTime: sch.endTime,
-        subjectName: pickLocalized(s.subject, locale),
-        teacherName: s.teacher.fullName,
-        building: sch.building,
-        room: sch.room,
-        classType: sch.classType,
-      }))
+      s.schedules
+        .filter((sch) => {
+          const wd = weekMeta.days.find((d) => d.dayOfWeek === sch.dayOfWeek);
+          return !wd || isGroupStudyingOnDate(studyGraph, st.group.name, wd.date);
+        })
+        .map((sch) => ({
+          id: sch.id,
+          dayOfWeek: sch.dayOfWeek,
+          pairNumber: sch.pairNumber,
+          startTime: sch.startTime,
+          endTime: sch.endTime,
+          subjectName: pickLocalized(s.subject, locale),
+          teacherName: s.teacher.fullName,
+          building: sch.building,
+          room: sch.room,
+          classType: sch.classType,
+        }))
     );
 
     return (
@@ -297,6 +309,8 @@ export default async function DashboardPage() {
           lessons={weekLessons}
           timeSlots={timeSlots}
           todayDow={todayDow}
+          weekDays={weekMeta.days}
+          weekRangeLabel={weekMeta.rangeLabel}
           showGroup={false}
           showTeacher
           title={`Расписание группы ${st.group.name}`}
@@ -1237,7 +1251,7 @@ export default async function DashboardPage() {
   // 6. TEACHER DASHBOARD (TZ 5.5: ONLY Notifications, Announcements (if any), Full-Width Weekly Grid)
   // =========================================================================
   if (user.role === 'TEACHER') {
-    const [weekClasses, timeSlots, announcementsRaw] = await Promise.all([
+    const [weekClassesRaw, timeSlots, announcementsRaw, studyGraph] = await Promise.all([
       prisma.schedule.findMany({
         where: {
           OR: [{ stream: { teacherId: user.id } }, { substituteTeacherId: user.id }],
@@ -1253,9 +1267,17 @@ export default async function DashboardPage() {
         orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
         take: 4,
       }),
+      getGroupStudyGraph(prisma),
     ]);
 
     const announcements = announcementsRaw.filter(isAnnouncementFresh).slice(0, 3);
+    const weekMeta = getWeekMeta();
+
+    // Filter teacher's weekly schedule strictly by per-group Study Process Graph for the current week
+    const weekClasses = weekClassesRaw.filter((c) => {
+      const wd = weekMeta.days.find((d) => d.dayOfWeek === c.dayOfWeek);
+      return !wd || isGroupStudyingOnDate(studyGraph, c.stream.group.name, wd.date);
+    });
 
     const gridLessons: WeeklyGridLesson[] = weekClasses.map((c) => ({
       id: c.id,
@@ -1274,7 +1296,7 @@ export default async function DashboardPage() {
     return (
       <div className="space-y-5">
         <WelcomeHeader
-          metaLine={`${dict.roles.TEACHER} · Занятий на неделе: ${weekClasses.length}`}
+          metaLine={`${dict.roles.TEACHER} · Занятий по графику на неделе (${weekMeta.rangeLabel}): ${weekClasses.length}`}
           fullName={user.fullName}
         />
 
@@ -1308,9 +1330,11 @@ export default async function DashboardPage() {
           lessons={gridLessons}
           timeSlots={timeSlots}
           todayDow={todayDow}
+          weekDays={weekMeta.days}
+          weekRangeLabel={weekMeta.rangeLabel}
           showJournalLink
           showGroup
-          title="Моё расписание на неделю (Пн–Сб)"
+          title="Моё расписание на неделю (по графику)"
         />
       </div>
     );

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import * as React from 'react';
 import { CLASS_TYPE_RU, cleanSubjectDisplayName } from '@/lib/labels';
+import type { WeekDayInfo } from '@/lib/study-graph';
 import type { LessonTimeSlot } from '@/lib/time-slots';
 import { cn } from '@/lib/utils';
 
@@ -39,6 +40,8 @@ export function WeeklyScheduleGrid({
   lessons,
   timeSlots,
   todayDow,
+  weekDays,
+  weekRangeLabel,
   showJournalLink = false,
   showTeacher = false,
   showGroup = true,
@@ -47,6 +50,8 @@ export function WeeklyScheduleGrid({
   lessons: WeeklyGridLesson[];
   timeSlots: LessonTimeSlot[];
   todayDow: number;
+  weekDays?: WeekDayInfo[];
+  weekRangeLabel?: string;
   showJournalLink?: boolean;
   showTeacher?: boolean;
   showGroup?: boolean;
@@ -84,7 +89,14 @@ export function WeeklyScheduleGrid({
   return (
     <div className="rounded-lg border border-slate-200/90 bg-white overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-        <h2 className="text-[15px] font-bold text-[#182840]">{title}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-[15px] font-bold text-[#182840]">{title}</h2>
+          {weekRangeLabel && (
+            <span className="rounded bg-[#F7F9FC] border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
+              {weekRangeLabel}
+            </span>
+          )}
+        </div>
         <Link
           href="/schedule"
           className="text-xs font-semibold text-[#EA580C] hover:underline"
@@ -174,7 +186,8 @@ export function WeeklyScheduleGrid({
                 Время
               </th>
               {DAYS.map((d) => {
-                const isToday = d.num === safeToday;
+                const wd = weekDays?.find((x) => x.dayOfWeek === d.num);
+                const isToday = wd ? wd.isToday : d.num === safeToday;
                 return (
                   <th
                     key={d.num}
@@ -184,7 +197,14 @@ export function WeeklyScheduleGrid({
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span>{d.full}</span>
+                      <div>
+                        <span>{d.full}</span>
+                        {wd && (
+                          <span className="ml-1.5 text-[11px] font-medium text-slate-400 tabular-nums">
+                            {wd.label}
+                          </span>
+                        )}
+                      </div>
                       {isToday && (
                         <span className="rounded bg-[#182840] px-1.5 py-0.5 text-[9px] font-semibold text-white leading-none">
                           Сегодня
