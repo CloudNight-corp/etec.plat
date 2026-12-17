@@ -134,7 +134,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Разблок.',
     description: 'Заявки на разблокировку оценок после 48 ч (Grade-Lock)',
     icon: 'LockOpen',
-    roles: ['DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
+    roles: ['DEPT_HEAD', 'DISPATCHER', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
   {
     href: '/rup',

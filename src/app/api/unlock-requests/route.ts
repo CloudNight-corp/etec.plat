@@ -2,43 +2,62 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { recalculateStudentGpa } from '@/lib/gpa-service';
+import { cleanSubjectDisplayName, labelGradeType } from '@/lib/labels';
 import { notifyRoleGroup, notifyStaffUser } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
+import {
+  generateLessonDatesForStream,
+  getGroupStudyGraph,
+} from '@/lib/study-graph';
+
+const ALLOWED_ROLES = ['TEACHER', 'CURATOR', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'];
+
+function formatCellValue(score: number | null, attendance: string | null): string {
+  if (attendance === 'NU') return 'н/у';
+  if (attendance === 'NP') return 'н/п';
+  if (score !== null && score !== undefined) return `${score}`;
+  return 'нет оценки';
+}
 
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['TEACHER', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+  if (!ALLOWED_ROLES.includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const requests = await prisma.gradeUnlockRequest.findMany({
-    where: user.role === 'TEACHER' ? { teacherId: user.id } : undefined,
-    include: {
-      teacher: { select: { id: true, fullName: true } },
-      reviewer: { select: { id: true, fullName: true } },
-      grade: {
-        include: {
-          student: {
-            include: {
-              user: { select: { fullName: true, iin: true } },
-              group: { select: { name: true } },
+  const isReviewer = user.role === 'DEPT_HEAD' || user.role === 'ADMIN';
+
+  const [requests, auditLogs, studyGraph] = await Promise.all([
+    prisma.gradeUnlockRequest.findMany({
+      where: isReviewer ? undefined : { teacherId: user.id },
+      include: {
+        teacher: { select: { id: true, fullName: true } },
+        reviewer: { select: { id: true, fullName: true } },
+        grade: {
+          include: {
+            student: {
+              include: {
+                user: { select: { fullName: true, iin: true } },
+                group: { select: { name: true } },
+              },
             },
-          },
-          stream: {
-            include: { subject: true },
+            stream: {
+              include: {
+                subject: true,
+                group: { select: { name: true } },
+                schedules: { select: { dayOfWeek: true } },
+              },
+            },
           },
         },
       },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  const auditLogs =
-    user.role === 'DEPT_HEAD' || user.role === 'ADMIN'
-      ? await prisma.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+    }),
+    isReviewer
+      ? prisma.auditLog.findMany({
           where: { entityType: 'GRADE' },
           include: {
             actor: { select: { fullName: true } },
@@ -47,12 +66,41 @@ export async function GET() {
           orderBy: { createdAt: 'desc' },
           take: 30,
         })
-      : [];
+      : Promise.resolve([]),
+    getGroupStudyGraph(prisma),
+  ]);
 
-  return NextResponse.json({ requests, auditLogs });
+  // Precompute per-stream lesson date plans so cards show real calendar dates (e.g. 10.12 (Чт))
+  const streamPlanCache = new Map<string, ReturnType<typeof generateLessonDatesForStream>>();
+  const enrichedRequests = requests.map((r) => {
+    let lessonDateLabel: string | null = null;
+    if (r.grade.gradeType === 'CURRENT') {
+      let plan = streamPlanCache.get(r.grade.streamId);
+      if (!plan) {
+        plan = generateLessonDatesForStream({
+          graph: studyGraph,
+          groupName: r.grade.stream.group.name,
+          scheduledDaysOfWeek: r.grade.stream.schedules.map((sc) => sc.dayOfWeek),
+          semester: r.grade.stream.semester,
+        });
+        streamPlanCache.set(r.grade.streamId, plan);
+      }
+      const slot = plan.slots.find((s) => s.slotIndex === r.grade.weekNumber);
+      lessonDateLabel = slot ? `${slot.label} (${slot.weekdayShort})` : `Занятие #${r.grade.weekNumber}`;
+    } else {
+      lessonDateLabel = labelGradeType(r.grade.gradeType);
+    }
+
+    return {
+      ...r,
+      lessonDateLabel,
+    };
+  });
+
+  return NextResponse.json({ requests: enrichedRequests, auditLogs });
 }
 
-const createUnlockSchema = z.object({
+const createUnlockByGradeSchema = z.object({
   gradeId: z.string().min(1),
   newScore: z.number().min(0).max(100).nullable(),
   newAttendance: z.enum(['PRESENT', 'NU', 'NP']).default('PRESENT'),
@@ -60,12 +108,25 @@ const createUnlockSchema = z.object({
   documentRef: z.string().trim().min(2),
 });
 
+const createUnlockByTargetSchema = z.object({
+  streamId: z.string().min(1),
+  studentId: z.string().min(1),
+  gradeType: z.enum(['CURRENT', 'PK1', 'PK2', 'EXAM']).default('CURRENT'),
+  weekNumber: z.number().int().min(1).max(60).optional(),
+  newScore: z.number().min(0).max(100).nullable(),
+  newAttendance: z.enum(['PRESENT', 'NU', 'NP']).default('PRESENT'),
+  reason: z.string().trim().min(5),
+  documentRef: z.string().trim().min(2),
+});
+
+const createUnlockSchema = z.union([createUnlockByGradeSchema, createUnlockByTargetSchema]);
+
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['TEACHER', 'ADMIN'].includes(user.role)) {
+  if (!ALLOWED_ROLES.includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -73,26 +134,127 @@ export async function POST(req: Request) {
     const body = await req.json();
     const parsed = createUnlockSchema.parse(body);
 
-    const grade = await prisma.grade.findUnique({
-      where: { id: parsed.gradeId },
-      include: {
-        stream: { include: { subject: true, group: true } },
-        student: { include: { user: true } },
+    let grade: {
+      id: string;
+      streamId: string;
+      studentId: string;
+      weekNumber: number;
+      gradeType: string;
+      score: number | null;
+      attendance: 'PRESENT' | 'NU' | 'NP';
+      stream: {
+        id: string;
+        teacherId: string;
+        semester: number;
+        subject: { nameRu: string };
+        group: { name: string };
+      };
+      student: { user: { fullName: string } };
+    } | null = null;
+
+    if ('gradeId' in parsed) {
+      grade = await prisma.grade.findUnique({
+        where: { id: parsed.gradeId },
+        include: {
+          stream: { include: { subject: true, group: true } },
+          student: { include: { user: true } },
+        },
+      });
+      if (!grade) {
+        return NextResponse.json({ error: 'Оценка не найдена' }, { status: 404 });
+      }
+      if (
+        ['TEACHER', 'CURATOR', 'DISPATCHER'].includes(user.role) &&
+        grade.stream.teacherId !== user.id
+      ) {
+        return NextResponse.json({ error: 'Нет доступа к этому потоку' }, { status: 403 });
+      }
+    } else {
+      const stream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: { subject: true, group: true },
+      });
+      if (!stream) {
+        return NextResponse.json({ error: 'Учебный поток не найден' }, { status: 404 });
+      }
+      if (
+        ['TEACHER', 'CURATOR', 'DISPATCHER'].includes(user.role) &&
+        stream.teacherId !== user.id
+      ) {
+        return NextResponse.json(
+          { error: 'Можно подавать заявки только по своим дисциплинам и группам' },
+          { status: 403 }
+        );
+      }
+
+      const student = await prisma.student.findUnique({
+        where: { id: parsed.studentId },
+        include: { user: true },
+      });
+      if (!student || student.groupId !== stream.groupId) {
+        return NextResponse.json(
+          { error: 'Студент не найден в выбранной группе' },
+          { status: 404 }
+        );
+      }
+
+      const resolvedWeekNumber =
+        parsed.gradeType === 'PK1'
+          ? 7
+          : parsed.gradeType === 'PK2'
+          ? 15
+          : parsed.gradeType === 'EXAM'
+          ? 16
+          : parsed.weekNumber ?? 1;
+
+      grade = await prisma.grade.upsert({
+        where: {
+          studentId_streamId_weekNumber_gradeType: {
+            studentId: student.id,
+            streamId: stream.id,
+            weekNumber: resolvedWeekNumber,
+            gradeType: parsed.gradeType,
+          },
+        },
+        update: {},
+        create: {
+          studentId: student.id,
+          streamId: stream.id,
+          weekNumber: resolvedWeekNumber,
+          gradeType: parsed.gradeType,
+          score: null,
+          attendance: 'PRESENT',
+          isLocked: true,
+          lockedAt: new Date(),
+        },
+        include: {
+          stream: { include: { subject: true, group: true } },
+          student: { include: { user: true } },
+        },
+      });
+    }
+
+    const existingPending = await prisma.gradeUnlockRequest.findFirst({
+      where: {
+        gradeId: grade.id,
+        status: 'PENDING',
       },
     });
-    if (!grade) {
-      return NextResponse.json({ error: 'Оценка не найдена' }, { status: 404 });
+    if (existingPending) {
+      return NextResponse.json(
+        { error: 'По этой оценке уже есть активная заявка на рассмотрении' },
+        { status: 409 }
+      );
     }
-    if (user.role === 'TEACHER' && grade.stream.teacherId !== user.id) {
-      return NextResponse.json({ error: 'Нет доступа к этому потоку' }, { status: 403 });
-    }
+
+    const finalNewScore = parsed.newAttendance === 'PRESENT' ? parsed.newScore : null;
 
     const requestRecord = await prisma.gradeUnlockRequest.create({
       data: {
         gradeId: grade.id,
         teacherId: user.id,
         oldScore: grade.score,
-        newScore: parsed.newAttendance === 'PRESENT' ? parsed.newScore : null,
+        newScore: finalNewScore,
         oldAttendance: grade.attendance,
         newAttendance: parsed.newAttendance,
         reason: parsed.reason,
@@ -104,7 +266,7 @@ export async function POST(req: Request) {
     await notifyRoleGroup(
       ['DEPT_HEAD'],
       'Новая заявка на разблокировку оценки',
-      `${user.fullName}: ${grade.student.user.fullName} (${grade.stream.subject.nameRu}, ${grade.score ?? grade.attendance} → ${parsed.newScore ?? parsed.newAttendance}), основание: ${parsed.documentRef}`,
+      `${user.fullName}: ${grade.student.user.fullName} (${cleanSubjectDisplayName(grade.stream.subject.nameRu)}, ${formatCellValue(grade.score, grade.attendance)} → ${formatCellValue(finalNewScore, parsed.newAttendance)}), основание: ${parsed.documentRef}`,
       '/unlock-requests',
       'UNLOCK_REQUEST'
     );
@@ -113,7 +275,7 @@ export async function POST(req: Request) {
   } catch (err) {
     if (err instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Заполните новый балл, причину и номер документа-основания' },
+        { error: 'Заполните предмет, студента, новое значение, причину (от 5 символов) и документ-основание' },
         { status: 400 }
       );
     }
@@ -216,7 +378,7 @@ export async function PATCH(req: Request) {
         parsed.decision === 'APPROVED'
           ? 'Заявка на изменение оценки одобрена'
           : 'Заявка на изменение оценки отклонена',
-      body: `${existing.grade.student.user.fullName} • ${existing.grade.stream.subject.nameRu} (${existing.documentRef})`,
+      body: `${existing.grade.student.user.fullName} • ${cleanSubjectDisplayName(existing.grade.stream.subject.nameRu)} (${existing.documentRef})`,
       link: `/journal?streamId=${existing.grade.streamId}`,
       type: 'UNLOCK_DECISION',
     });
