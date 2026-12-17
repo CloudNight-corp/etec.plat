@@ -90,6 +90,7 @@ export default async function PortalLayout({
         role: user.role,
         login: user.login,
         isCurator: curatedGroupsCount > 0,
+        mustChangePassword: user.mustChangePassword,
       }}
       navContext={navContext}
       parentChildren={parentChildren}

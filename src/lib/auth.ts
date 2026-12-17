@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
@@ -82,6 +82,42 @@ export async function getSession(): Promise<SessionPayload | null> {
   return verifySessionToken(token);
 }
 
+export function getMustChangePassword(widgetConfigJson: unknown): boolean {
+  if (!widgetConfigJson) return false;
+  if (typeof widgetConfigJson === 'string') {
+    try {
+      const parsed = JSON.parse(widgetConfigJson);
+      return Boolean(parsed && typeof parsed === 'object' && parsed.mustChangePassword === true);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof widgetConfigJson === 'object' && !Array.isArray(widgetConfigJson)) {
+    return (widgetConfigJson as Record<string, unknown>).mustChangePassword === true;
+  }
+  return false;
+}
+
+export function patchWidgetConfigJson(
+  widgetConfigJson: unknown,
+  patch: Record<string, unknown>
+): Prisma.InputJsonValue {
+  let base: Record<string, unknown> = {};
+  if (typeof widgetConfigJson === 'string') {
+    try {
+      const parsed = JSON.parse(widgetConfigJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        base = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      base = {};
+    }
+  } else if (widgetConfigJson && typeof widgetConfigJson === 'object' && !Array.isArray(widgetConfigJson)) {
+    base = { ...(widgetConfigJson as Record<string, unknown>) };
+  }
+  return { ...base, ...patch } as Prisma.InputJsonValue;
+}
+
 export async function getCurrentUser() {
   const session = await getSession();
   if (!session) return null;
@@ -139,6 +175,7 @@ export async function getCurrentUser() {
     role: activeRole,
     primaryRole: normalizeRole(user.role),
     availableRoles,
+    mustChangePassword: getMustChangePassword(user.widgetConfigJson),
   };
 }
 

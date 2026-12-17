@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { calculateStreamSummary } from '@/lib/grading';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateStatementPdf, generateStatementXlsx } from '@/lib/reports';
 
@@ -60,7 +61,7 @@ export async function GET(req: Request) {
 
   const reportData = {
     streamCode: stream.code,
-    subjectName: stream.subject.nameRu,
+    subjectName: cleanSubjectDisplayName(stream.subject.nameRu),
     subjectCode: stream.subject.code,
     credits: stream.subject.credits,
     groupName: stream.group.name,

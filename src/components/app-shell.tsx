@@ -37,6 +37,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 import { EtecSpaceLogo } from '@/components/etecspace-logo';
+import { ForcePasswordModal } from '@/components/force-password-modal';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { Dictionary } from '@/lib/i18n';
 import {
@@ -108,6 +109,7 @@ export function AppShell({
     role: UserRole;
     login: string;
     isCurator?: boolean;
+    mustChangePassword?: boolean;
   };
   navContext?: NavVisibilityContext;
   parentChildren?: ParentChildOption[];
@@ -125,6 +127,7 @@ export function AppShell({
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [profileOpen, setProfileOpen] = React.useState(false);
   const [switchingChild, setSwitchingChild] = React.useState(false);
+  const [passwordDismissed, setPasswordDismissed] = React.useState(false);
 
   const searchRef = React.useRef<HTMLDivElement>(null);
   const profileRef = React.useRef<HTMLDivElement>(null);
@@ -527,6 +530,14 @@ export function AppShell({
           <div className="mx-auto max-w-[1220px] animate-fade-up">{children}</div>
         </main>
       </div>
+
+      {user.mustChangePassword && !passwordDismissed && (
+        <ForcePasswordModal
+          fullName={user.fullName}
+          login={user.login}
+          onCompleted={() => setPasswordDismissed(true)}
+        />
+      )}
 
       {/* Mobile Bottom Navigation — strictly from role's own flatNav */}
       <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden">

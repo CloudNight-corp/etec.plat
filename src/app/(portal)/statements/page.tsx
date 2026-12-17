@@ -853,7 +853,7 @@ export default function StatementsPage() {
   // =========================================================================
   // STAFF VIEW — Role-specific Statements (TZ 5.1, 5.2, 5.4, 5.5, 6.1)
   // =========================================================================
-  const canCreate = ['DEPT_HEAD', 'ADMIN'].includes(role);
+  const canCreate = ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const canFill = ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const canApprove = ['DEPT_HEAD', 'ADMIN'].includes(role);
   const canSetDeadlines = ['DEPT_HEAD', 'ADMIN'].includes(role);
@@ -882,7 +882,7 @@ export default function StatementsPage() {
             {role === 'DIRECTOR'
               ? 'Утверждённые зачётные и экзаменационные ведомости колледжа (режим просмотра)'
               : role === 'TEACHER'
-              ? 'Ведомости, открытые зав. отделением: заполнение оценок и отправка на утверждение'
+              ? 'Формирование, заполнение и выгрузка зачётных, экзаменационных и сводных ведомостей по вашим предметам'
               : 'Зачётные, экзаменационные и сводные ведомости по учебным группам с выгрузкой PDF / XLSX'}
           </p>
         </div>

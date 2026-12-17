@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Dictionary } from '@/lib/i18n';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { AppLocale, pickLocalized } from '@/lib/utils';
 
 interface GradeCell {
@@ -297,6 +298,44 @@ export function JournalClient({
 
   const weeks = Array.from({ length: 15 }, (_, i) => i + 1);
 
+  // Group teacher/staff streams by clean subject name (NO subject codes like [INFORM-D203])
+  const subjectBuckets = React.useMemo(() => {
+    const map = new Map<string, StaffStream[]>();
+    for (const s of streams) {
+      const cleanName = cleanSubjectDisplayName(pickLocalized(s.subject, locale)) || s.subject.nameRu;
+      const list = map.get(cleanName) || [];
+      list.push(s);
+      map.set(cleanName, list);
+    }
+    return Array.from(map.entries())
+      .map(([subjectName, list]) => ({
+        subjectName,
+        streams: list.sort((a, b) => a.group.name.localeCompare(b.group.name, 'ru')),
+      }))
+      .sort((a, b) => a.subjectName.localeCompare(b.subjectName, 'ru'));
+  }, [streams, locale]);
+
+  const activeSubjectName = React.useMemo(() => {
+    if (activeStream) {
+      return (
+        cleanSubjectDisplayName(pickLocalized(activeStream.subject, locale)) ||
+        activeStream.subject.nameRu
+      );
+    }
+    return subjectBuckets[0]?.subjectName || '';
+  }, [activeStream, locale, subjectBuckets]);
+
+  const activeSubjectGroups = React.useMemo(() => {
+    return subjectBuckets.find((b) => b.subjectName === activeSubjectName)?.streams || [];
+  }, [subjectBuckets, activeSubjectName]);
+
+  function handleSelectSubject(subjectName: string) {
+    const bucket = subjectBuckets.find((b) => b.subjectName === subjectName);
+    if (bucket && bucket.streams[0]) {
+      setStreamId(bucket.streams[0].id);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Exact Header matching Screenshot 3 */}
@@ -411,7 +450,7 @@ export function JournalClient({
                   <CardHeader className="bg-[#F7F9FC] py-3.5 border-b border-slate-100 flex flex-row flex-wrap items-center justify-between gap-2">
                     <div>
                       <CardTitle className="text-sm">
-                        [{s.subject.code}] {pickLocalized(s.subject, locale)}
+                        {cleanSubjectDisplayName(pickLocalized(s.subject, locale))}
                       </CardTitle>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {s.teacherName} · {s.subject.credits} кр. · {s.academicYear} ({s.semester} сем.)
@@ -591,100 +630,161 @@ export function JournalClient({
       ) : (
         /* Staff Electronic Journal Unified Card — Exact Match to Screenshot 3 */
         <Card className="overflow-hidden border-slate-200/90">
-          {/* Top Toolbar inside Card */}
-          <div className="p-4 border-b border-slate-100 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div className="flex-1 max-w-md space-y-1">
-              <label className="text-[11px] font-medium text-slate-500 block">
-                Учебный поток / дисциплина
-              </label>
-              <select
-                value={activeStream?.id || ''}
-                onChange={(e) => setStreamId(e.target.value)}
-                className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
-              >
-                {streams.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.group.name} · [{s.subject.code}] {pickLocalized(s.subject, locale)}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Top Toolbar inside Card: 1) Clean Subject (no codes) -> 2) Group selector */}
+          <div className="p-4 border-b border-slate-100 space-y-3.5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div className="flex-1 min-w-0 space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 block">
+                  1. Выберите предмет ({subjectBuckets.length})
+                </label>
+                {subjectBuckets.length <= 8 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {subjectBuckets.map((b) => {
+                      const isActive = b.subjectName === activeSubjectName;
+                      return (
+                        <button
+                          key={b.subjectName}
+                          type="button"
+                          onClick={() => handleSelectSubject(b.subjectName)}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition text-left ${
+                            isActive
+                              ? 'border-[#182840] bg-[#182840] text-white shadow-xs'
+                              : 'border-slate-200 bg-white text-[#182840] hover:bg-slate-50'
+                          }`}
+                        >
+                          {b.subjectName}
+                          <span
+                            className={`ml-1.5 text-[10px] font-medium ${
+                              isActive ? 'text-slate-300' : 'text-slate-400'
+                            }`}
+                          >
+                            ({b.streams.length})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <select
+                    value={activeSubjectName}
+                    onChange={(e) => handleSelectSubject(e.target.value)}
+                    className="h-9 w-full max-w-lg rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
+                  >
+                    {subjectBuckets.map((b) => (
+                      <option key={b.subjectName} value={b.subjectName}>
+                        {b.subjectName} ({b.streams.length} гр.)
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
 
-            {activeStream && (
-              <div className="flex flex-wrap items-center gap-2">
-                {canEdit && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void triggerStreamAction('AUTO_CALC_PK')}
-                    >
-                      Авторасчёт РК1/РК2
-                    </Button>
-
-                    <div ref={closeMenuRef} className="relative">
+              {activeStream && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canEdit && (
+                    <>
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => setCloseMenuOpen((v) => !v)}
+                        onClick={() => void triggerStreamAction('AUTO_CALC_PK')}
                       >
-                        Закрыть ведомость…
-                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                        Авторасчёт РК1/РК2
                       </Button>
 
-                      {closeMenuOpen && (
-                        <div className="absolute right-0 top-9 z-30 w-52 rounded-lg border border-slate-200 bg-white shadow-lg py-1">
-                          <button
-                            type="button"
-                            disabled={activeStream.pk1Closed}
-                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK1')}
-                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
-                          >
-                            <span>Закрыть РК1</span>
-                            {activeStream.pk1Closed && <Lock className="h-3 w-3 text-slate-400" />}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={activeStream.pk2Closed}
-                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK2')}
-                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
-                          >
-                            <span>Закрыть РК2</span>
-                            {activeStream.pk2Closed && <Lock className="h-3 w-3 text-slate-400" />}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={activeStream.examClosed}
-                            onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'EXAM')}
-                            className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
-                          >
-                            <span>Закрыть экзамен</span>
-                            {activeStream.examClosed && <Lock className="h-3 w-3 text-slate-400" />}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
+                      <div ref={closeMenuRef} className="relative">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setCloseMenuOpen((v) => !v)}
+                        >
+                          Закрыть ведомость…
+                          <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                        </Button>
 
-                <Button size="sm" variant="outline" asChild>
-                  <a
-                    href={`/api/reports/statement?streamId=${activeStream.id}&format=pdf`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Экспорт PDF
-                  </a>
-                </Button>
-                <Button size="sm" variant="outline" asChild>
-                  <a
-                    href={`/api/reports/statement?streamId=${activeStream.id}&format=xlsx`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Экспорт XLSX
-                  </a>
-                </Button>
+                        {closeMenuOpen && (
+                          <div className="absolute right-0 top-9 z-30 w-52 rounded-lg border border-slate-200 bg-white shadow-lg py-1">
+                            <button
+                              type="button"
+                              disabled={activeStream.pk1Closed}
+                              onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK1')}
+                              className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                            >
+                              <span>Закрыть РК1</span>
+                              {activeStream.pk1Closed && <Lock className="h-3 w-3 text-slate-400" />}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={activeStream.pk2Closed}
+                              onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'PK2')}
+                              className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                            >
+                              <span>Закрыть РК2</span>
+                              {activeStream.pk2Closed && <Lock className="h-3 w-3 text-slate-400" />}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={activeStream.examClosed}
+                              onClick={() => void triggerStreamAction('CLOSE_PERIOD', 'EXAM')}
+                              className="w-full px-3 py-2 text-left text-xs font-medium text-[#182840] hover:bg-[#F7F9FC] disabled:opacity-45 flex items-center justify-between"
+                            >
+                              <span>Закрыть экзамен</span>
+                              {activeStream.examClosed && <Lock className="h-3 w-3 text-slate-400" />}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <Button size="sm" variant="outline" asChild>
+                    <a
+                      href={`/api/reports/statement?streamId=${activeStream.id}&format=pdf`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Печать PDF
+                    </a>
+                  </Button>
+                  <Button size="sm" variant="outline" asChild>
+                    <a
+                      href={`/api/reports/statement?streamId=${activeStream.id}&format=xlsx`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Экспорт XLSX
+                    </a>
+                  </Button>
+                  <Button size="sm" className="bg-[#EA580C] hover:bg-[#DC4E06] text-white" asChild>
+                    <a href="/statements">Ведомости (образцы)</a>
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {activeSubjectGroups.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 block">
+                  2. Выберите группу по предмету «{activeSubjectName}» ({activeSubjectGroups.length})
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeSubjectGroups.map((st) => {
+                    const isSelected = activeStream?.id === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setStreamId(st.id)}
+                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+                          isSelected
+                            ? 'border-[#EA580C] bg-[#FFF5F0] text-[#C2410C] ring-1 ring-[#EA580C]/40'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {st.group.name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

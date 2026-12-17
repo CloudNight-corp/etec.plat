@@ -20,6 +20,7 @@ export async function GET() {
       avatarUrl: user.avatarUrl,
       preferredLocale: user.preferredLocale,
       widgetConfigJson: user.widgetConfigJson,
+      mustChangePassword: user.mustChangePassword,
       hasPin: Boolean(user.pinHash),
       studentProfile: user.studentProfile,
       parentLinks: user.parentLinks,
