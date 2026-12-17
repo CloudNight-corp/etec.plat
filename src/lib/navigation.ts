@@ -220,7 +220,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Контингент',
     description: 'База контингента обучающихся, отделения, группы и импорт НОБД',
     icon: 'Users',
-    roles: ['DIRECTOR', 'REGISTRAR', 'ADMIN'],
+    roles: ['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'],
   },
   {
     href: '/orders',
