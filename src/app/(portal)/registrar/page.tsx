@@ -7,12 +7,17 @@ import {
   Download,
   FileSpreadsheet,
   FolderTree,
+  Pencil,
   Plus,
   RotateCcw,
   Upload,
   Users,
 } from 'lucide-react';
 import * as React from 'react';
+import {
+  type EditableStudentItem,
+  StudentEditModal,
+} from '@/components/student-edit-modal';
 import { TimeSlotsEditor } from '@/components/time-slots-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,7 +46,9 @@ interface RegistrarStats {
 }
 
 interface RegistrarData {
+  role?: string;
   canEdit: boolean;
+  canEditStudents?: boolean;
   departments: Array<{ id: string; code: string; nameRu: string; nameKk: string }>;
   specialties: Array<{
     id: string;
@@ -185,6 +192,7 @@ export default function RegistrarPage() {
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
   const [showSpecialFilters, setShowSpecialFilters] = React.useState(false);
+  const [editingStudent, setEditingStudent] = React.useState<EditableStudentItem | null>(null);
 
   // Create student form
   const [iin, setIin] = React.useState('');
@@ -417,6 +425,7 @@ export default function RegistrarPage() {
   }
 
   const canEdit = data?.canEdit ?? false;
+  const canEditStudents = data?.canEditStudents ?? canEdit;
   const stats = data?.stats;
 
   // Main contingent tab strictly displays ACTIVE students only — expelled/academic/graduated live in Archive
@@ -493,7 +502,9 @@ export default function RegistrarPage() {
         </div>
         {!canEdit && (
           <Badge variant="outline" className="text-xs">
-            Режим просмотра (только чтение)
+            {canEditStudents
+              ? 'Редактирование карточек студентов'
+              : 'Режим просмотра (только чтение)'}
           </Badge>
         )}
       </div>
@@ -962,8 +973,8 @@ export default function RegistrarPage() {
                           >
                             {statusInfo.label}
                           </span>
-                          <div className="mt-1.5 flex items-center justify-center gap-1">
-                            {canEdit ? (
+                          <div className="mt-1.5 flex items-center justify-center gap-1.5">
+                            {canEditStudents ? (
                               <div className="inline-flex rounded-md border border-slate-200 overflow-hidden">
                                 {[1, 2].map((num) => (
                                   <button
@@ -982,6 +993,17 @@ export default function RegistrarPage() {
                               </div>
                             ) : (
                               <span className="text-[10px] text-slate-500">П{s.subgroup}</span>
+                            )}
+                            {canEditStudents && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingStudent(s)}
+                                title="Редактировать данные студента"
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:border-etec-400 hover:bg-etec-50 hover:text-etec-700 transition"
+                              >
+                                <Pencil className="h-2.5 w-2.5" />
+                                Изменить
+                              </button>
                             )}
                           </div>
                         </td>
@@ -1195,11 +1217,24 @@ export default function RegistrarPage() {
                           {reasonText || '—'}
                         </td>
                         <td className="p-3 text-center">
-                          <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusInfo.className}`}
-                          >
-                            {statusInfo.label}
-                          </span>
+                          <div className="flex flex-col items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusInfo.className}`}
+                            >
+                              {statusInfo.label}
+                            </span>
+                            {canEditStudents && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingStudent(s)}
+                                title="Редактировать данные студента"
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:border-etec-400 hover:bg-etec-50 hover:text-etec-700 transition"
+                              >
+                                <Pencil className="h-2.5 w-2.5" />
+                                Изменить
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1556,6 +1591,26 @@ export default function RegistrarPage() {
           </TabsContent>
         )}
       </Tabs>
+
+      {canEditStudents && (
+        <StudentEditModal
+          student={editingStudent}
+          groups={data?.groups || []}
+          role={data?.role || ''}
+          onClose={() => setEditingStudent(null)}
+          onSaved={async (msg) => {
+            const savedY = typeof window !== 'undefined' ? window.scrollY : 0;
+            setError('');
+            setNotice(msg);
+            await load();
+            if (typeof window !== 'undefined') {
+              requestAnimationFrame(() =>
+                window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior })
+              );
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

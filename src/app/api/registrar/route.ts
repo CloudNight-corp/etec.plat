@@ -1,8 +1,11 @@
+import { FundingType, StudentStatus } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
+
+const STUDENT_EDIT_ROLES = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'];
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -104,7 +107,9 @@ export async function GET() {
   };
 
   return NextResponse.json({
+    role: user.role,
     canEdit: ['REGISTRAR', 'ADMIN'].includes(user.role),
+    canEditStudents: STUDENT_EDIT_ROLES.includes(user.role),
     departments,
     specialties,
     groups,
@@ -162,12 +167,24 @@ const actionSchema = z.discriminatedUnion('kind', [
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
 
   try {
     const parsed = actionSchema.parse(await req.json());
+
+    if (parsed.kind === 'SET_SUBGROUP') {
+      if (!STUDENT_EDIT_ROLES.includes(user.role)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      const updated = await prisma.student.update({
+        where: { id: parsed.studentId },
+        data: { subgroup: parsed.subgroup },
+      });
+      return NextResponse.json({ student: updated });
+    }
+
+    if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     if (parsed.kind === 'CREATE_DEPARTMENT') {
       const dept = await prisma.department.create({ data: parsed });
@@ -186,14 +203,6 @@ export async function POST(req: Request) {
         data: { ...rest, curatorId: curatorId || null },
       });
       return NextResponse.json({ group }, { status: 201 });
-    }
-
-    if (parsed.kind === 'SET_SUBGROUP') {
-      const updated = await prisma.student.update({
-        where: { id: parsed.studentId },
-        data: { subgroup: parsed.subgroup },
-      });
-      return NextResponse.json({ student: updated });
     }
 
     // CREATE_STUDENT
@@ -236,6 +245,201 @@ export async function POST(req: Request) {
     console.error('[Registrar POST]', err);
     return NextResponse.json(
       { error: 'Ошибка создания записи (проверьте уникальность ИИН/логина/кода)' },
+      { status: 400 }
+    );
+  }
+}
+
+const updateStudentSchema = z.object({
+  studentId: z.string().min(1),
+  fullName: z.string().trim().min(3, 'ФИО должно содержать минимум 3 символа'),
+  iin: z.string().trim().regex(/^\d{12}$/, 'ИИН должен состоять ровно из 12 цифр'),
+  phone: z.string().trim().nullable().optional(),
+  email: z.string().trim().email('Некорректный формат email'),
+  groupId: z.string().min(1),
+  confirmGroupCorrection: z.boolean().optional(),
+  course: z.number().int().min(1).max(4),
+  subgroup: z.number().int().min(1).max(2),
+  studyLanguage: z.enum(['ru', 'kk', 'en']).default('ru'),
+  fundingType: z.enum(['STATE_GRANT', 'PAID']),
+  fundingSource: z.enum(['MB', 'RB', 'PAID']),
+  isDualEducation: z.boolean().default(false),
+  scholarshipAssigned: z.boolean().default(false),
+  scholarshipAmount: z.number().min(0).max(500000).default(0),
+  tuitionFee: z.number().min(0).max(10000000).default(0),
+  tuitionPaid: z.number().min(0).max(10000000).default(0),
+  tuitionDebt: z.number().min(0).max(10000000).default(0),
+  status: z.enum(['ACTIVE', 'ACADEMIC_LEAVE', 'EXPELLED', 'GRADUATED']),
+  academicLeaveReason: z.string().trim().nullable().optional(),
+  correctionNote: z.string().trim().max(300).optional(),
+});
+
+/**
+ * Edit Student profile card — allowed for REGISTRAR, DEPT_HEAD, and ADMIN.
+ * Changing group requires explicit confirmation (`confirmGroupCorrection: true`) that
+ * this is a data-entry error correction rather than an official transfer (which belongs in /orders).
+ */
+export async function PATCH(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!STUDENT_EDIT_ROLES.includes(user.role)) {
+    return NextResponse.json(
+      { error: 'Редактировать данные студентов может только Офис-регистратор или Зав. отделением' },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const parsed = updateStudentSchema.parse(await req.json());
+
+    const existing = await prisma.student.findUnique({
+      where: { id: parsed.studentId },
+      include: {
+        user: true,
+        group: true,
+      },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Студент не найден' }, { status: 404 });
+    }
+
+    const groupChanged = existing.groupId !== parsed.groupId;
+    if (groupChanged && !parsed.confirmGroupCorrection) {
+      return NextResponse.json(
+        {
+          error:
+            'Для смены группы подтвердите, что это исправление ошибки (для официального перевода оформляется приказ в разделе «Приказы»).',
+          code: 'GROUP_CORRECTION_CONFIRM_REQUIRED',
+        },
+        { status: 400 }
+      );
+    }
+
+    const targetGroup = await prisma.group.findUnique({
+      where: { id: parsed.groupId },
+      include: { specialty: true },
+    });
+    if (!targetGroup) {
+      return NextResponse.json({ error: 'Выбранная группа не найдена' }, { status: 404 });
+    }
+
+    // Verify IIN / email uniqueness against other users
+    const normalizedEmail = parsed.email.toLowerCase();
+    if (parsed.iin !== existing.user.iin) {
+      const iinConflict = await prisma.user.findUnique({ where: { iin: parsed.iin } });
+      if (iinConflict && iinConflict.id !== existing.userId) {
+        return NextResponse.json(
+          { error: `ИИН ${parsed.iin} уже принадлежит другому пользователю (${iinConflict.fullName})` },
+          { status: 409 }
+        );
+      }
+    }
+    if (normalizedEmail !== existing.user.email.toLowerCase()) {
+      const emailConflict = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (emailConflict && emailConflict.id !== existing.userId) {
+        return NextResponse.json(
+          { error: `Email ${normalizedEmail} уже используется другим пользователем` },
+          { status: 409 }
+        );
+      }
+    }
+
+    const finalFundingSource =
+      parsed.fundingType === 'PAID'
+        ? 'PAID'
+        : parsed.fundingSource === 'RB'
+        ? 'RB'
+        : 'MB';
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existing.userId },
+        data: {
+          fullName: parsed.fullName,
+          iin: parsed.iin,
+          email: normalizedEmail,
+          phone: parsed.phone || null,
+          preferredLocale: parsed.studyLanguage,
+        },
+      });
+
+      await tx.student.update({
+        where: { id: existing.id },
+        data: {
+          groupId: targetGroup.id,
+          specialtyId: targetGroup.specialtyId,
+          course: parsed.course,
+          subgroup: parsed.subgroup,
+          studyLanguage: parsed.studyLanguage,
+          fundingType: parsed.fundingType as FundingType,
+          fundingSource: finalFundingSource,
+          isDualEducation: parsed.isDualEducation,
+          scholarshipAssigned:
+            parsed.fundingType === 'STATE_GRANT' ? parsed.scholarshipAssigned : false,
+          scholarshipAmount:
+            parsed.fundingType === 'STATE_GRANT' && parsed.scholarshipAssigned
+              ? parsed.scholarshipAmount
+              : 0,
+          tuitionFee: parsed.fundingType === 'PAID' ? parsed.tuitionFee : 0,
+          tuitionPaid: parsed.fundingType === 'PAID' ? parsed.tuitionPaid : 0,
+          tuitionDebt: parsed.fundingType === 'PAID' ? parsed.tuitionDebt : 0,
+          status: parsed.status as StudentStatus,
+          academicLeaveReason:
+            parsed.status === 'ACADEMIC_LEAVE' ? parsed.academicLeaveReason || null : null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          entityType: 'STUDENT',
+          entityId: existing.id,
+          action: groupChanged ? 'STUDENT_GROUP_CORRECTED' : 'STUDENT_UPDATED',
+          oldValueJson: {
+            fullName: existing.user.fullName,
+            iin: existing.user.iin,
+            groupName: existing.group.name,
+            course: existing.course,
+            subgroup: existing.subgroup,
+            fundingType: existing.fundingType,
+            fundingSource: existing.fundingSource,
+            status: existing.status,
+          },
+          newValueJson: {
+            fullName: parsed.fullName,
+            iin: parsed.iin,
+            groupName: targetGroup.name,
+            course: parsed.course,
+            subgroup: parsed.subgroup,
+            fundingType: parsed.fundingType,
+            fundingSource: finalFundingSource,
+            status: parsed.status,
+          },
+          actorId: user.id,
+          reason:
+            parsed.correctionNote ||
+            (groupChanged
+              ? `Исправление ошибки: смена группы ${existing.group.name} → ${targetGroup.name} (без приказа)`
+              : 'Редактирование карточки студента'),
+        },
+      });
+    });
+
+    return NextResponse.json({
+      ok: true,
+      groupChanged,
+      previousGroupName: existing.group.name,
+      newGroupName: targetGroup.name,
+    });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      return NextResponse.json(
+        { error: err.issues[0]?.message || 'Проверьте корректность данных студента' },
+        { status: 400 }
+      );
+    }
+    console.error('[Registrar PATCH]', err);
+    return NextResponse.json(
+      { error: 'Ошибка сохранения карточки студента' },
       { status: 400 }
     );
   }
