@@ -1,7 +1,8 @@
-import { StatementStatus, StatementType } from '@prisma/client';
+import crypto from 'node:crypto';
+import { ControlForm, StatementStatus, StatementType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
@@ -16,6 +17,8 @@ const ALLOWED_VIEW_ROLES = [
   'CURATOR',
   'ADMIN',
 ];
+
+const EDITOR_ROLES = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'];
 
 async function getPoliciesAndDeadlines() {
   const [thresholdSetting, blockSetting, creditDlSetting, examDlSetting] =
@@ -43,6 +46,50 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
+  const action = searchParams.get('action');
+
+  // Lightweight student search for Statement Editor ("+ Добавить студента")
+  if (action === 'SEARCH_STUDENTS') {
+    if (!EDITOR_ROLES.includes(user.role)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    const q = (searchParams.get('q') || '').trim();
+    const filterGroupId = (searchParams.get('groupId') || '').trim();
+
+    const students = await prisma.student.findMany({
+      where: {
+        ...(filterGroupId ? { groupId: filterGroupId } : {}),
+        ...(q
+          ? {
+              OR: [
+                { user: { fullName: { contains: q, mode: 'insensitive' } } },
+                { user: { iin: { contains: q } } },
+                { group: { name: { contains: q, mode: 'insensitive' } } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        user: { select: { fullName: true, iin: true } },
+        group: { select: { id: true, name: true, course: true } },
+      },
+      orderBy: [{ status: 'asc' }, { user: { fullName: 'asc' } }],
+      take: 40,
+    });
+
+    return NextResponse.json({
+      students: students.map((s) => ({
+        id: s.id,
+        fullName: s.user.fullName,
+        iin: s.user.iin,
+        groupId: s.group.id,
+        groupName: s.group.name,
+        course: s.course,
+        status: s.status,
+      })),
+    });
+  }
+
   const statementId = searchParams.get('id');
   const policy = await getPoliciesAndDeadlines();
 
@@ -62,6 +109,7 @@ export async function GET(req: Request) {
             student: {
               include: {
                 user: { select: { fullName: true, iin: true } },
+                group: { select: { id: true, name: true } },
               },
             },
           },
@@ -77,14 +125,28 @@ export async function GET(req: Request) {
         ? statement.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
         : statement.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
 
-    return NextResponse.json({ statement, deadline, ...policy });
+    return NextResponse.json({
+      statement: {
+        ...statement,
+        stream: {
+          ...statement.stream,
+          subject: {
+            ...statement.stream.subject,
+            nameRu: cleanSubjectDisplayName(statement.stream.subject.nameRu),
+          },
+        },
+      },
+      deadline,
+      ...policy,
+    });
   }
 
   const isTeacher = user.role === 'TEACHER' || user.role === 'CURATOR';
   const isDirector = user.role === 'DIRECTOR';
+  const isEditor = EDITOR_ROLES.includes(user.role);
   const streamWhere = isTeacher ? { teacherId: user.id } : {};
 
-  const [statementsRaw, streamsRaw, groups] = await Promise.all([
+  const [statementsRaw, streamsRaw, groups, teachers] = await Promise.all([
     prisma.gradeStatement.findMany({
       where: isTeacher
         ? { stream: { teacherId: user.id } }
@@ -102,7 +164,7 @@ export async function GET(req: Request) {
         _count: { select: { rows: true } },
         rows: { select: { finalScore: true } },
       },
-      orderBy: [{ type: 'desc' }, { updatedAt: 'desc' }],
+      orderBy: [{ updatedAt: 'desc' }],
     }),
     prisma.stream.findMany({
       where: streamWhere,
@@ -111,7 +173,7 @@ export async function GET(req: Request) {
         group: true,
         teacher: { select: { id: true, fullName: true } },
       },
-      orderBy: { code: 'asc' },
+      orderBy: [{ academicYear: 'desc' }, { semester: 'asc' }, { code: 'asc' }],
     }),
     prisma.group.findMany({
       where: isTeacher
@@ -122,9 +184,22 @@ export async function GET(req: Request) {
             ],
           }
         : undefined,
-      include: { specialty: true },
+      include: {
+        specialty: true,
+        _count: { select: { students: { where: { status: 'ACTIVE' } } } },
+      },
       orderBy: { name: 'asc' },
     }),
+    isEditor
+      ? prisma.user.findMany({
+          where: {
+            isActive: true,
+            role: { in: ['TEACHER', 'CURATOR', 'DISPATCHER', 'DEPT_HEAD', 'REGISTRAR'] },
+          },
+          select: { id: true, fullName: true, role: true },
+          orderBy: { fullName: 'asc' },
+        })
+      : Promise.resolve([]),
   ]);
 
   const statements = statementsRaw.map((st) => ({
@@ -169,6 +244,7 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     role: user.role,
+    canUseManualEditor: isEditor,
     statements: enrichedStatements,
     streams: streams.map((s) => ({
       ...s,
@@ -177,22 +253,44 @@ export async function GET(req: Request) {
       hasCreditStatement: Boolean(creditReadyByStream[s.id]),
     })),
     groups,
+    teachers,
     creditReadyByStream,
     ...policy,
   });
 }
 
-const createStatementSchema = z.object({
+const createFromStreamSchema = z.object({
+  mode: z.literal('STREAM').optional(),
   streamId: z.string().min(1),
   type: z.enum(['EXAM', 'CREDIT']),
   examDate: z.string().optional(),
 });
 
+const createManualStatementSchema = z.object({
+  mode: z.literal('MANUAL'),
+  type: z.enum(['EXAM', 'CREDIT']),
+  academicYear: z.string().regex(/^\d{4}-\d{4}$/, 'Учебный год должен быть в формате ГГГГ-ГГГГ'),
+  semester: z.number().int().min(1).max(2).default(1),
+  groupId: z.string().min(1),
+  subjectName: z.string().trim().min(2, 'Введите название предмета'),
+  hoursTotal: z.number().int().min(1).max(1000).default(72),
+  credits: z.number().int().min(1).max(30).default(3),
+  teacherId: z.string().optional(),
+  statementNumber: z.string().trim().optional(),
+  examDate: z.string().optional(),
+  preloadGroupStudents: z.boolean().default(true),
+});
+
+const createStatementSchema = z.union([
+  createManualStatementSchema,
+  createFromStreamSchema,
+]);
+
 /**
- * Creates (or syncs existing) Order #130 Statement from Journal grades for a stream.
- * Enforces strict hierarchy:
- * 1. CREDIT (Зачётная ведомость) MUST be created & filled first.
- * 2. EXAM (Экзаменационная ведомость) can only be created AFTER CREDIT exists for the stream.
+ * Creates Order #130 Statement either:
+ * - Mode STREAM: synced from existing teaching stream (enforces Step 1 CREDIT -> Step 2 EXAM).
+ * - Mode MANUAL (REGISTRAR / DEPT_HEAD / ADMIN): full archival/future manual statement editor
+ *   for any academic year (past/present/future), any group, and manually entered subject name.
  */
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -205,6 +303,116 @@ export async function POST(req: Request) {
     const parsed = createStatementSchema.parse(await req.json());
     const policy = await getPoliciesAndDeadlines();
 
+    // =========================================================================
+    // MODE B: MANUAL / ARCHIVAL STATEMENT EDITOR (REGISTRAR / DEPT_HEAD / ADMIN)
+    // =========================================================================
+    if (parsed.mode === 'MANUAL') {
+      if (!EDITOR_ROLES.includes(user.role)) {
+        return NextResponse.json(
+          {
+            error:
+              'Редактор ручных и архивных ведомостей доступен только Офис-регистратору и Зав. отделением',
+          },
+          { status: 403 }
+        );
+      }
+
+      const group = await prisma.group.findUnique({
+        where: { id: parsed.groupId },
+        include: {
+          specialty: true,
+          students: {
+            where: { status: 'ACTIVE' },
+            include: { user: { select: { fullName: true } } },
+            orderBy: { user: { fullName: 'asc' } },
+          },
+        },
+      });
+      if (!group) {
+        return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
+      }
+
+      const resolvedTeacherId = parsed.teacherId || group.curatorId || user.id;
+      const teacherExists = await prisma.user.findUnique({
+        where: { id: resolvedTeacherId },
+        select: { id: true },
+      });
+      const finalTeacherId = teacherExists ? teacherExists.id : user.id;
+
+      const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const startYear = parsed.academicYear.slice(0, 4);
+      const subjectCode = `MAN-${startYear}-${rand}`;
+      const streamCode = `MAN-${parsed.academicYear}-S${parsed.semester}-${group.name.replace(/\s+/g, '')}-${rand}`;
+
+      const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
+      const existingCount = await prisma.gradeStatement.count();
+      const autoNumber = `${prefix}-${startYear}-${String(existingCount + 1).padStart(3, '0')}`;
+      const statementNumber =
+        parsed.statementNumber && parsed.statementNumber.length > 0
+          ? parsed.statementNumber
+          : autoNumber;
+
+      const created = await prisma.$transaction(async (tx) => {
+        const subject = await tx.subject.create({
+          data: {
+            departmentId: group.specialty.departmentId,
+            code: subjectCode,
+            nameRu: parsed.subjectName,
+            nameKk: parsed.subjectName,
+            nameEn: parsed.subjectName,
+            credits: parsed.credits,
+            hoursTotal: parsed.hoursTotal,
+            controlForm:
+              parsed.type === 'EXAM' ? ControlForm.EXAM : ControlForm.DIFF_CREDIT,
+          },
+        });
+
+        const stream = await tx.stream.create({
+          data: {
+            code: streamCode,
+            subjectId: subject.id,
+            groupId: group.id,
+            subgroup: 0,
+            teacherId: finalTeacherId,
+            semester: parsed.semester,
+            academicYear: parsed.academicYear,
+          },
+        });
+
+        const statement = await tx.gradeStatement.create({
+          data: {
+            number: statementNumber,
+            streamId: stream.id,
+            type: parsed.type as StatementType,
+            status: 'DRAFT',
+            examDate: parsed.examDate ? new Date(parsed.examDate) : new Date(),
+          },
+        });
+
+        if (parsed.preloadGroupStudents && group.students.length > 0) {
+          await tx.gradeStatementRow.createMany({
+            data: group.students.map((st) => ({
+              statementId: statement.id,
+              studentId: st.id,
+              blockedByDebt:
+                st.fundingType === 'PAID' && st.tuitionDebt > policy.debtThreshold,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        return statement;
+      });
+
+      return NextResponse.json(
+        { statementId: created.id, statement: created },
+        { status: 201 }
+      );
+    }
+
+    // =========================================================================
+    // MODE A: STANDARD STREAM STATEMENT (Step 1 CREDIT -> Step 2 EXAM)
+    // =========================================================================
     const stream = await prisma.stream.findUnique({
       where: { id: parsed.streamId },
       include: {
@@ -234,7 +442,7 @@ export async function POST(req: Request) {
 
     // Strict Hierarchy Check: Step 1 (CREDIT) -> Step 2 (EXAM)
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
-    if (parsed.type === 'EXAM') {
+    if (parsed.type === 'EXAM' && !EDITOR_ROLES.includes(user.role)) {
       const creditHasScores =
         existingCredit &&
         (existingCredit.status === 'SUBMITTED' ||
@@ -259,7 +467,8 @@ export async function POST(req: Request) {
 
     const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
     const count = await prisma.gradeStatement.count();
-    const number = `${prefix}-${new Date().getFullYear()}-${String(count + 1).padStart(3, '0')}`;
+    const yearPrefix = stream.academicYear.slice(0, 4) || String(new Date().getFullYear());
+    const number = `${prefix}-${yearPrefix}-${String(count + 1).padStart(3, '0')}`;
 
     const statement = await prisma.gradeStatement.upsert({
       where: {
@@ -280,7 +489,6 @@ export async function POST(req: Request) {
       },
     });
 
-    // Map credit statement scores to pull into EXAM admission rating automatically
     const creditRowByStudent = new Map(
       (existingCredit?.rows ?? []).map((r) => [r.studentId, r])
     );
@@ -325,6 +533,12 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ statementId: statement.id, statement }, { status: 201 });
   } catch (err) {
+    if (err instanceof z.ZodError) {
+      return NextResponse.json(
+        { error: err.issues[0]?.message || 'Проверьте заполненные поля ведомости' },
+        { status: 400 }
+      );
+    }
     console.error('[Statements POST]', err);
     return NextResponse.json({ error: 'Ошибка создания ведомости' }, { status: 400 });
   }
@@ -333,13 +547,36 @@ export async function POST(req: Request) {
 const patchStatementSchema = z.object({
   statementId: z.string().optional(),
   action: z
-    .enum(['SAVE_ROWS', 'SUBMIT', 'APPROVE', 'REOPEN', 'SET_DEADLINES'])
+    .enum([
+      'SAVE_ROWS',
+      'SUBMIT',
+      'APPROVE',
+      'REOPEN',
+      'SET_DEADLINES',
+      'ADD_STUDENT_ROW',
+      'REMOVE_STUDENT_ROW',
+      'UPDATE_META',
+      'DELETE_STATEMENT',
+    ])
     .default('SAVE_ROWS'),
   // For SET_DEADLINES (DEPT_HEAD / ADMIN)
   streamId: z.string().optional(),
   applyAllStreams: z.boolean().optional(),
   creditDeadline: z.string().nullable().optional(),
   examDeadline: z.string().nullable().optional(),
+  // For ADD_STUDENT_ROW / REMOVE_STUDENT_ROW (REGISTRAR / DEPT_HEAD / ADMIN)
+  studentId: z.string().optional(),
+  manualFullName: z.string().trim().optional(),
+  manualIin: z.string().trim().optional(),
+  rowId: z.string().optional(),
+  // For UPDATE_META (REGISTRAR / DEPT_HEAD / ADMIN)
+  subjectName: z.string().trim().min(2).optional(),
+  academicYear: z.string().regex(/^\d{4}-\d{4}$/).optional(),
+  semester: z.number().int().min(1).max(2).optional(),
+  teacherId: z.string().optional(),
+  groupId: z.string().optional(),
+  statementNumber: z.string().trim().min(1).optional(),
+  hoursTotal: z.number().int().min(1).max(1000).optional(),
   // For statement editing
   examDate: z.string().optional(),
   writtenStart: z.string().optional(),
@@ -351,6 +588,7 @@ const patchStatementSchema = z.object({
     .array(
       z.object({
         id: z.string().min(1),
+        admissionRating: z.number().min(0).max(100).nullable().optional(),
         ticketNumber: z.string().nullable().optional(),
         writtenScore: z.number().min(0).max(100).nullable().optional(),
         oralScore: z.number().min(0).max(100).nullable().optional(),
@@ -376,6 +614,7 @@ export async function PATCH(req: Request) {
   try {
     const parsed = patchStatementSchema.parse(await req.json());
     const policy = await getPoliciesAndDeadlines();
+    const isEditor = EDITOR_ROLES.includes(user.role);
 
     // Dept Head sets deadlines for Credit & Exam statements
     if (parsed.action === 'SET_DEADLINES') {
@@ -460,7 +699,7 @@ export async function PATCH(req: Request) {
     const stmt = await prisma.gradeStatement.findUnique({
       where: { id: parsed.statementId },
       include: {
-        stream: { include: { subject: true } },
+        stream: { include: { subject: true, group: true } },
         rows: { include: { student: true } },
       },
     });
@@ -468,8 +707,251 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
     }
 
+    // =========================================================================
+    // EDITOR ACTIONS: ADD STUDENT / REMOVE STUDENT / UPDATE META / DELETE
+    // =========================================================================
+    if (parsed.action === 'ADD_STUDENT_ROW') {
+      if (!isEditor) {
+        return NextResponse.json(
+          { error: 'Добавлять студентов в ведомость может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+      if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Сначала верните утверждённую ведомость в черновик' },
+          { status: 403 }
+        );
+      }
+
+      let targetStudentId = parsed.studentId || '';
+      let blockedByDebt = false;
+
+      if (targetStudentId) {
+        const student = await prisma.student.findUnique({
+          where: { id: targetStudentId },
+          select: { id: true, fundingType: true, tuitionDebt: true },
+        });
+        if (!student) {
+          return NextResponse.json({ error: 'Студент не найден' }, { status: 404 });
+        }
+        blockedByDebt =
+          student.fundingType === 'PAID' && student.tuitionDebt > policy.debtThreshold;
+      } else if (parsed.manualFullName && parsed.manualFullName.length >= 3) {
+        // Create archival GRADUATED student record so active contingent (776) is NEVER affected!
+        const cleanIin = (parsed.manualIin || '').replace(/\D/g, '');
+        let existingByIin =
+          cleanIin.length === 12
+            ? await prisma.user.findUnique({
+                where: { iin: cleanIin },
+                include: { studentProfile: true },
+              })
+            : null;
+
+        if (existingByIin?.studentProfile) {
+          targetStudentId = existingByIin.studentProfile.id;
+        } else {
+          const randHex = crypto.randomBytes(4).toString('hex');
+          const syntheticIin =
+            cleanIin.length === 12
+              ? cleanIin
+              : `99${String(parseInt(randHex, 16) % 10000000000).padStart(10, '0')}`;
+          const login = `arch_${randHex}`;
+          const email = `${login}@archive.etec.edu.kz`;
+          const passwordHash = await hashPassword(crypto.randomBytes(12).toString('hex'));
+
+          const createdStudent = await prisma.$transaction(async (tx) => {
+            const u = await tx.user.create({
+              data: {
+                iin: syntheticIin,
+                login,
+                email,
+                passwordHash,
+                role: 'STUDENT',
+                fullName: parsed.manualFullName!,
+                isActive: false,
+                preferredLocale: stmt.stream.group.language || 'ru',
+              },
+            });
+            return tx.student.create({
+              data: {
+                userId: u.id,
+                groupId: stmt.stream.groupId,
+                specialtyId: stmt.stream.group.specialtyId,
+                course: stmt.stream.group.course,
+                subgroup: 1,
+                fundingType: 'STATE_GRANT',
+                admissionYear: Number(stmt.stream.academicYear.slice(0, 4)) || stmt.stream.group.admissionYear,
+                status: 'GRADUATED',
+              },
+            });
+          });
+          targetStudentId = createdStudent.id;
+        }
+      } else {
+        return NextResponse.json(
+          { error: 'Выберите студента из списка или введите ФИО (от 3 символов)' },
+          { status: 400 }
+        );
+      }
+
+      const alreadyInStmt = await prisma.gradeStatementRow.findUnique({
+        where: {
+          statementId_studentId: {
+            statementId: stmt.id,
+            studentId: targetStudentId,
+          },
+        },
+      });
+      if (alreadyInStmt) {
+        return NextResponse.json(
+          { error: 'Этот студент уже добавлен в данную ведомость' },
+          { status: 409 }
+        );
+      }
+
+      const row = await prisma.gradeStatementRow.create({
+        data: {
+          statementId: stmt.id,
+          studentId: targetStudentId,
+          blockedByDebt,
+        },
+      });
+      return NextResponse.json({ ok: true, row }, { status: 201 });
+    }
+
+    if (parsed.action === 'REMOVE_STUDENT_ROW') {
+      if (!isEditor) {
+        return NextResponse.json(
+          { error: 'Убирать студентов из ведомости может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+      if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Сначала верните утверждённую ведомость в черновик' },
+          { status: 403 }
+        );
+      }
+      if (!parsed.rowId) {
+        return NextResponse.json({ error: 'rowId обязателен' }, { status: 400 });
+      }
+      await prisma.gradeStatementRow.deleteMany({
+        where: { id: parsed.rowId, statementId: stmt.id },
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (parsed.action === 'UPDATE_META') {
+      if (!isEditor) {
+        return NextResponse.json(
+          { error: 'Изменять реквизиты ведомости может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+      if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Сначала верните утверждённую ведомость в черновик' },
+          { status: 403 }
+        );
+      }
+
+      await prisma.$transaction(async (tx) => {
+        if (parsed.statementNumber) {
+          await tx.gradeStatement.update({
+            where: { id: stmt.id },
+            data: { number: parsed.statementNumber },
+          });
+        }
+
+        // Update Subject name / hours safely: if subject is shared across multiple streams, clone a dedicated subject!
+        if (parsed.subjectName || parsed.hoursTotal !== undefined) {
+          const streamsUsingSubject = await tx.stream.count({
+            where: { subjectId: stmt.stream.subjectId },
+          });
+          if (streamsUsingSubject <= 1) {
+            await tx.subject.update({
+              where: { id: stmt.stream.subjectId },
+              data: {
+                ...(parsed.subjectName
+                  ? {
+                      nameRu: parsed.subjectName,
+                      nameKk: parsed.subjectName,
+                      nameEn: parsed.subjectName,
+                    }
+                  : {}),
+                ...(parsed.hoursTotal !== undefined ? { hoursTotal: parsed.hoursTotal } : {}),
+              },
+            });
+          } else {
+            const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+            const clonedSubject = await tx.subject.create({
+              data: {
+                departmentId: stmt.stream.subject.departmentId,
+                code: `MAN-EDIT-${rand}`,
+                nameRu: parsed.subjectName || stmt.stream.subject.nameRu,
+                nameKk: parsed.subjectName || stmt.stream.subject.nameKk,
+                nameEn: parsed.subjectName || stmt.stream.subject.nameEn,
+                credits: stmt.stream.subject.credits,
+                hoursTotal: parsed.hoursTotal ?? stmt.stream.subject.hoursTotal,
+                controlForm: stmt.stream.subject.controlForm,
+              },
+            });
+            await tx.stream.update({
+              where: { id: stmt.streamId },
+              data: { subjectId: clonedSubject.id },
+            });
+          }
+        }
+
+        const streamUpdates: Record<string, unknown> = {};
+        if (parsed.academicYear) streamUpdates.academicYear = parsed.academicYear;
+        if (parsed.semester) streamUpdates.semester = parsed.semester;
+        if (parsed.teacherId) streamUpdates.teacherId = parsed.teacherId;
+        if (parsed.groupId) streamUpdates.groupId = parsed.groupId;
+
+        if (Object.keys(streamUpdates).length > 0) {
+          await tx.stream.update({
+            where: { id: stmt.streamId },
+            data: streamUpdates,
+          });
+        }
+      });
+
+      return NextResponse.json({ ok: true });
+    }
+
+    if (parsed.action === 'DELETE_STATEMENT') {
+      if (!isEditor) {
+        return NextResponse.json(
+          { error: 'Удалять ведомость может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+      if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Нельзя удалить утверждённую ведомость — сначала верните её в черновик' },
+          { status: 403 }
+        );
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.gradeStatement.delete({ where: { id: stmt.id } });
+        if (stmt.stream.code.startsWith('MAN-')) {
+          const [otherStmts, gradesCount, schedCount] = await Promise.all([
+            tx.gradeStatement.count({ where: { streamId: stmt.streamId } }),
+            tx.grade.count({ where: { streamId: stmt.streamId } }),
+            tx.schedule.count({ where: { streamId: stmt.streamId } }),
+          ]);
+          if (otherStmts === 0 && gradesCount === 0 && schedCount === 0) {
+            await tx.stream.delete({ where: { id: stmt.streamId } });
+          }
+        }
+      });
+      return NextResponse.json({ ok: true, deleted: true });
+    }
+
     if (parsed.action === 'APPROVE') {
-      if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+      if (!isEditor) {
         return NextResponse.json(
           { error: 'Утверждать ведомость может только Офис-регистратор или Зав. отделением' },
           { status: 403 }
@@ -487,7 +969,7 @@ export async function PATCH(req: Request) {
     }
 
     if (parsed.action === 'REOPEN') {
-      if (!['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
+      if (!isEditor) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
       await prisma.gradeStatement.update({
@@ -527,6 +1009,12 @@ export async function PATCH(req: Request) {
           );
         }
 
+        // Editors (Registrar / Dept Head / Admin) can manually edit admissionRating (РД) for archival statements
+        const effectiveRd =
+          isEditor && r.admissionRating !== undefined
+            ? r.admissionRating
+            : existing.admissionRating;
+
         let finalScore: number | null = null;
         let roAvg: number | null = null;
         let examTotal: number | null = r.examTotalScore ?? null;
@@ -542,11 +1030,15 @@ export async function PATCH(req: Request) {
           } else if (examTotal === null && (r.writtenScore ?? r.oralScore) !== null) {
             examTotal = r.writtenScore ?? r.oralScore ?? null;
           }
-          const rd = existing.admissionRating;
-          if (rd !== null && examTotal !== null) {
-            finalScore = rd < 50 ? round2(rd * 0.6) : round2(rd * 0.6 + examTotal * 0.4);
+          if (effectiveRd !== null && examTotal !== null) {
+            finalScore =
+              effectiveRd < 50
+                ? round2(effectiveRd * 0.6)
+                : round2(effectiveRd * 0.6 + examTotal * 0.4);
           } else if (examTotal !== null) {
             finalScore = round2(examTotal);
+          } else if (effectiveRd !== null) {
+            finalScore = round2(effectiveRd);
           }
         } else {
           // CREDIT statement (ОН 1..5 + Зачёт)
@@ -570,6 +1062,7 @@ export async function PATCH(req: Request) {
         await prisma.gradeStatementRow.update({
           where: { id: existing.id },
           data: {
+            admissionRating: effectiveRd,
             ticketNumber: r.ticketNumber ?? null,
             writtenScore: r.writtenScore ?? null,
             oralScore: r.oralScore ?? null,
@@ -617,6 +1110,12 @@ export async function PATCH(req: Request) {
       status: parsed.action === 'SUBMIT' ? 'SUBMITTED' : stmt.status,
     });
   } catch (err) {
+    if (err instanceof z.ZodError) {
+      return NextResponse.json(
+        { error: err.issues[0]?.message || 'Некорректные данные ведомости' },
+        { status: 400 }
+      );
+    }
     console.error('[Statements PATCH]', err);
     return NextResponse.json({ error: 'Ошибка обновления ведомости' }, { status: 400 });
   }

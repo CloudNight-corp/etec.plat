@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { calculateStreamSummary } from '@/lib/grading';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import {
   evaluateStudentSummary,
@@ -43,6 +44,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   let groupId = searchParams.get('groupId') || '';
   const rawSemester = searchParams.get('semester');
+  const requestedYear = searchParams.get('academicYear') || '2026-2027';
   const period = parsePeriod(searchParams.get('period'), rawSemester);
   const semester = period === 'SEM2' ? 2 : 1;
   const format = searchParams.get('format') || 'json';
@@ -100,7 +102,7 @@ export async function GET(req: Request) {
       : period === 'SEM2'
       ? { semester: 2 }
       : period === 'YEAR_1'
-      ? { academicYear: '2026-2027' }
+      ? { academicYear: requestedYear }
       : {}; // YEARS_3 / YEARS_4 / ALL include all available academic years for the group
 
   const [group, thresholdSetting] = await Promise.all([
@@ -146,13 +148,14 @@ export async function GET(req: Request) {
   const subjects = group.streams.map((s) => {
     const hasExamStmt = s.statements.some((sm) => sm.type === 'EXAM');
     const hasCreditStmt = s.statements.some((sm) => sm.type === 'CREDIT');
+    const cleanName = cleanSubjectDisplayName(s.subject.nameRu);
     return {
       streamId: s.id,
       subjectCode: s.subject.code,
       subjectName:
         period === 'SEM1' || period === 'SEM2'
-          ? s.subject.nameRu
-          : `${s.subject.nameRu} (${s.academicYear}, ${s.semester} сем.)`,
+          ? cleanName
+          : `${cleanName} (${s.academicYear}, ${s.semester} сем.)`,
       hoursTotal: s.subject.hoursTotal,
       academicYear: s.academicYear,
       semester: s.semester,
