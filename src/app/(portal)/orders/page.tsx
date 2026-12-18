@@ -37,10 +37,25 @@ interface OrderRecord {
   items: OrderItemView[];
 }
 
+interface SpecialtyOption {
+  id: string;
+  code: string;
+  nameRu: string;
+}
+
+interface GroupOption {
+  id: string;
+  name: string;
+  course?: number;
+  specialtyId?: string;
+  specialty?: SpecialtyOption;
+}
+
 const ORDER_LABELS: Record<string, string> = {
   ENROLLMENT: 'О зачислении',
   COURSE_TRANSFER: 'О переводе на следующий курс',
   GROUP_TRANSFER: 'О переводе в другую группу',
+  SPECIALTY_TRANSFER: 'О переводе на другую специальность',
   ACADEMIC_LEAVE: 'Об академическом отпуске',
   EXPULSION: 'Об отчислении',
   REINSTATEMENT: 'О восстановлении',
@@ -55,9 +70,11 @@ export default function OrdersPage() {
       status: string;
       user: { fullName: string; iin: string };
       group: { id: string; name: string };
+      specialty?: SpecialtyOption;
     }>
   >([]);
-  const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
+  const [groups, setGroups] = React.useState<GroupOption[]>([]);
+  const [specialties, setSpecialties] = React.useState<SpecialtyOption[]>([]);
 
   const [number, setNumber] = React.useState('');
   const [date, setDate] = React.useState(new Date().toISOString().slice(0, 10));
@@ -65,6 +82,7 @@ export default function OrdersPage() {
   const [reason, setReason] = React.useState('');
   const [attachmentNote, setAttachmentNote] = React.useState('');
   const [selectedStudentId, setSelectedStudentId] = React.useState('');
+  const [toSpecialtyId, setToSpecialtyId] = React.useState('');
   const [toGroupId, setToGroupId] = React.useState('');
   const [toCourse, setToCourse] = React.useState(2);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -79,10 +97,12 @@ export default function OrdersPage() {
       setOrders(json.orders || []);
       setStudents(json.students || []);
       setGroups(json.groups || []);
+      setSpecialties(json.specialties || []);
       if (!selectedStudentId && json.students?.[0]) setSelectedStudentId(json.students[0].id);
       if (!toGroupId && json.groups?.[0]) setToGroupId(json.groups[0].id);
+      if (!toSpecialtyId && json.specialties?.[0]) setToSpecialtyId(json.specialties[0].id);
     }
-  }, [selectedStudentId, toGroupId]);
+  }, [selectedStudentId, toGroupId, toSpecialtyId]);
 
   React.useEffect(() => {
     void load();
@@ -102,8 +122,40 @@ export default function OrdersPage() {
     [students]
   );
 
+  // Groups filtered by chosen specialty when type === 'SPECIALTY_TRANSFER'
+  const specialtyGroups = React.useMemo(() => {
+    if (!toSpecialtyId) return groups;
+    const matched = groups.filter(
+      (g) => g.specialtyId === toSpecialtyId || g.specialty?.id === toSpecialtyId
+    );
+    return matched.length > 0 ? matched : groups;
+  }, [groups, toSpecialtyId]);
+
+  function handleSpecialtyChange(nextSpecId: string) {
+    setToSpecialtyId(nextSpecId);
+    const matching = groups.filter(
+      (g) => g.specialtyId === nextSpecId || g.specialty?.id === nextSpecId
+    );
+    if (matching[0]) {
+      setToGroupId(matching[0].id);
+      if (matching[0].course) setToCourse(matching[0].course);
+    }
+  }
+
+  function handleGroupChange(nextGroupId: string) {
+    setToGroupId(nextGroupId);
+    const g = groups.find((x) => x.id === nextGroupId);
+    if (g?.specialty?.id && type === 'SPECIALTY_TRANSFER') {
+      setToSpecialtyId(g.specialty.id);
+    }
+    if (g?.course && type === 'SPECIALTY_TRANSFER') {
+      setToCourse(g.course);
+    }
+  }
+
   const selectedStudent = students.find((s) => s.id === selectedStudentId) || null;
   const targetGroup = groups.find((g) => g.id === toGroupId) || null;
+  const targetSpecialty = specialties.find((sp) => sp.id === toSpecialtyId) || targetGroup?.specialty || null;
 
   function openConfirmation(e: React.FormEvent) {
     e.preventDefault();
@@ -134,10 +186,19 @@ export default function OrdersPage() {
           type,
           reason: fullReason,
           studentIds: [selectedStudentId],
-          toGroupId: ['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type)
+          toGroupId: [
+            'GROUP_TRANSFER',
+            'SPECIALTY_TRANSFER',
+            'ENROLLMENT',
+            'REINSTATEMENT',
+          ].includes(type)
             ? toGroupId
             : undefined,
-          toCourse: type === 'COURSE_TRANSFER' ? toCourse : undefined,
+          toSpecialtyId: type === 'SPECIALTY_TRANSFER' ? toSpecialtyId : undefined,
+          toCourse:
+            type === 'COURSE_TRANSFER' || type === 'SPECIALTY_TRANSFER'
+              ? toCourse
+              : undefined,
         }),
       });
       const j = await res.json();
@@ -164,7 +225,7 @@ export default function OrdersPage() {
           Приказы по контингенту
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-          Оформление переводов, академических отпусков, отчислений и восстановлений с сохранением истории
+          Оформление переводов (в т.ч. на другую специальность), академических отпусков, отчислений и восстановлений с сохранением истории
         </p>
       </div>
 
@@ -217,6 +278,33 @@ export default function OrdersPage() {
                 placeholder="Поиск обучающегося по ФИО или ИИН..."
               />
             </div>
+
+            {type === 'SPECIALTY_TRANSFER' && (
+              <>
+                <select
+                  value={toSpecialtyId}
+                  onChange={(e) => handleSpecialtyChange(e.target.value)}
+                  className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold sm:col-span-2"
+                >
+                  {specialties.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      Новая спец.: {sp.code} — {sp.nameRu}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={toGroupId}
+                  onChange={(e) => handleGroupChange(e.target.value)}
+                  className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold"
+                >
+                  {specialtyGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      Группа: {g.name} ({g.course} курс)
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
 
             {['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type) && (
               <CourseGroupPicker
@@ -336,12 +424,27 @@ export default function OrdersPage() {
                 {labelStudentStatus(selectedStudent.status)})
               </p>
             )}
-            {['GROUP_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(type) && targetGroup && (
+            {type === 'SPECIALTY_TRANSFER' && targetSpecialty && (
               <p>
-                <strong>Перевод:</strong> {selectedStudent?.group.name} →{' '}
-                <strong>{targetGroup.name}</strong>
+                <strong>Перевод на специальность:</strong>{' '}
+                {selectedStudent?.specialty
+                  ? `${selectedStudent.specialty.code} ${selectedStudent.specialty.nameRu}`
+                  : '—'}{' '}
+                →{' '}
+                <strong>
+                  {targetSpecialty.code} {targetSpecialty.nameRu}
+                </strong>
               </p>
             )}
+            {['GROUP_TRANSFER', 'SPECIALTY_TRANSFER', 'ENROLLMENT', 'REINSTATEMENT'].includes(
+              type
+            ) &&
+              targetGroup && (
+                <p>
+                  <strong>Перевод в группу:</strong> {selectedStudent?.group.name} →{' '}
+                  <strong>{targetGroup.name}</strong>
+                </p>
+              )}
             <p>
               <strong>Основание:</strong> {reason}
               {attachmentNote ? ` (${attachmentNote})` : ''}
