@@ -154,6 +154,7 @@ export function JournalClient({
   const [saving, setSaving] = React.useState(false);
 
   const closeMenuRef = React.useRef<HTMLDivElement>(null);
+  const tableScrollRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -168,39 +169,60 @@ export function JournalClient({
   const canEdit = ['TEACHER', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const isStudentOrParent = role === 'STUDENT' || role === 'PARENT';
 
-  const loadJournal = React.useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const qs = new URLSearchParams({ academicYear });
-      if (semester !== 'ALL') qs.set('semester', semester);
-      if (streamId) qs.set('streamId', streamId);
+  const loadJournal = React.useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      const savedScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+      const savedScrollX = typeof window !== 'undefined' ? window.scrollX : 0;
+      const savedTableScrollLeft = tableScrollRef.current?.scrollLeft ?? 0;
 
-      const res = await fetch(`/api/journal?${qs.toString()}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Не удалось загрузить журнал');
-        return;
+      if (!silent) {
+        setLoading(true);
       }
+      setError('');
+      try {
+        const qs = new URLSearchParams({ academicYear });
+        if (semester !== 'ALL') qs.set('semester', semester);
+        if (streamId) qs.set('streamId', streamId);
 
-      setLockHours(data.lockHours ?? 48);
-      if (data.todayIso) setTodayIso(data.todayIso);
-      if (data.mode === 'STUDENT') {
-        setStudentStreams(data.streams || []);
-      } else {
-        setStreams(data.streams || []);
-        setActiveStream(data.activeStream || null);
-        setLessonDates(data.lessonDates || []);
-        setStudyPeriodLabel(data.studyPeriodLabel || '');
-        setStaffRows(data.rows || []);
-        if (data.activeStream && !streamId) {
-          setStreamId(data.activeStream.id);
+        const res = await fetch(`/api/journal?${qs.toString()}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || 'Не удалось загрузить журнал');
+          return;
+        }
+
+        setLockHours(data.lockHours ?? 48);
+        if (data.todayIso) setTodayIso(data.todayIso);
+        if (data.mode === 'STUDENT') {
+          setStudentStreams(data.streams || []);
+        } else {
+          setStreams(data.streams || []);
+          setActiveStream(data.activeStream || null);
+          setLessonDates(data.lessonDates || []);
+          setStudyPeriodLabel(data.studyPeriodLabel || '');
+          setStaffRows(data.rows || []);
+          if (data.activeStream && !streamId) {
+            setStreamId(data.activeStream.id);
+          }
+        }
+
+        if (silent && typeof window !== 'undefined') {
+          requestAnimationFrame(() => {
+            window.scrollTo({ top: savedScrollY, left: savedScrollX, behavior: 'instant' as ScrollBehavior });
+            if (tableScrollRef.current) {
+              tableScrollRef.current.scrollLeft = savedTableScrollLeft;
+            }
+          });
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
         }
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [academicYear, semester, streamId]);
+    },
+    [academicYear, semester, streamId]
+  );
 
   React.useEffect(() => {
     void loadJournal();
@@ -280,7 +302,7 @@ export function JournalClient({
           return;
         }
         setEditingCell(null);
-        await loadJournal();
+        await loadJournal({ silent: true });
       }
     } finally {
       setSaving(false);
@@ -310,7 +332,7 @@ export function JournalClient({
         ? 'РК1 и РК2 пересчитаны по текущим оценкам (без учета н/п).'
         : `Ведомость ${period} закрыта и заблокирована (Grade-Lock).`
     );
-    await loadJournal();
+    await loadJournal({ silent: true });
   }
 
   const fallbackDates: JournalLessonSlot[] = React.useMemo(
@@ -861,7 +883,7 @@ export function JournalClient({
           </div>
 
           {/* Ultra-clean Spreadsheet Table (Real Calendar Lesson Dates by Study Graph) */}
-          <div className="overflow-x-auto">
+          <div ref={tableScrollRef} className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-[#FAFBFD] text-slate-500 border-b border-slate-200/80">
@@ -1113,7 +1135,10 @@ export function JournalClient({
 
       {/* Cell Editor / Grade-Lock Unlock Request Modal */}
       <Dialog open={Boolean(editingCell)} onOpenChange={(o) => !o && setEditingCell(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent
+          className="max-w-md"
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               {editingCell?.existing?.lockStatus.locked ? (
@@ -1196,6 +1221,7 @@ export function JournalClient({
                     value={scoreInput}
                     onChange={(e) => setScoreInput(e.target.value)}
                     placeholder="Например, 92"
+                    autoFocus
                     required
                   />
                 </div>
