@@ -23,7 +23,7 @@ import {
 import {
   KZ_EDS_LEGAL_TEXT,
   type SignedDocumentSignatureInfo,
-} from '@/lib/document-signing';
+} from '@/lib/document-signing-types';
 
 export type CertificatePurpose = 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
 
