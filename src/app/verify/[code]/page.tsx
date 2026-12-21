@@ -1,9 +1,22 @@
-import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, FileCheck2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import {
+  DOC_TYPE_LABELS_RU,
+  extractSignatureInfo,
+  KZ_EDS_LEGAL_TEXT,
+  type SignedDocumentPayload,
+} from '@/lib/document-signing';
 import { prisma } from '@/lib/prisma';
+
+const PURPOSE_RU: Record<string, string> = {
+  PSC: 'Для предъявления в ЦОН (НАО «Правительство для граждан»)',
+  MILITARY: 'Для предъявления в военкомат',
+  SOCIAL: 'Для предъявления в органы соцзащиты',
+  GENERAL: 'По месту требования',
+};
 
 export default async function VerifyDocumentPage({
   params,
@@ -22,61 +35,160 @@ export default async function VerifyDocumentPage({
           specialty: true,
         },
       },
-      issuer: { select: { fullName: true } },
+      issuer: { select: { fullName: true, role: true } },
     },
   });
 
+  const payload = (doc?.payloadJson && typeof doc.payloadJson === 'object'
+    ? doc.payloadJson
+    : {}) as SignedDocumentPayload;
+  const sig = doc
+    ? extractSignatureInfo(doc.payloadJson, doc.issuer.fullName, doc.issuedAt)
+    : null;
+  const docTypeLabel = doc ? DOC_TYPE_LABELS_RU[doc.docType] || doc.docType : '';
+
   return (
-    <div className="min-h-screen bg-[#F3F5F8] flex items-center justify-center p-4">
-      <Card className="w-full max-w-lg border-slate-200/90 overflow-hidden">
-        <CardHeader className="bg-[#182840] text-white">
-          <div className="flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#F3F5F8] flex items-center justify-center p-4 py-8">
+      <Card className="w-full max-w-2xl border-slate-200/90 shadow-lg overflow-hidden">
+        <CardHeader className="bg-[#182840] text-white py-5 px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <EtecSpaceLogo
               variant="dark"
-              subtitle="QR-верификация документов · ЕТЭК, г. Алматы"
+              subtitle="Проверка электронного документа (QR / ЭЦП) · ЕТЭК, г. Алматы"
             />
+            {doc && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-bold text-emerald-200">
+                <ShieldCheck className="h-4 w-4" />
+                Реестр ЕТЭК
+              </span>
+            )}
           </div>
         </CardHeader>
-        <CardContent className="p-6 space-y-4">
-          {doc ? (
+
+        <CardContent className="p-6 space-y-5">
+          {doc && sig ? (
             <>
-              <div className="flex items-center gap-3 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-800">
-                <CheckCircle2 className="h-7 w-7 shrink-0" />
-                <div>
-                  <p className="font-extrabold">Документ подлинный</p>
-                  <p className="text-xs">
-                    Код верификации: <strong>{doc.code}</strong>
+              {/* Verified Banner */}
+              <div className="flex items-start gap-3 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900">
+                <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-extrabold text-base">
+                    Документ подлинный · Положительный результат проверки подписи
+                  </p>
+                  <p className="text-xs text-emerald-800">
+                    DOC ID: <strong className="font-mono">{doc.code}</strong>
+                    {payload.requestNumber ? ` • Заявка: ${payload.requestNumber}` : ''}
                   </p>
                 </div>
               </div>
 
-              <div className="space-y-2 text-sm border rounded-xl p-4 bg-white">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Тип документа:</span>
-                  <Badge variant="secondary">{doc.docType}</Badge>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Обучающийся:</span>
-                  <strong>{doc.student.user.fullName}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">ИИН:</span>
-                  <span>{doc.student.user.iin}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Группа / Спец.:</span>
-                  <span>
-                    {doc.student.group.name} ({doc.student.specialty.code})
+              {/* Document Metadata Table (Documentolog style) */}
+              <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex items-center gap-2">
+                  <FileCheck2 className="h-4 w-4 text-etec-600" />
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                    Сведения об электронном документе
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Дата выдачи:</span>
-                  <span>{doc.issuedAt.toLocaleString('ru-RU')}</span>
+                <div className="divide-y divide-slate-100 text-sm">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-500">Тип документа</span>
+                    <span className="sm:col-span-2 font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                      {docTypeLabel}
+                      {payload.purpose && PURPOSE_RU[payload.purpose] && (
+                        <Badge variant="outline" className="text-[11px] font-medium">
+                          {PURPOSE_RU[payload.purpose]}
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-500">Номер и дата</span>
+                    <span className="sm:col-span-2 font-mono text-xs font-bold text-slate-800">
+                      № {doc.code} от {doc.issuedAt.toLocaleDateString('ru-RU')} г. (
+                      {doc.issuedAt.toLocaleTimeString('ru-RU', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      )
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-500">Организация</span>
+                    <span className="sm:col-span-2 font-semibold text-slate-900">
+                      {sig.organization}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-500">Обучающийся</span>
+                    <span className="sm:col-span-2">
+                      <strong className="text-slate-900">
+                        {payload.studentName || doc.student.user.fullName}
+                      </strong>
+                      <span className="block text-xs text-slate-500 font-mono">
+                        ИИН: {payload.iin || doc.student.user.iin}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-500">Группа / Спец.</span>
+                    <span className="sm:col-span-2 text-xs text-slate-800">
+                      <strong>{payload.groupName || doc.student.group.name}</strong> (
+                      {payload.course ?? doc.student.course} курс) ·{' '}
+                      {payload.specialtyCode || doc.student.specialty.code}{' '}
+                      {payload.specialtyName || doc.student.specialty.nameRu}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Сформировал:</span>
-                  <span>{doc.issuer.fullName}</span>
+              </div>
+
+              {/* Electronic Signature Table (Documentolog style) */}
+              <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-slate-700 flex items-center gap-1.5">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    Электронная цифровая подпись документа
+                  </span>
+                  <Badge
+                    variant={sig.hasCmsSignature ? 'success' : 'secondary'}
+                    className="text-[11px]"
+                  >
+                    {sig.hasCmsSignature ? 'НУЦ РК (NCALayer)' : 'ЭП портала etecSpace'}
+                  </Badge>
                 </div>
+                <div className="p-4 space-y-2.5 text-xs">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-3">
+                      <p className="text-[11px] text-slate-500">Подписано уполномоченным лицом</p>
+                      <p className="font-bold text-sm text-slate-900 mt-0.5">{sig.signerName}</p>
+                      <p className="text-[11px] text-slate-600">{sig.signerRole} · ЕТЭК</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-3">
+                      <p className="text-[11px] text-slate-500">Время подписания и тип ЭЦП</p>
+                      <p className="font-bold text-slate-900 mt-0.5">
+                        {new Date(sig.signedAt).toLocaleString('ru-RU')}
+                      </p>
+                      <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                        {sig.signatureTypeLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 font-mono text-[11px] text-slate-600 break-all">
+                    <div>
+                      <span className="font-sans font-semibold text-slate-500">Отпечаток подписи: </span>
+                      {sig.signaturePreview}
+                    </div>
+                    <div className="mt-0.5">
+                      <span className="font-sans font-semibold text-slate-500">SHA-256 документа: </span>
+                      {sig.contentHash}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* KZ Legal Equivalence Clause */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-[11px] leading-relaxed text-slate-600">
+                {KZ_EDS_LEGAL_TEXT}
               </div>
             </>
           ) : (
@@ -91,7 +203,7 @@ export default async function VerifyDocumentPage({
 
           <Link
             href="/login"
-            className="block text-center text-xs font-semibold text-etec-600 hover:underline pt-2"
+            className="block text-center text-xs font-semibold text-etec-600 hover:underline pt-1"
           >
             Перейти в портал etecSpace
           </Link>

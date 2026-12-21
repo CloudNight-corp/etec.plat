@@ -1,6 +1,17 @@
 'use client';
 
-import { CheckCircle2, Download, Eye, FileCheck, Inbox, Plus } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Eye,
+  FileCheck,
+  Inbox,
+  KeyRound,
+  Plus,
+  QrCode,
+  ShieldCheck,
+} from 'lucide-react';
 import * as React from 'react';
 import {
   CertificatePreviewModal,
@@ -10,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { signTextWithNcaLayer } from '@/lib/ncalayer';
 
 interface ServiceItem {
   id: string;
@@ -21,6 +33,9 @@ interface ServiceItem {
   resultNote: string | null;
   resultFileKey: string | null;
   resultFileName: string | null;
+  verificationCode?: string | null;
+  signatureType?: string | null;
+  signerName?: string | null;
   plannedAt: string | null;
   createdAt: string;
   student?: {
@@ -38,10 +53,13 @@ const SERVICE_CATALOG = [
   { category: 'Документы', name: 'Дубликат студенческого билета / зачётной книжки' },
 ];
 
-const STATUS_META: Record<ServiceItem['status'], { label: string; variant: 'default' | 'secondary' | 'success' | 'destructive' }> = {
-  NEW: { label: 'Новая', variant: 'default' },
+const STATUS_META: Record<
+  ServiceItem['status'],
+  { label: string; variant: 'default' | 'secondary' | 'success' | 'destructive' }
+> = {
+  NEW: { label: 'Ожидает подписи', variant: 'default' },
   IN_PROGRESS: { label: 'В обработке', variant: 'secondary' },
-  READY: { label: 'Готово', variant: 'success' },
+  READY: { label: 'Подписано (QR)', variant: 'success' },
   REJECTED: { label: 'Отклонено', variant: 'destructive' },
 };
 
@@ -52,13 +70,15 @@ export default function ServicesPage() {
   const [selectedIdx, setSelectedIdx] = React.useState(0);
   const [comment, setComment] = React.useState('');
   const [notice, setNotice] = React.useState('');
+  const [error, setError] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('');
 
-  // Full certificate preview modal state (used both when issuing and when viewing ready certs)
+  // Full certificate preview & signing modal state
   const [previewReq, setPreviewReq] = React.useState<ServiceItem | null>(null);
   const [previewMode, setPreviewMode] = React.useState<'ISSUE' | 'VIEW'>('VIEW');
   const [previewPurpose, setPreviewPurpose] = React.useState<CertificatePurpose>('PSC');
   const [issuing, setIssuing] = React.useState(false);
+  const [signError, setSignError] = React.useState('');
 
   const load = React.useCallback(async () => {
     const res = await fetch('/api/services', { cache: 'no-store' });
@@ -76,6 +96,7 @@ export default function ServicesPage() {
   async function submitRequest(e: React.FormEvent) {
     e.preventDefault();
     setNotice('');
+    setError('');
     const item = SERVICE_CATALOG[selectedIdx] ?? SERVICE_CATALOG[0];
     const res = await fetch('/api/services', {
       method: 'POST',
@@ -87,14 +108,14 @@ export default function ServicesPage() {
       }),
     });
     if (res.ok) {
-      const j = await res.json();
       setNotice(
-        j.autoIssued
-          ? 'Справка сформирована автоматически — вы можете сразу просмотреть и скачать PDF с QR-кодом.'
-          : 'Заявка подана в ЦОО. После одобрения офис-регистратором документ появится в списке.'
+        'Заявка отправлена Офис-регистратору. После подписания ЭЦП документ с QR-кодом сразу откроется в этом разделе.'
       );
       setComment('');
       await load();
+    } else {
+      const j = await res.json().catch(() => ({}));
+      setError(j.error || 'Не удалось подать заявку');
     }
   }
 
@@ -107,34 +128,94 @@ export default function ServicesPage() {
   }
 
   function openCertPreview(reqItem: ServiceItem, mode: 'ISSUE' | 'VIEW') {
+    setSignError('');
     setPreviewReq(reqItem);
     setPreviewMode(mode);
     setPreviewPurpose(inferPurpose(reqItem.serviceName));
   }
 
-  async function processRequest(
-    id: string,
-    status: ServiceItem['status'],
-    attachAutoDoc?: 'CERTIFICATE' | 'TRANSCRIPT',
-    purpose?: CertificatePurpose
-  ) {
-    const res = await fetch('/api/services', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id,
-        status,
-        attachAutoDoc: attachAutoDoc ?? 'NONE',
-        purpose,
-        resultNote:
-          status === 'READY'
-            ? 'Документ сформирован и подписан Офис-регистратором (с QR-верификацией).'
-            : undefined,
-      }),
-    });
-    if (res.ok) {
-      setNotice('Статус заявки обновлён.');
+  async function signAndIssueRequest(params: {
+    id: string;
+    status: ServiceItem['status'];
+    attachAutoDoc?: 'CERTIFICATE' | 'TRANSCRIPT';
+    purpose?: CertificatePurpose;
+    useNcaLayer?: boolean;
+  }) {
+    setError('');
+    setSignError('');
+    setNotice('');
+    setIssuing(true);
+    try {
+      let signatureType: 'NCALAYER_CMS' | 'PORTAL_SEAL' = 'PORTAL_SEAL';
+      let docId: string | undefined;
+      let signedAtIso: string | undefined;
+      let canonicalText: string | undefined;
+      let cmsSignature: string | undefined;
+
+      if (params.useNcaLayer && params.attachAutoDoc) {
+        // 1. Fetch canonical payload & reserved DOC ID from server
+        const prepRes = await fetch(
+          `/api/services?action=SIGN_PAYLOAD&id=${encodeURIComponent(
+            params.id
+          )}&docKind=${params.attachAutoDoc}&purpose=${params.purpose || 'PSC'}`,
+          { cache: 'no-store' }
+        );
+        if (!prepRes.ok) {
+          const pj = await prepRes.json().catch(() => ({}));
+          const msg = pj.error || 'Не удалось подготовить документ к подписанию';
+          setSignError(msg);
+          setError(msg);
+          return false;
+        }
+        const prep = await prepRes.json();
+        docId = prep.docId;
+        signedAtIso = prep.signedAtIso;
+        canonicalText = prep.canonicalText;
+
+        // 2. Sign canonical payload via local NCALayer (wss://127.0.0.1:13579/)
+        const nca = await signTextWithNcaLayer(prep.canonicalText);
+        if (!nca.ok) {
+          setSignError(nca.error);
+          if (!previewReq) setError(nca.error);
+          return false;
+        }
+        signatureType = 'NCALAYER_CMS';
+        cmsSignature = nca.cmsSignature;
+      }
+
+      const res = await fetch('/api/services', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: params.id,
+          status: params.status,
+          attachAutoDoc: params.attachAutoDoc ?? 'NONE',
+          purpose: params.purpose,
+          signatureType,
+          docId,
+          signedAtIso,
+          canonicalText,
+          cmsSignature,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = j.error || 'Ошибка подписания документа';
+        setSignError(msg);
+        setError(msg);
+        return false;
+      }
+      setNotice(
+        params.status === 'READY'
+          ? signatureType === 'NCALAYER_CMS'
+            ? `Документ подписан ЭЦП НУЦ РК (NCALayer) и выдан студенту! DOC ID: ${j.verificationCode || ''}`
+            : `Документ подписан электронной подписью и выдан студенту с QR-кодом${j.verificationCode ? ` (${j.verificationCode})` : ''}.`
+          : 'Статус заявки обновлён.'
+      );
       await load();
+      return true;
+    } finally {
+      setIssuing(false);
     }
   }
 
@@ -143,16 +224,31 @@ export default function ServicesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-          <Inbox className="h-6 w-6 text-etec-600" />
-          ЦОО — Личный кабинет заявок и справок
-        </h1>
-        <p className="text-sm text-slate-600">
-          Центр обслуживания обучающихся: онлайн-заказ справок, транскриптов и отслеживание готовности
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+            <Inbox className="h-6 w-6 text-etec-600" />
+            ЦОО — Справки и документы (ЭЦП + QR)
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            {isStaff
+              ? 'Подписание заявок студентов ЭЦП (NCALayer НУЦ РК или ЭП портала) с формированием QR-кода верификации'
+              : 'Закажите справку или транскрипт — после подписания Офис-регистратором документ с QR-кодом откроется здесь'}
+          </p>
+        </div>
+        {isStaff && (
+          <Badge variant="outline" className="gap-1.5 bg-emerald-50 text-emerald-800 border-emerald-200 text-xs">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Поддержка ЭЦП NCALayer (НУЦ РК) + QR
+          </Badge>
+        )}
       </div>
 
+      {error && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+          {error}
+        </div>
+      )}
       {notice && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
           {notice}
@@ -162,7 +258,7 @@ export default function ServicesPage() {
       {role === 'STUDENT' && (
         <Card className="border-etec-200">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Подать новую заявку в ЦОО</CardTitle>
+            <CardTitle className="text-base">Подать заявку на справку / документ</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={submitRequest} className="grid gap-3 sm:grid-cols-3">
@@ -216,8 +312,8 @@ export default function ServicesPage() {
                 {isStaff && <th className="p-3 text-left">Обучающийся</th>}
                 <th className="p-3 text-left">Наименование услуги</th>
                 <th className="p-3 text-center">Дата / План</th>
-                <th className="p-3 text-center">Статус</th>
-                <th className="p-3 text-left">Готовый документ / Действия</th>
+                <th className="p-3 text-center">Статус / ЭЦП</th>
+                <th className="p-3 text-left">Подписанный документ (QR) / Действия</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -232,6 +328,11 @@ export default function ServicesPage() {
                   <tr key={r.id}>
                     <td className="p-3 font-mono text-xs font-bold text-slate-900">
                       {r.requestNumber}
+                      {r.verificationCode && (
+                        <span className="block text-[10px] font-normal text-slate-400 mt-0.5">
+                          {r.verificationCode}
+                        </span>
+                      )}
                     </td>
                     {isStaff && (
                       <td className="p-3">
@@ -261,9 +362,19 @@ export default function ServicesPage() {
                       )}
                     </td>
                     <td className="p-3 text-center">
-                      <Badge variant={STATUS_META[r.status].variant}>
-                        {STATUS_META[r.status].label}
-                      </Badge>
+                      <div className="flex flex-col items-center gap-1">
+                        <Badge variant={STATUS_META[r.status].variant}>
+                          {STATUS_META[r.status].label}
+                        </Badge>
+                        {r.status === 'READY' && r.verificationCode && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
+                            <QrCode className="h-3 w-3" />
+                            {r.signatureType === 'NCALAYER_CMS'
+                              ? 'ЭЦП НУЦ РК'
+                              : 'ЭП портала'}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="p-3">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -289,37 +400,76 @@ export default function ServicesPage() {
                               <Download className="h-3.5 w-3.5" />
                               Скачать PDF (QR)
                             </a>
+                            {r.verificationCode && (
+                              <a
+                                href={`/verify/${encodeURIComponent(r.verificationCode)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                title="Открыть публичную страницу проверки по QR-коду"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                                Проверить QR
+                              </a>
+                            )}
                           </>
                         )}
                         {isStaff && r.status !== 'READY' && (
                           <>
-                            {/* TZ 5.2 & 7: Action buttons strictly match the requested service type */}
                             {/транскрипт/i.test(r.serviceName) ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-[11px]"
-                                onClick={() => void processRequest(r.id, 'READY', 'TRANSCRIPT')}
-                              >
-                                <CheckCircle2 className="h-3 w-3 mr-1" />
-                                Выдать транскрипт (PDF)
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  disabled={issuing}
+                                  onClick={() =>
+                                    void signAndIssueRequest({
+                                      id: r.id,
+                                      status: 'READY',
+                                      attachAutoDoc: 'TRANSCRIPT',
+                                      useNcaLayer: true,
+                                    })
+                                  }
+                                >
+                                  <KeyRound className="h-3 w-3 mr-1" />
+                                  Подписать ЭЦП (NCALayer)
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px]"
+                                  disabled={issuing}
+                                  onClick={() =>
+                                    void signAndIssueRequest({
+                                      id: r.id,
+                                      status: 'READY',
+                                      attachAutoDoc: 'TRANSCRIPT',
+                                      useNcaLayer: false,
+                                    })
+                                  }
+                                >
+                                  <CheckCircle2 className="h-3 w-3 mr-1" />
+                                  Выдать (ЭП портала)
+                                </Button>
+                              </>
                             ) : /справк/i.test(r.serviceName) ? (
                               <Button
                                 size="sm"
-                                variant="outline"
-                                className="h-7 text-[11px]"
+                                className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
                                 onClick={() => openCertPreview(r, 'ISSUE')}
                               >
-                                <FileCheck className="h-3 w-3 mr-1" />
-                                Предпросмотр и выдача справки
+                                <FileCheck className="h-3.5 w-3.5 mr-1" />
+                                Проверить и подписать ЭЦП
                               </Button>
                             ) : (
                               <Button
                                 size="sm"
                                 variant="outline"
                                 className="h-7 text-[11px]"
-                                onClick={() => void processRequest(r.id, 'READY')}
+                                disabled={issuing}
+                                onClick={() =>
+                                  void signAndIssueRequest({ id: r.id, status: 'READY' })
+                                }
                               >
                                 <CheckCircle2 className="h-3 w-3 mr-1" />
                                 Отметить готовым
@@ -329,7 +479,10 @@ export default function ServicesPage() {
                               size="sm"
                               variant="ghost"
                               className="h-7 text-[11px] text-red-600"
-                              onClick={() => void processRequest(r.id, 'REJECTED')}
+                              disabled={issuing}
+                              onClick={() =>
+                                void signAndIssueRequest({ id: r.id, status: 'REJECTED' })
+                              }
                             >
                               Отклонить
                             </Button>
@@ -347,23 +500,45 @@ export default function ServicesPage() {
 
       <CertificatePreviewModal
         open={Boolean(previewReq)}
-        onOpenChange={(o) => !o && setPreviewReq(null)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setPreviewReq(null);
+            setSignError('');
+          }
+        }}
         studentId={previewReq?.student?.id || myStudentId || null}
+        verificationCode={previewMode === 'VIEW' ? previewReq?.verificationCode : null}
         purpose={previewPurpose}
         onPurposeChange={setPreviewPurpose}
         allowPurposeSelect={previewMode === 'ISSUE'}
-        confirmLabel="Подтвердить и выдать справку"
+        confirmLabel="Подписать ЭП портала и выдать"
+        signError={signError}
         confirming={issuing}
         onConfirmIssue={
           previewMode === 'ISSUE' && previewReq
             ? async () => {
-                setIssuing(true);
-                try {
-                  await processRequest(previewReq.id, 'READY', 'CERTIFICATE', previewPurpose);
-                  setPreviewReq(null);
-                } finally {
-                  setIssuing(false);
-                }
+                const ok = await signAndIssueRequest({
+                  id: previewReq.id,
+                  status: 'READY',
+                  attachAutoDoc: 'CERTIFICATE',
+                  purpose: previewPurpose,
+                  useNcaLayer: false,
+                });
+                if (ok) setPreviewReq(null);
+              }
+            : undefined
+        }
+        onSignWithNcaLayer={
+          previewMode === 'ISSUE' && previewReq
+            ? async () => {
+                const ok = await signAndIssueRequest({
+                  id: previewReq.id,
+                  status: 'READY',
+                  attachAutoDoc: 'CERTIFICATE',
+                  purpose: previewPurpose,
+                  useNcaLayer: true,
+                });
+                if (ok) setPreviewReq(null);
               }
             : undefined
         }

@@ -3,9 +3,11 @@
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   FileCheck,
   FileText,
+  KeyRound,
   Loader2,
   Printer,
   ShieldCheck,
@@ -18,6 +20,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  KZ_EDS_LEGAL_TEXT,
+  type SignedDocumentSignatureInfo,
+} from '@/lib/document-signing';
 
 export type CertificatePurpose = 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
 
@@ -25,6 +31,7 @@ interface CertificatePreviewData {
   verificationCode: string;
   verifyUrl: string;
   qrDataUrl: string;
+  requestNumber?: string | null;
   purpose: CertificatePurpose;
   purposeText: string;
   studentId: string;
@@ -38,6 +45,8 @@ interface CertificatePreviewData {
   fundingType: 'STATE_GRANT' | 'PAID';
   admissionYear: number;
   issuedAt: string;
+  signed?: boolean;
+  signature?: SignedDocumentSignatureInfo;
   pdfPreviewUrl: string;
   pdfDownloadUrl: string;
 }
@@ -46,21 +55,27 @@ export function CertificatePreviewModal({
   open,
   onOpenChange,
   studentId,
+  verificationCode,
   purpose,
   onPurposeChange,
   allowPurposeSelect = false,
   confirmLabel,
   onConfirmIssue,
+  onSignWithNcaLayer,
+  signError,
   confirming = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   studentId: string | null;
+  verificationCode?: string | null;
   purpose: CertificatePurpose;
   onPurposeChange?: (p: CertificatePurpose) => void;
   allowPurposeSelect?: boolean;
   confirmLabel?: string;
   onConfirmIssue?: () => Promise<void> | void;
+  onSignWithNcaLayer?: () => Promise<void> | void;
+  signError?: string;
   confirming?: boolean;
 }) {
   const [loading, setLoading] = React.useState(false);
@@ -69,16 +84,18 @@ export function CertificatePreviewModal({
   const [tab, setTab] = React.useState<'DOCUMENT' | 'PDF'>('DOCUMENT');
 
   React.useEffect(() => {
-    if (!open || !studentId) return;
+    if (!open) return;
+    if (!verificationCode && !studentId) return;
     let active = true;
     setLoading(true);
     setError('');
-    fetch(
-      `/api/reports/certificate?format=preview&studentId=${encodeURIComponent(
-        studentId
-      )}&purpose=${encodeURIComponent(purpose)}`,
-      { cache: 'no-store' }
-    )
+    const url = verificationCode
+      ? `/api/reports/certificate?format=preview&code=${encodeURIComponent(verificationCode)}`
+      : `/api/reports/certificate?format=preview&studentId=${encodeURIComponent(
+          studentId || ''
+        )}&purpose=${encodeURIComponent(purpose)}`;
+
+    fetch(url, { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) {
           const j = await res.json().catch(() => ({}));
@@ -99,7 +116,9 @@ export function CertificatePreviewModal({
     return () => {
       active = false;
     };
-  }, [open, studentId, purpose]);
+  }, [open, studentId, verificationCode, purpose]);
+
+  const sig = preview?.signature;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -108,7 +127,9 @@ export function CertificatePreviewModal({
           <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
             <DialogTitle className="flex items-center gap-2 text-base">
               <FileCheck className="h-5 w-5 text-etec-600" />
-              Предпросмотр официальной справки ЕТЭК
+              {preview?.signed
+                ? 'Подписанная справка ЕТЭК (ЭЦП + QR)'
+                : 'Предпросмотр и подписание справки ЕТЭК'}
             </DialogTitle>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -156,6 +177,12 @@ export function CertificatePreviewModal({
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto bg-slate-100/80 p-4 sm:p-6">
+          {signError && (
+            <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+              {signError}
+            </div>
+          )}
+
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-2">
               <Loader2 className="h-7 w-7 animate-spin text-etec-600" />
@@ -166,10 +193,10 @@ export function CertificatePreviewModal({
               {error}
             </div>
           ) : !preview ? null : tab === 'DOCUMENT' ? (
-            /* Full A4 Official Letterhead Sheet */
-            <div className="mx-auto max-w-[680px] rounded-xl border border-slate-200 bg-white shadow-lg p-7 sm:p-10 text-slate-900 space-y-6">
+            /* Full A4 Official Letterhead Sheet + Documentolog-style EDS/QR Sheet */
+            <div className="mx-auto max-w-[700px] rounded-xl border border-slate-200 bg-white shadow-lg p-6 sm:p-9 text-slate-900 space-y-5">
               {/* Bilingual Official Header */}
-              <div className="border-b-2 border-etec-600/80 pb-4 text-center space-y-1">
+              <div className="border-b-2 border-etec-600/80 pb-3.5 text-center space-y-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   БІЛІМ БЕРУ МЕКЕМЕСІ «ЕУРАЗИЯЛЫҚ ТЕХНИКАЛЫҚ-ЭКОНОМИКАЛЫҚ КОЛЛЕДЖ»
                 </p>
@@ -177,12 +204,12 @@ export function CertificatePreviewModal({
                   УЧРЕЖДЕНИЕ ОБРАЗОВАНИЯ «ЕВРАЗИЙСКИЙ ТЕХНИКО-ЭКОНОМИЧЕСКИЙ КОЛЛЕДЖ»
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Республика Казахстан, г. Алматы • etecSpace
+                  Республика Казахстан, г. Алматы • Информационная система etecSpace
                 </p>
               </div>
 
               {/* Title + Reg No */}
-              <div className="text-center space-y-1 pt-1">
+              <div className="text-center space-y-1">
                 <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                   ОҚУ ОРНЫНАН АНЫҚТАМА
                 </p>
@@ -190,19 +217,22 @@ export function CertificatePreviewModal({
                   СПРАВКА С МЕСТА УЧЁБЫ
                 </h2>
                 <p className="text-xs font-medium text-slate-500">
-                  Регистрационный № <span className="font-mono font-bold text-slate-700">{preview.verificationCode}</span> от{' '}
-                  {new Date(preview.issuedAt).toLocaleDateString('ru-RU')}
+                  Регистрационный №{' '}
+                  <span className="font-mono font-bold text-slate-700">
+                    {preview.verificationCode}
+                  </span>{' '}
+                  от {new Date(preview.issuedAt).toLocaleDateString('ru-RU')} г.
                 </p>
               </div>
 
               {/* Official Body */}
-              <div className="space-y-4 text-sm leading-7 text-slate-800 text-justify">
+              <div className="space-y-3 text-sm leading-6 text-slate-800 text-justify">
                 <p>
                   Настоящая справка выдана обучающемуся{' '}
                   <strong className="text-slate-950">{preview.studentName}</strong> (ИИН:{' '}
                   <strong className="font-mono text-slate-950">{preview.iin}</strong>) в том, что он(а)
                   действительно обучается на <strong>{preview.course} курсе</strong> очной формы
-                  обучения в Евразийском технико-экономическом колледже (группа{' '}
+                  обучения в Учреждении образования «Евразийский технико-экономический колледж» (группа{' '}
                   <strong>{preview.groupName}</strong>) по специальности{' '}
                   <strong>
                     {preview.specialtyCode} «{preview.specialtyNameRu}»
@@ -221,64 +251,87 @@ export function CertificatePreviewModal({
                 </p>
               </div>
 
-              {/* Structured Summary Table */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <p className="text-slate-400 font-semibold">Группа</p>
-                  <p className="font-bold text-slate-900 mt-0.5">{preview.groupName}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400 font-semibold">Курс / Набор</p>
-                  <p className="font-bold text-slate-900 mt-0.5">
-                    {preview.course} курс ({preview.admissionYear})
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-400 font-semibold">Форма оплаты</p>
-                  <p className="font-bold text-slate-900 mt-0.5">
-                    {preview.fundingType === 'STATE_GRANT' ? 'Гос. грант' : 'Платная'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-400 font-semibold">Статус</p>
-                  <p className="font-bold text-emerald-700 mt-0.5">Действительна</p>
-                </div>
-              </div>
+              {/* Documentolog-Style Electronic Signature & QR Verification Sheet */}
+              <div className="rounded-xl border border-slate-300 bg-slate-50/80 p-4 space-y-3.5 text-xs">
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                  Данный электронный документ{' '}
+                  <strong className="font-mono text-slate-900">
+                    DOC ID {preview.verificationCode}
+                  </strong>{' '}
+                  {preview.signed
+                    ? 'подписан с использованием электронной подписи в информационной системе ЕТЭК (etecSpace).'
+                    : 'будет подписан Офис-регистратором с присвоением уникального DOC ID и QR-кода.'}{' '}
+                  Проверка подлинности:{' '}
+                  <a
+                    href={preview.verifyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-blue-700 underline break-all"
+                  >
+                    {preview.verifyUrl}
+                  </a>
+                </p>
 
-              {/* Signature, Electronic Stamp & Real QR */}
-              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
-                <div className="space-y-3 text-xs text-slate-700">
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      Директор / Руководитель Офис-регистратора:
-                    </p>
-                    <p className="mt-3 text-slate-500">
-                      _____________________________ / ЕТЭК
-                    </p>
+                {/* Signature table */}
+                <div className="rounded-lg border border-slate-200 overflow-hidden bg-white">
+                  <div className="bg-slate-100 border-b border-slate-200 px-3 py-1.5 text-center text-[11px] font-extrabold text-slate-700">
+                    Электронные цифровые подписи документа
                   </div>
-
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-                    Подписано электронной печатью etecSpace
+                  <div className="grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-[11px]">
+                    <div className="p-2.5">
+                      <p className="font-bold text-slate-900">УО «ЕТЭК»</p>
+                      <p className="text-slate-500 mt-0.5">
+                        {sig?.signerRole || 'Офис-регистратор'}
+                      </p>
+                    </div>
+                    <div className="p-2.5 sm:col-span-1">
+                      <p className="font-bold text-slate-900">
+                        {preview.signed ? 'Подписано:' : 'Подписант:'} {sig?.signerName || 'Офис-регистратор'}
+                      </p>
+                      {sig?.signaturePreview && (
+                        <p className="font-mono text-[10px] text-slate-500 mt-0.5 break-all">
+                          {sig.signaturePreview}
+                        </p>
+                      )}
+                    </div>
+                    <div className="p-2.5">
+                      <p className="font-bold text-emerald-700">
+                        {sig?.hasCmsSignature ? 'Тип: НУЦ РК (NCALayer)' : 'Тип: ЭП etecSpace'}
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        {preview.signed ? 'Подпись проверена' : 'Ожидает подписи'}
+                      </p>
+                    </div>
+                    <div className="p-2.5">
+                      <p className="text-slate-500">Время подписи:</p>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        {new Date(sig?.signedAt || preview.issuedAt).toLocaleString('ru-RU')}
+                      </p>
+                    </div>
                   </div>
-
-                  <p className="text-[11px] text-slate-400 break-all max-w-sm">
-                    Проверка подлинности: {preview.verifyUrl}
-                  </p>
                 </div>
 
-                <div className="flex flex-col items-center gap-1 shrink-0">
-                  <div className="rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs">
+                {/* Bottom QR + Legal Text */}
+                <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 pt-1">
+                  <div className="shrink-0 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={preview.qrDataUrl}
                       alt="QR-код верификации"
-                      className="h-28 w-28"
+                      className="h-24 w-24"
                     />
                   </div>
-                  <span className="text-[10px] font-mono font-semibold text-slate-400">
-                    QR-верификация
-                  </span>
+                  <div className="space-y-2 flex-1">
+                    <p className="text-[11px] leading-relaxed text-slate-700 text-justify">
+                      {KZ_EDS_LEGAL_TEXT}
+                    </p>
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      {preview.signed
+                        ? 'Положительный результат проверки подписи • QR активен'
+                        : 'После подписания QR-код будет вести на страницу проверки портала'}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -297,7 +350,9 @@ export function CertificatePreviewModal({
         {/* Modal Footer Actions */}
         <div className="border-t border-slate-200 bg-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <p className="text-xs text-slate-500">
-            При скачивании / выдаче присваивается уникальный QR-код в реестре верификации.
+            {onConfirmIssue
+              ? 'Выберите способ подписания: ключом ЭЦП через NCALayer (НУЦ РК) или электронной печатью портала.'
+              : 'Отсканируйте QR-код на документе для публичной проверки на портале.'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -305,27 +360,29 @@ export function CertificatePreviewModal({
               variant="outline"
               size="sm"
               onClick={() => onOpenChange(false)}
+              disabled={confirming}
             >
               Закрыть
             </Button>
 
-            {preview && (
+            {preview && !onConfirmIssue && (
               <>
+                <Button type="button" variant="outline" size="sm" asChild>
+                  <a href={preview.verifyUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Проверить QR
+                  </a>
+                </Button>
                 <Button type="button" variant="outline" size="sm" asChild>
                   <a href={preview.pdfDownloadUrl} target="_blank" rel="noreferrer">
                     <Printer className="h-3.5 w-3.5" />
-                    Открыть PDF / Печать
+                    Печать
                   </a>
                 </Button>
-                <Button
-                  type="button"
-                  variant={onConfirmIssue ? 'outline' : 'default'}
-                  size="sm"
-                  asChild
-                >
+                <Button type="button" size="sm" asChild>
                   <a
                     href={preview.pdfDownloadUrl}
-                    download={`Spravka_${preview.iin}.pdf`}
+                    download={`Spravka_${preview.verificationCode}.pdf`}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -337,15 +394,30 @@ export function CertificatePreviewModal({
             )}
 
             {onConfirmIssue && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={confirming || loading}
-                onClick={() => void onConfirmIssue()}
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                {confirming ? 'Выдача...' : confirmLabel || 'Подтвердить и выдать справку'}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={confirming || loading}
+                  onClick={() => void onConfirmIssue()}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {confirming ? 'Подписание...' : confirmLabel || 'Подписать ЭП портала и выдать'}
+                </Button>
+                {onSignWithNcaLayer && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={confirming || loading}
+                    onClick={() => void onSignWithNcaLayer()}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    {confirming ? 'Ожидание NCALayer...' : 'Подписать ЭЦП (NCALayer) и выдать'}
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -1,7 +1,16 @@
-import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import QRCode from 'qrcode';
 import { getCurrentUser } from '@/lib/auth';
+import {
+  buildCanonicalSignText,
+  computePortalHmacSeal,
+  extractSignatureInfo,
+  generateDocId,
+  resolvePublicBaseUrl,
+  sha256Hex,
+  type SignedDocumentPayload,
+} from '@/lib/document-signing';
 import { prisma } from '@/lib/prisma';
 import { generateEnrollmentCertPdf } from '@/lib/reports';
 
@@ -17,12 +26,114 @@ export async function GET(req: Request) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
+  const existingCode = searchParams.get('code')?.trim() || '';
+  const format = searchParams.get('format') || 'pdf';
+  const isPreview = searchParams.get('preview') === '1' || format === 'preview';
+  const appUrl = resolvePublicBaseUrl(req);
+
+  // =========================================================================
+  // MODE A: Serve an already-signed, permanent DocumentVerification by `code`
+  // =========================================================================
+  if (existingCode) {
+    const doc = await prisma.documentVerification.findUnique({
+      where: { code: existingCode },
+      include: {
+        student: {
+          include: { user: true, group: true, specialty: true },
+        },
+        issuer: { select: { fullName: true, role: true } },
+      },
+    });
+    if (!doc) {
+      return NextResponse.json({ error: 'Подписанный документ не найден' }, { status: 404 });
+    }
+    if (
+      user.role === 'STUDENT' &&
+      user.studentProfile &&
+      doc.studentId !== user.studentProfile.id
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    if (
+      user.role === 'PARENT' &&
+      !user.parentLinks.some((l) => l.studentId === doc.studentId)
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const payload = (doc.payloadJson && typeof doc.payloadJson === 'object'
+      ? doc.payloadJson
+      : {}) as SignedDocumentPayload;
+    const purpose = (['PSC', 'MILITARY', 'SOCIAL', 'GENERAL'].includes(payload.purpose || '')
+      ? payload.purpose
+      : 'PSC') as 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
+    const verifyUrl = `${appUrl}/verify/${doc.code}`;
+    const signature = extractSignatureInfo(doc.payloadJson, doc.issuer.fullName, doc.issuedAt);
+
+    if (format === 'preview') {
+      const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 170, margin: 1 });
+      return NextResponse.json({
+        preview: {
+          verificationCode: doc.code,
+          verifyUrl,
+          qrDataUrl,
+          requestNumber: payload.requestNumber || null,
+          purpose,
+          purposeText: PURPOSE_LABELS[purpose],
+          studentId: doc.student.id,
+          studentName: payload.studentName || doc.student.user.fullName,
+          iin: payload.iin || doc.student.user.iin,
+          course: payload.course ?? doc.student.course,
+          groupName: payload.groupName || doc.student.group.name,
+          specialtyCode: payload.specialtyCode || doc.student.specialty.code,
+          specialtyNameRu: payload.specialtyName || doc.student.specialty.nameRu,
+          specialtyNameKk: doc.student.specialty.nameKk,
+          fundingType: payload.fundingType || doc.student.fundingType,
+          admissionYear: payload.admissionYear ?? doc.student.admissionYear,
+          issuedAt: doc.issuedAt.toISOString(),
+          signed: true,
+          signature,
+          pdfPreviewUrl: `/api/reports/certificate?code=${encodeURIComponent(doc.code)}`,
+          pdfDownloadUrl: `/api/reports/certificate?code=${encodeURIComponent(doc.code)}`,
+        },
+      });
+    }
+
+    const pdfBuffer = await generateEnrollmentCertPdf({
+      verificationCode: doc.code,
+      verifyUrl,
+      requestNumber: payload.requestNumber,
+      purpose,
+      studentName: payload.studentName || doc.student.user.fullName,
+      iin: payload.iin || doc.student.user.iin,
+      course: payload.course ?? doc.student.course,
+      groupName: payload.groupName || doc.student.group.name,
+      specialtyCode: payload.specialtyCode || doc.student.specialty.code,
+      specialtyName: payload.specialtyName || doc.student.specialty.nameRu,
+      fundingType: payload.fundingType || doc.student.fundingType,
+      admissionYear: payload.admissionYear ?? doc.student.admissionYear,
+      issuedAt: doc.issuedAt,
+      signature,
+    });
+
+    return new NextResponse(new Uint8Array(pdfBuffer), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(
+          `Spravka_${doc.code}.pdf`
+        )}`,
+      },
+    });
+  }
+
+  // =========================================================================
+  // MODE B: Live Preview (before Registrar signs) OR Direct Staff Issuance
+  // =========================================================================
   const rawPurpose = searchParams.get('purpose') || 'PSC';
   const purpose = (['PSC', 'MILITARY', 'SOCIAL', 'GENERAL'].includes(rawPurpose)
     ? rawPurpose
     : 'PSC') as 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
-  const format = searchParams.get('format') || 'pdf';
-  const isPreview = searchParams.get('preview') === '1' || format === 'preview';
 
   let studentId = searchParams.get('studentId') || '';
   if (user.role === 'STUDENT' && user.studentProfile) {
@@ -47,18 +158,45 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Студент не найден' }, { status: 404 });
   }
 
-  const code = isPreview
-    ? `CERT-${new Date().getFullYear()}-PREVIEW`
-    : `CERT-${new Date().getFullYear()}-${crypto
-        .randomBytes(4)
-        .toString('hex')
-        .toUpperCase()}`;
-  const appUrl = process.env.APP_URL || new URL(req.url).origin;
+  const code = isPreview ? `ETEC-CERT-${new Date().getFullYear()}-PREVIEW` : generateDocId('CERT');
   const verifyUrl = `${appUrl}/verify/${code}`;
   const issuedAt = new Date();
+  const canonicalText = buildCanonicalSignText({
+    docId: code,
+    docType: 'ENROLLMENT_CERT',
+    studentName: student.user.fullName,
+    iin: student.user.iin,
+    groupName: student.group.name,
+    specialtyCode: student.specialty.code,
+    purpose,
+    signerName: user.fullName,
+    signedAtIso: issuedAt.toISOString(),
+  });
+  const contentHash = sha256Hex(canonicalText);
+  const portalSeal = computePortalHmacSeal(canonicalText);
+
+  const payloadData: SignedDocumentPayload = {
+    docId: code,
+    purpose,
+    studentName: student.user.fullName,
+    iin: student.user.iin,
+    groupName: student.group.name,
+    course: student.course,
+    specialtyCode: student.specialty.code,
+    specialtyName: student.specialty.nameRu,
+    fundingType: student.fundingType,
+    admissionYear: student.admissionYear,
+    signatureType: 'PORTAL_SEAL',
+    signerName: user.fullName,
+    signerRole: user.role === 'REGISTRAR' ? 'Офис-регистратор' : 'Сотрудник ЕТЭК',
+    signedAt: issuedAt.toISOString(),
+    contentHash,
+    portalSeal,
+  };
+  const signature = extractSignatureInfo(payloadData, user.fullName, issuedAt);
 
   if (format === 'preview') {
-    const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 160, margin: 1 });
+    const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 170, margin: 1 });
     return NextResponse.json({
       preview: {
         verificationCode: code,
@@ -77,6 +215,8 @@ export async function GET(req: Request) {
         fundingType: student.fundingType,
         admissionYear: student.admissionYear,
         issuedAt: issuedAt.toISOString(),
+        signed: false,
+        signature,
         pdfPreviewUrl: `/api/reports/certificate?studentId=${student.id}&purpose=${purpose}&preview=1`,
         pdfDownloadUrl: `/api/reports/certificate?studentId=${student.id}&purpose=${purpose}`,
       },
@@ -91,13 +231,8 @@ export async function GET(req: Request) {
         studentId: student.id,
         issuedBy: user.id,
         locale: 'ru',
-        payloadJson: {
-          purpose,
-          studentName: student.user.fullName,
-          iin: student.user.iin,
-          groupName: student.group.name,
-          course: student.course,
-        },
+        issuedAt,
+        payloadJson: payloadData as unknown as Prisma.InputJsonValue,
       },
     });
   }
@@ -115,6 +250,7 @@ export async function GET(req: Request) {
     fundingType: student.fundingType,
     admissionYear: student.admissionYear,
     issuedAt,
+    signature,
   });
 
   return new NextResponse(new Uint8Array(pdfBuffer), {

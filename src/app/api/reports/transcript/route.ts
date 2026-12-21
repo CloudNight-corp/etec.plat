@@ -1,7 +1,17 @@
-import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import {
+  buildCanonicalSignText,
+  computePortalHmacSeal,
+  extractSignatureInfo,
+  generateDocId,
+  resolvePublicBaseUrl,
+  sha256Hex,
+  type SignedDocumentPayload,
+} from '@/lib/document-signing';
 import { calculateCumulativeGpa, calculateStreamSummary } from '@/lib/grading';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateTranscriptPdf } from '@/lib/reports';
 import { AppLocale, pickLocalized, pickLocalizedQualification } from '@/lib/utils';
@@ -11,12 +21,38 @@ export async function GET(req: Request) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
+  const existingCode = searchParams.get('code')?.trim() || '';
   const rawLocale = searchParams.get('locale');
   const locale: AppLocale =
     rawLocale === 'kk' || rawLocale === 'en' ? rawLocale : 'ru';
+  const appUrl = resolvePublicBaseUrl(req);
 
   let studentId = searchParams.get('studentId') || '';
-  if (user.role === 'STUDENT' && user.studentProfile) {
+  let existingDoc: {
+    code: string;
+    studentId: string;
+    issuedAt: Date;
+    payloadJson: unknown;
+    issuer: { fullName: string };
+  } | null = null;
+
+  if (existingCode) {
+    existingDoc = await prisma.documentVerification.findUnique({
+      where: { code: existingCode },
+      include: { issuer: { select: { fullName: true } } },
+    });
+    if (!existingDoc) {
+      return NextResponse.json({ error: 'Подписанный документ не найден' }, { status: 404 });
+    }
+    studentId = existingDoc.studentId;
+    if (
+      user.role === 'STUDENT' &&
+      user.studentProfile &&
+      existingDoc.studentId !== user.studentProfile.id
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+  } else if (user.role === 'STUDENT' && user.studentProfile) {
     studentId = user.studentProfile.id;
   } else if (user.role === 'PARENT' && user.parentLinks[0]) {
     studentId = user.parentLinks[0].studentId;
@@ -62,7 +98,7 @@ export async function GET(req: Request) {
     return {
       semester: s.semester,
       subjectCode: s.subject.code,
-      subjectName: pickLocalized(s.subject, locale),
+      subjectName: cleanSubjectDisplayName(pickLocalized(s.subject, locale)),
       credits: s.subject.credits,
       finalScore: sum.finalScore,
       letter: sum.letter,
@@ -75,29 +111,61 @@ export async function GET(req: Request) {
     rows.map((r) => ({ gpa: r.gpa, credits: r.credits }))
   );
 
-  const code = `TR-${new Date().getFullYear()}-${crypto
-    .randomBytes(4)
-    .toString('hex')
-    .toUpperCase()}`;
-  const appUrl = process.env.APP_URL || 'http://localhost:3000';
-  const verifyUrl = `${appUrl}/verify/${code}`;
+  let code: string;
+  let issuedAt: Date;
+  let signature;
 
-  await prisma.documentVerification.create({
-    data: {
-      code,
+  if (existingDoc) {
+    code = existingDoc.code;
+    issuedAt = existingDoc.issuedAt;
+    signature = extractSignatureInfo(
+      existingDoc.payloadJson,
+      existingDoc.issuer.fullName,
+      existingDoc.issuedAt
+    );
+  } else {
+    code = generateDocId('TR');
+    issuedAt = new Date();
+    const canonicalText = buildCanonicalSignText({
+      docId: code,
       docType: 'TRANSCRIPT',
-      studentId: student.id,
-      issuedBy: user.id,
-      locale,
-      payloadJson: {
-        studentName: student.user.fullName,
-        iin: student.user.iin,
-        groupName: student.group.name,
-        specialtyCode: student.specialty.code,
-        cumulativeGpa,
+      studentName: student.user.fullName,
+      iin: student.user.iin,
+      groupName: student.group.name,
+      specialtyCode: student.specialty.code,
+      signerName: user.fullName,
+      signedAtIso: issuedAt.toISOString(),
+    });
+    const payloadData: SignedDocumentPayload = {
+      docId: code,
+      studentName: student.user.fullName,
+      iin: student.user.iin,
+      groupName: student.group.name,
+      specialtyCode: student.specialty.code,
+      specialtyName: student.specialty.nameRu,
+      cumulativeGpa,
+      signatureType: 'PORTAL_SEAL',
+      signerName: user.fullName,
+      signerRole: user.role === 'REGISTRAR' ? 'Офис-регистратор' : 'Сотрудник ЕТЭК',
+      signedAt: issuedAt.toISOString(),
+      contentHash: sha256Hex(canonicalText),
+      portalSeal: computePortalHmacSeal(canonicalText),
+    };
+    await prisma.documentVerification.create({
+      data: {
+        code,
+        docType: 'TRANSCRIPT',
+        studentId: student.id,
+        issuedBy: user.id,
+        locale,
+        issuedAt,
+        payloadJson: payloadData as unknown as Prisma.InputJsonValue,
       },
-    },
-  });
+    });
+    signature = extractSignatureInfo(payloadData, user.fullName, issuedAt);
+  }
+
+  const verifyUrl = `${appUrl}/verify/${code}`;
 
   const pdfBuffer = await generateTranscriptPdf({
     locale,
@@ -112,7 +180,8 @@ export async function GET(req: Request) {
     fundingType: student.fundingType,
     course: student.course,
     cumulativeGpa,
-    issuedAt: new Date(),
+    issuedAt,
+    signature,
     rows,
   });
 

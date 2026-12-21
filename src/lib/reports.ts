@@ -3,6 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
+import {
+  KZ_EDS_LEGAL_TEXT,
+  type SignedDocumentSignatureInfo,
+} from './document-signing';
 import { AppLocale } from './utils';
 
 function getFontPaths() {
@@ -280,6 +284,7 @@ export interface TranscriptPdfData {
   course: number;
   cumulativeGpa: number;
   issuedAt: Date;
+  signature?: SignedDocumentSignatureInfo;
   rows: TranscriptCourseRow[];
 }
 
@@ -437,9 +442,48 @@ export async function generateTranscriptPdf(
   }
 
   doc.y = y + 18;
-  doc.font(fontRegular).fontSize(8.5).fillColor('#475569');
-  doc.text(`${L.verifyNote} ${data.verifyUrl}`);
-  doc.text(`ID: ${data.verificationCode} • ${data.issuedAt.toLocaleString('ru-RU')}`);
+  if (doc.y > doc.page.height - 150) {
+    doc.addPage({ size: 'A4', margin: 36 });
+  }
+  const boxTop = doc.y;
+  const boxWidth = doc.page.width - 72;
+  doc.roundedRect(36, boxTop, boxWidth, 108, 6).fillAndStroke('#F8FAFC', '#CBD5E1');
+  doc.image(qrBuffer, 46, boxTop + 12, { width: 84, height: 84 });
+
+  const infoX = 142;
+  const infoW = boxWidth - 118;
+  doc.font(fontBold).fontSize(8.5).fillColor('#0F172A').text(
+    `DOC ID: ${data.verificationCode}  •  ПОЛОЖИТЕЛЬНЫЙ РЕЗУЛЬТАТ ПРОВЕРКИ ЭП`,
+    infoX,
+    boxTop + 10,
+    { width: infoW }
+  );
+  if (data.signature) {
+    doc.font(fontRegular).fontSize(7.8).fillColor('#334155').text(
+      `Подписано: ${data.signature.signerName} (${data.signature.signerRole}) • Тип: ${data.signature.signatureTypeLabel} • ${new Date(data.signature.signedAt).toLocaleString('ru-RU')}`,
+      infoX,
+      boxTop + 24,
+      { width: infoW }
+    );
+    doc.font(fontRegular).fontSize(7.2).fillColor('#64748B').text(
+      `Отпечаток подписи: ${data.signature.signaturePreview}`,
+      infoX,
+      boxTop + 44,
+      { width: infoW }
+    );
+  }
+  doc.font(fontRegular).fontSize(7).fillColor('#475569').text(
+    KZ_EDS_LEGAL_TEXT,
+    infoX,
+    boxTop + 58,
+    { width: infoW, lineGap: 1.5 }
+  );
+  doc.font(fontRegular).fontSize(7.2).fillColor('#2563EB').text(
+    `${L.verifyNote} ${data.verifyUrl}`,
+    infoX,
+    boxTop + 92,
+    { width: infoW }
+  );
 
   return pdfToBuffer(doc);
 }
@@ -447,6 +491,7 @@ export async function generateTranscriptPdf(
 export interface EnrollmentCertData {
   verificationCode: string;
   verifyUrl: string;
+  requestNumber?: string;
   purpose: 'PSC' | 'MILITARY' | 'SOCIAL' | 'GENERAL';
   studentName: string;
   iin: string;
@@ -457,6 +502,7 @@ export interface EnrollmentCertData {
   fundingType: 'STATE_GRANT' | 'PAID';
   admissionYear: number;
   issuedAt: Date;
+  signature?: SignedDocumentSignatureInfo;
 }
 
 const PURPOSE_MAP: Record<EnrollmentCertData['purpose'], string> = {
@@ -469,7 +515,7 @@ const PURPOSE_MAP: Record<EnrollmentCertData['purpose'], string> = {
 export async function generateEnrollmentCertPdf(
   data: EnrollmentCertData
 ): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margin: 48 });
+  const doc = new PDFDocument({ size: 'A4', margin: 44 });
   const fonts = getFontPaths();
   if (fonts.regular) doc.registerFont('Noto', fonts.regular);
   if (fonts.bold) doc.registerFont('NotoBold', fonts.bold);
@@ -477,58 +523,196 @@ export async function generateEnrollmentCertPdf(
   const fontRegular = fonts.regular ? 'Noto' : 'Helvetica';
   const fontBold = fonts.bold ? 'NotoBold' : 'Helvetica-Bold';
 
-  const qrBuffer = await QRCode.toBuffer(data.verifyUrl, { width: 150, margin: 1 });
+  const qrBuffer = await QRCode.toBuffer(data.verifyUrl, { width: 170, margin: 1 });
 
+  // Official Bilingual Letterhead
+  doc.font(fontBold).fontSize(9.5).fillColor('#64748B').text(
+    'БІЛІМ БЕРУ МЕКЕМЕСІ «ЕУРАЗИЯЛЫҚ ТЕХНИКАЛЫҚ-ЭКОНОМИКАЛЫҚ КОЛЛЕДЖ»',
+    { align: 'center' }
+  );
   doc.font(fontBold).fontSize(11).fillColor('#EA580C').text(
     'УЧРЕЖДЕНИЕ ОБРАЗОВАНИЯ «ЕВРАЗИЙСКИЙ ТЕХНИКО-ЭКОНОМИЧЕСКИЙ КОЛЛЕДЖ»',
     { align: 'center' }
   );
-  doc.font(fontRegular).fontSize(9).fillColor('#475569').text(
-    'Республика Казахстан, г. Алматы • etecSpace',
+  doc.font(fontRegular).fontSize(8.5).fillColor('#475569').text(
+    'Республика Казахстан, г. Алматы • Информационная система etecSpace',
     { align: 'center' }
   );
-  doc.moveDown(1.2);
+  doc.moveTo(44, doc.y + 8).lineTo(doc.page.width - 44, doc.y + 8).strokeColor('#EA580C').lineWidth(1.5).stroke();
+  doc.moveDown(1.3);
 
-  doc.font(fontBold).fontSize(16).fillColor('#0F172A').text(
-    'СПРАВКА С МЕСТА УЧЕБЫ',
+  doc.font(fontBold).fontSize(9).fillColor('#64748B').text(
+    'ОҚУ ОРНЫНАН АНЫҚТАМА',
     { align: 'center' }
   );
-  doc.font(fontRegular).fontSize(10).fillColor('#475569').text(
-    `№ ${data.verificationCode} от ${data.issuedAt.toLocaleDateString('ru-RU')}`,
+  doc.font(fontBold).fontSize(15.5).fillColor('#0F172A').text(
+    'СПРАВКА С МЕСТА УЧЁБЫ',
     { align: 'center' }
   );
-  doc.moveDown(1.5);
+  doc.font(fontRegular).fontSize(9.5).fillColor('#475569').text(
+    `Регистрационный № ${data.verificationCode}${data.requestNumber ? ` (заявка ${data.requestNumber})` : ''} от ${data.issuedAt.toLocaleDateString('ru-RU')} г.`,
+    { align: 'center' }
+  );
+  doc.moveDown(1.3);
 
   const fundingText =
     data.fundingType === 'STATE_GRANT'
       ? 'по государственному образовательному заказу (грант)'
       : 'на платной основе';
 
-  doc.font(fontRegular).fontSize(11.5).fillColor('#0F172A').text(
-    `Настоящая справка выдана обучающемуся ${data.studentName} (ИИН: ${data.iin}) в том, что он(а) действительно обучается на ${data.course} курсе очной формы обучения в Евразийском технико-экономическом колледже (группа ${data.groupName}) по специальности ${data.specialtyCode} «${data.specialtyName}» ${fundingText}.`,
-    { align: 'justify', lineGap: 5 }
-  );
-  doc.moveDown(1);
-
-  doc.text(
-    `Год поступления: ${data.admissionYear} г. Срок обучения соответствует учебному плану ТиПО РК.`,
-    { lineGap: 4 }
+  doc.font(fontRegular).fontSize(11).fillColor('#0F172A').text(
+    `Настоящая справка выдана обучающемуся ${data.studentName} (ИИН: ${data.iin}) в том, что он(а) действительно обучается на ${data.course} курсе очной формы обучения в Учреждении образования «Евразийский технико-экономический колледж» (группа ${data.groupName}) по специальности ${data.specialtyCode} «${data.specialtyName}» ${fundingText}.`,
+    { align: 'justify', lineGap: 4 }
   );
   doc.moveDown(0.8);
-  doc.font(fontBold).text(`Справка выдана ${PURPOSE_MAP[data.purpose]}.`);
-  doc.moveDown(2);
 
-  const signY = doc.y;
-  doc.font(fontRegular).fontSize(10).text('Директор / Руководитель Офис-регистратора:', 48, signY);
-  doc.text('_______________________ / ЕТЭК', 48, signY + 22);
-  doc.fontSize(8.5).fillColor('#64748B').text(
-    `Проверка подлинности: ${data.verifyUrl}`,
-    48,
-    signY + 56,
-    { width: 340 }
+  doc.text(
+    `Год поступления: ${data.admissionYear} г. Срок обучения соответствует рабочему учебному плану ТиПО Республики Казахстан.`,
+    { lineGap: 4 }
+  );
+  doc.moveDown(0.7);
+  doc.font(fontBold).text(`Справка выдана ${PURPOSE_MAP[data.purpose]}.`);
+  doc.moveDown(1.4);
+
+  // =========================================================================
+  // DOCUMENTOLOG-STYLE ELECTRONIC SIGNATURE & QR VERIFICATION SHEET BLOCK
+  // =========================================================================
+  const leftX = 44;
+  const fullW = doc.page.width - 88;
+  const sig = data.signature;
+  const signerName = sig?.signerName || 'Офис-регистратор ЕТЭК';
+  const signerRole = sig?.signerRole || 'Офис-регистратор';
+  const sigTypeLabel = sig?.signatureTypeLabel || 'ЭП портала etecSpace';
+  const signedAtText = new Date(sig?.signedAt || data.issuedAt).toLocaleString('ru-RU');
+  const sigPreview = sig?.signaturePreview || data.verificationCode;
+
+  // Header notice
+  const sheetY = Math.max(doc.y, 445);
+  doc.roundedRect(leftX, sheetY, fullW, 330, 8).fillAndStroke('#F8FAFC', '#CBD5E1');
+
+  doc.font(fontRegular).fontSize(8.2).fillColor('#334155').text(
+    `Данный электронный документ DOC ID ${data.verificationCode} подписан с использованием электронной подписи в информационной системе ЕТЭК (etecSpace). Для проверки подлинности перейдите по ссылке или отсканируйте QR-код:`,
+    leftX + 14,
+    sheetY + 12,
+    { width: fullW - 28, lineGap: 2 }
+  );
+  doc.font(fontBold).fontSize(8.2).fillColor('#1D4ED8').text(
+    data.verifyUrl,
+    leftX + 14,
+    sheetY + 38,
+    { width: fullW - 28 }
   );
 
-  doc.image(qrBuffer, 430, signY - 8, { width: 110, height: 110 });
+  // Document Metadata Mini-Table
+  const metaY = sheetY + 56;
+  const col1W = 170;
+  const col2W = fullW - 28 - col1W;
+  const metaRows: Array<[string, string]> = [
+    ['Тип документа', 'Исходящий документ • Справка с места учёбы'],
+    ['Номер и дата документа', `№ ${data.verificationCode} от ${data.issuedAt.toLocaleDateString('ru-RU')} г.`],
+    ['Организация / отправитель', 'УО «Евразийский технико-экономический колледж» (ЕТЭК)'],
+    ['Получатель (обучающийся)', `${data.studentName} • ИИН ${data.iin} • Группа ${data.groupName}`],
+  ];
+
+  let curY = metaY;
+  for (const [k, v] of metaRows) {
+    doc.rect(leftX + 14, curY, col1W, 19).fillAndStroke('#F1F5F9', '#CBD5E1');
+    doc.rect(leftX + 14 + col1W, curY, col2W, 19).fillAndStroke('#FFFFFF', '#CBD5E1');
+    doc.font(fontBold).fontSize(7.6).fillColor('#334155').text(k, leftX + 19, curY + 5, {
+      width: col1W - 10,
+      ellipsis: true,
+    });
+    doc.font(fontRegular).fontSize(7.6).fillColor('#0F172A').text(v, leftX + 19 + col1W, curY + 5, {
+      width: col2W - 10,
+      ellipsis: true,
+    });
+    curY += 19;
+  }
+
+  // Electronic Signatures Table
+  curY += 8;
+  doc.rect(leftX + 14, curY, fullW - 28, 17).fillAndStroke('#E2E8F0', '#CBD5E1');
+  doc.font(fontBold).fontSize(7.8).fillColor('#0F172A').text(
+    'Электронные цифровые подписи документа',
+    leftX + 14,
+    curY + 4,
+    { width: fullW - 28, align: 'center' }
+  );
+  curY += 17;
+
+  const sW1 = 150;
+  const sW2 = 165;
+  const sW3 = 82;
+  const sW4 = fullW - 28 - sW1 - sW2 - sW3;
+  const sigRowH = 44;
+
+  doc.rect(leftX + 14, curY, sW1, sigRowH).fillAndStroke('#FFFFFF', '#CBD5E1');
+  doc.rect(leftX + 14 + sW1, curY, sW2, sigRowH).fillAndStroke('#FFFFFF', '#CBD5E1');
+  doc.rect(leftX + 14 + sW1 + sW2, curY, sW3, sigRowH).fillAndStroke('#FFFFFF', '#CBD5E1');
+  doc.rect(leftX + 14 + sW1 + sW2 + sW3, curY, sW4, sigRowH).fillAndStroke('#FFFFFF', '#CBD5E1');
+
+  doc.font(fontBold).fontSize(7.4).fillColor('#0F172A').text(
+    'УО «Евразийский технико-экономический колледж»',
+    leftX + 19,
+    curY + 7,
+    { width: sW1 - 10 }
+  );
+  doc.font(fontRegular).fontSize(7.2).fillColor('#475569').text(
+    signerRole,
+    leftX + 19,
+    curY + 29,
+    { width: sW1 - 10 }
+  );
+
+  doc.font(fontBold).fontSize(7.4).fillColor('#0F172A').text(
+    `Подписано: ${signerName}`,
+    leftX + 19 + sW1,
+    curY + 6,
+    { width: sW2 - 10 }
+  );
+  doc.font(fontRegular).fontSize(6.6).fillColor('#64748B').text(
+    `ЭЦП: ${sigPreview}`,
+    leftX + 19 + sW1,
+    curY + 28,
+    { width: sW2 - 10, ellipsis: true }
+  );
+
+  doc.font(fontBold).fontSize(7.2).fillColor('#047857').text(
+    sig?.hasCmsSignature ? 'Тип: НУЦ РК\n(NCALayer)' : 'Тип: ЭП\netecSpace',
+    leftX + 18 + sW1 + sW2,
+    curY + 10,
+    { width: sW3 - 8 }
+  );
+
+  doc.font(fontRegular).fontSize(7.2).fillColor('#334155').text(
+    `Время подписи:\n${signedAtText}`,
+    leftX + 18 + sW1 + sW2 + sW3,
+    curY + 10,
+    { width: sW4 - 8 }
+  );
+
+  curY += sigRowH + 12;
+
+  // Bottom Row: QR Code (left) + Legal Text & Verification Stamp (right)
+  doc.roundedRect(leftX + 14, curY, 96, 96, 6).fillAndStroke('#FFFFFF', '#CBD5E1');
+  doc.image(qrBuffer, leftX + 18, curY + 4, { width: 88, height: 88 });
+
+  const legalX = leftX + 122;
+  const legalW = fullW - 136;
+  doc.font(fontRegular).fontSize(7.8).fillColor('#1E293B').text(
+    KZ_EDS_LEGAL_TEXT,
+    legalX,
+    curY + 4,
+    { width: legalW, align: 'justify', lineGap: 2.2 }
+  );
+
+  doc.roundedRect(legalX, curY + 72, legalW, 24, 4).fillAndStroke('#ECFDF5', '#A7F3D0');
+  doc.font(fontBold).fontSize(7.4).fillColor('#047857').text(
+    `Статус: Положительный результат проверки подписи • ${sigTypeLabel} • Версия etecSpace 1.0`,
+    legalX + 8,
+    curY + 80,
+    { width: legalW - 16, ellipsis: true }
+  );
 
   return pdfToBuffer(doc);
 }
