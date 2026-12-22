@@ -1,6 +1,6 @@
 'use client';
 
-import { Database, Download, Settings, Shield, UserPlus } from 'lucide-react';
+import { Database, Download, ExternalLink, Globe, Settings, Shield, UserPlus } from 'lucide-react';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,9 @@ interface AdminData {
 export default function AdminPage() {
   const [data, setData] = React.useState<AdminData | null>(null);
   const [lockHours, setLockHours] = React.useState('48');
+  const [yandexCode, setYandexCode] = React.useState('');
+  const [googleCode, setGoogleCode] = React.useState('');
+  const [seoSaving, setSeoSaving] = React.useState(false);
   const [notice, setNotice] = React.useState('');
 
   // Create user form
@@ -50,6 +53,10 @@ export default function AdminPage() {
       setData(j);
       const lh = j.settings.find((s) => s.key === 'grade_lock_hours');
       if (lh) setLockHours(lh.value);
+      const yc = j.settings.find((s) => s.key === 'seo_yandex_verification');
+      if (yc) setYandexCode(yc.value);
+      const gc = j.settings.find((s) => s.key === 'seo_google_verification');
+      if (gc) setGoogleCode(gc.value);
     }
   }, []);
 
@@ -70,6 +77,37 @@ export default function AdminPage() {
     });
     setNotice(`Таймер Grade-Lock обновлен: ${lockHours} ч.`);
     await load();
+  }
+
+  async function saveSeoVerification(e: React.FormEvent) {
+    e.preventDefault();
+    setSeoSaving(true);
+    try {
+      await Promise.all([
+        fetch('/api/admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'UPDATE_SETTING',
+            key: 'seo_yandex_verification',
+            value: yandexCode.trim(),
+          }),
+        }),
+        fetch('/api/admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'UPDATE_SETTING',
+            key: 'seo_google_verification',
+            value: googleCode.trim(),
+          }),
+        }),
+      ]);
+      setNotice('Коды верификации Яндекс Вебмастер и Google Search Console сохранены и сразу активны в <head> сайта.');
+      await load();
+    } finally {
+      setSeoSaving(false);
+    }
   }
 
   async function createUser(e: React.FormEvent) {
@@ -204,6 +242,81 @@ export default function AdminPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* SEO & Search Engines Verification (Yandex Webmaster & Google Search Console) */}
+      <Card className="border-etec-200">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Globe className="h-5 w-5 text-etec-600" />
+              SEO-индексация: Яндекс Вебмастер и Google Search Console
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <a
+                href="/robots.txt"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                robots.txt <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="/sitemap.xml"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                sitemap.xml <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="https://webmaster.yandex.ru"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                Яндекс Вебмастер <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="https://search.google.com/search-console"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-800 hover:bg-blue-100"
+              >
+                Google Search Console <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={saveSeoVerification} className="grid gap-3 md:grid-cols-3 items-end">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Код подтверждения Яндекс Вебмастер (<code className="text-[11px]">yandex-verification</code>)
+              </label>
+              <Input
+                value={yandexCode}
+                onChange={(e) => setYandexCode(e.target.value)}
+                placeholder="Вставьте значение content из мета-тега Яндекса"
+                className="bg-white font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Код подтверждения Google Search Console (<code className="text-[11px]">google-site-verification</code>)
+              </label>
+              <Input
+                value={googleCode}
+                onChange={(e) => setGoogleCode(e.target.value)}
+                placeholder="Вставьте значение content из мета-тега Google"
+                className="bg-white font-mono text-xs"
+              />
+            </div>
+            <Button type="submit" disabled={seoSaving}>
+              {seoSaving ? 'Сохранение...' : 'Сохранить SEO-коды'}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
 
       <Card className="overflow-hidden border-slate-200">
         <CardHeader className="bg-slate-50 py-3 border-b">

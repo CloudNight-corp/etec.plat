@@ -462,6 +462,13 @@ export interface Order130CreditExportInput {
   specialtyText: string;
   teacherName: string;
   examDate: Date | null;
+  linkedModuleLabel?: string | null;
+  linkedOutcomes?: Array<{
+    code: string;
+    codeKk: string;
+    titleRu: string;
+    titleKk: string;
+  }>;
   rows: Array<{
     index: number;
     fullName: string;
@@ -560,12 +567,14 @@ export async function generateOrder130CreditXlsx(
   ws.mergeCells('K14:N14');
   ws.getCell('K14').value = 'Қорытынды бағалау/\nИтоговая оценка';
 
+  const roColHeaders = [0, 1, 2, 3, 4].map((idx) => {
+    const lo = input.linkedOutcomes?.[idx];
+    if (lo) return `${lo.codeKk}/\n${lo.code}`;
+    return `ОН ${idx + 1}/\nРО ${idx + 1}`;
+  });
+
   const subHeaders = [
-    'ОН 1/\nРО 1',
-    'ОН 2/\nРО 2',
-    'ОН 3/\nРО 3',
-    'ОН 4/\nРО 4',
-    'ОН 5/\nРО 5',
+    ...roColHeaders,
     'Орташа балл/\nСредний балл',
     'Аралық бағалау/\nПромежуточная аттестация\n(зачёт)',
     'Балл',
@@ -664,6 +673,26 @@ export async function generateOrder130CreditXlsx(
   for (let rr = cur; rr <= cur + 7; rr++) {
     if (ws.getCell(`B${rr}`).value) ws.getCell(`B${rr}`).font = { name: 'Times New Roman', size: 9.5 };
     if (rr >= cur + 2 && rr <= cur + 5) ws.getCell(`K${rr}`).font = { name: 'Times New Roman', size: 9.5 };
+  }
+
+  // Optional linked RUP Learning Outcomes legend below signatures
+  if (input.linkedOutcomes && input.linkedOutcomes.length > 0) {
+    let roRow = cur + 9;
+    ws.mergeCells(`A${roRow}:N${roRow}`);
+    ws.getCell(`A${roRow}`).value = input.linkedModuleLabel
+      ? `Оқу нәтижелерінің тізбесі / Расшифровка результатов обучения (РУП: ${input.linkedModuleLabel}):`
+      : 'Оқу нәтижелерінің тізбесі / Расшифровка результатов обучения (РУП):';
+    ws.getCell(`A${roRow}`).font = { name: 'Times New Roman', bold: true, size: 9 };
+    roRow++;
+
+    for (const lo of input.linkedOutcomes.slice(0, 5)) {
+      ws.mergeCells(`A${roRow}:N${roRow}`);
+      ws.getCell(`A${roRow}`).value = `${lo.codeKk} / ${lo.code}: ${lo.titleRu}`;
+      ws.getCell(`A${roRow}`).font = { name: 'Times New Roman', size: 8.5 };
+      ws.getCell(`A${roRow}`).alignment = { wrapText: true, vertical: 'top' };
+      ws.getRow(roRow).height = 18;
+      roRow++;
+    }
   }
 
   ws.columns = [

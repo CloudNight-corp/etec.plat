@@ -35,11 +35,13 @@ import {
   shiftAcademicYear,
   type TeacherOption,
 } from '@/components/statement-editor-modals';
+import { StatementRoPanel } from '@/components/statement-ro-panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { ResolvedStatementOutcomes } from '@/lib/rup-outcomes';
 
 type SummaryPeriod = 'SEM1' | 'SEM2' | 'YEAR_1' | 'YEARS_3' | 'YEARS_4' | 'ALL';
 
@@ -390,6 +392,7 @@ export default function StatementsPage() {
 
   // Statement editor state
   const [selectedStmt, setSelectedStmt] = React.useState<StatementDetail | null>(null);
+  const [selectedOutcomes, setSelectedOutcomes] = React.useState<ResolvedStatementOutcomes | null>(null);
   const [selectedDeadline, setSelectedDeadline] = React.useState<string | null>(null);
   const [editRows, setEditRows] = React.useState<StatementRowItem[]>([]);
   const [editExamDate, setEditExamDate] = React.useState('');
@@ -503,6 +506,7 @@ export default function StatementsPage() {
     if (res.ok) {
       const j = await res.json();
       setSelectedStmt(j.statement);
+      setSelectedOutcomes(j.linkedOutcomes || null);
       setSelectedDeadline(j.deadline || null);
       setEditRows(j.statement.rows || []);
       setEditExamDate(j.statement.examDate ? j.statement.examDate.slice(0, 10) : '');
@@ -1711,6 +1715,19 @@ export default function StatementsPage() {
                 </div>
               )}
 
+              {/* RUP Module & Learning Outcomes (РО / ОН) Linking Bar for Credit Statements */}
+              {selectedStmt.type === 'CREDIT' && (
+                <StatementRoPanel
+                  statementId={selectedStmt.id}
+                  resolved={selectedOutcomes}
+                  canEdit={Boolean(canEditRows)}
+                  onUpdated={async (msg) => {
+                    setNotice(msg);
+                    await openStatement(selectedStmt.id, { keepNotice: true });
+                  }}
+                />
+              )}
+
               <CardContent className="p-0 overflow-x-auto">
                 {editRows.length === 0 ? (
                   <div className="py-10 text-center space-y-2.5">
@@ -1840,11 +1857,41 @@ export default function StatementsPage() {
                       <tr>
                         <th className="p-2 text-left">№</th>
                         <th className="p-2 text-left">ФИО обучающегося</th>
-                        <th className="p-2 text-center">ОН 1</th>
-                        <th className="p-2 text-center">ОН 2</th>
-                        <th className="p-2 text-center">ОН 3</th>
-                        <th className="p-2 text-center">ОН 4</th>
-                        <th className="p-2 text-center">ОН 5</th>
+                        {[0, 1, 2, 3, 4].map((idx) => {
+                          const lo = selectedOutcomes?.activeOutcomes?.[idx];
+                          const hasLinked = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
+                          const isInactive = hasLinked && !lo;
+                          return (
+                            <th
+                              key={idx}
+                              title={
+                                lo
+                                  ? `${lo.code} / ${lo.codeKk}: ${lo.titleRu}${lo.titleKk && lo.titleKk !== lo.titleRu ? `\n${lo.titleKk}` : ''}`
+                                  : `Результат обучения ${idx + 1}`
+                              }
+                              className={`p-2 text-center ${
+                                lo
+                                  ? 'bg-orange-50/70 text-[#182840]'
+                                  : isInactive
+                                  ? 'text-slate-400 font-normal'
+                                  : ''
+                              }`}
+                            >
+                              {lo ? (
+                                <div className="leading-tight">
+                                  <span className="block font-extrabold text-[#182840]">
+                                    {lo.code}
+                                  </span>
+                                  <span className="block text-[9px] font-medium text-slate-500">
+                                    {lo.codeKk}
+                                  </span>
+                                </div>
+                              ) : (
+                                `ОН ${idx + 1}`
+                              )}
+                            </th>
+                          );
+                        })}
                         <th className="p-2 text-center">Сред.</th>
                         <th className="p-2 text-center">Зачёт</th>
                         <th className="p-2 text-center">Итог</th>
@@ -1870,19 +1917,31 @@ export default function StatementsPage() {
                               </span>
                             )}
                           </td>
-                          {(['ro1', 'ro2', 'ro3', 'ro4', 'ro5'] as const).map((field) => (
-                            <td key={field} className="p-1.5 text-center">
-                              <Input
-                                type="number"
-                                min={0}
-                                max={100}
-                                value={r[field] ?? ''}
-                                disabled={!canEditRows}
-                                onChange={(e) => updateCell(r.id, field, e.target.value)}
-                                className="h-8 w-14 mx-auto text-center text-xs px-1"
-                              />
-                            </td>
-                          ))}
+                          {(['ro1', 'ro2', 'ro3', 'ro4', 'ro5'] as const).map((field, idx) => {
+                            const lo = selectedOutcomes?.activeOutcomes?.[idx];
+                            const hasLinked = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
+                            const isInactive = hasLinked && !lo;
+                            return (
+                              <td
+                                key={field}
+                                className={`p-1.5 text-center ${isInactive ? 'bg-slate-50/60' : ''}`}
+                                title={lo ? `${lo.code}: ${lo.titleRu}` : undefined}
+                              >
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  value={r[field] ?? ''}
+                                  disabled={!canEditRows}
+                                  onChange={(e) => updateCell(r.id, field, e.target.value)}
+                                  placeholder={lo ? lo.code.replace(/^РО\s*/, '') : ''}
+                                  className={`h-8 w-14 mx-auto text-center text-xs px-1 ${
+                                    isInactive ? 'opacity-50' : ''
+                                  }`}
+                                />
+                              </td>
+                            );
+                          })}
                           <td className="p-2 text-center font-semibold">
                             {r.roAvg !== null ? r.roAvg.toFixed(1) : '—'}
                           </td>

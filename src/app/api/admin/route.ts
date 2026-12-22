@@ -69,7 +69,7 @@ const adminActionSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('UPDATE_SETTING'),
     key: z.string().min(1),
-    value: z.string().min(1),
+    value: z.string(),
   }),
   z.object({
     kind: z.literal('TOGGLE_USER'),

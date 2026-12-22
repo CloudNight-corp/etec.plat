@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateStatementPdf } from '@/lib/reports';
+import { resolveOutcomesForStatement } from '@/lib/rup-outcomes';
+import {
+  getBindingForStatement,
+  getRupOutcomesCatalog,
+} from '@/lib/rup-outcomes-db';
 import {
   generateOrder130CreditXlsx,
   generateOrder130ExamXlsx,
@@ -125,17 +131,40 @@ export async function GET(req: Request) {
     });
   }
 
+  const cleanSubjName = cleanSubjectDisplayName(stmt.stream.subject.nameRu);
+  const [rupCatalog, manualBinding] = await Promise.all([
+    getRupOutcomesCatalog(),
+    getBindingForStatement(stmt.id, stmt.streamId),
+  ]);
+  const resolvedRo = resolveOutcomesForStatement({
+    catalog: rupCatalog,
+    groupName: stmt.stream.group.name,
+    specialtyCode: stmt.stream.group.specialty?.code,
+    admissionYear: stmt.stream.group.admissionYear,
+    subjectName: cleanSubjName,
+    manualBinding,
+  });
+
   const buffer = await generateOrder130CreditXlsx({
     number: stmt.number,
     academicYear: stmt.stream.academicYear,
     subjectCode: stmt.stream.subject.code,
-    subjectName: stmt.stream.subject.nameRu,
+    subjectName: cleanSubjName,
     course: stmt.stream.group.course,
     semester: stmt.stream.semester,
     groupName: stmt.stream.group.name,
     specialtyText: specText,
     teacherName: stmt.stream.teacher.fullName,
     examDate: stmt.examDate,
+    linkedModuleLabel: resolvedRo.module
+      ? `${resolvedRo.module.code} — ${resolvedRo.module.titleRu}`
+      : null,
+    linkedOutcomes: resolvedRo.activeOutcomes.map((o) => ({
+      code: o.code,
+      codeKk: o.codeKk,
+      titleRu: o.titleRu,
+      titleKk: o.titleKk,
+    })),
     rows: stmt.rows.map((r, i) => ({
       index: i + 1,
       fullName: r.student.user.fullName,

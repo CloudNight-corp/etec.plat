@@ -7,6 +7,12 @@ import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading'
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
+import { resolveOutcomesForStatement } from '@/lib/rup-outcomes';
+import {
+  getBindingForStatement,
+  getRupOutcomesCatalog,
+  saveStreamRoBinding,
+} from '@/lib/rup-outcomes-db';
 
 const ALLOWED_VIEW_ROLES = [
   'TEACHER',
@@ -125,6 +131,20 @@ export async function GET(req: Request) {
         ? statement.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
         : statement.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
 
+    const cleanSubjName = cleanSubjectDisplayName(statement.stream.subject.nameRu);
+    const [rupCatalog, manualBinding] = await Promise.all([
+      getRupOutcomesCatalog(),
+      getBindingForStatement(statement.id, statement.streamId),
+    ]);
+    const linkedOutcomes = resolveOutcomesForStatement({
+      catalog: rupCatalog,
+      groupName: statement.stream.group.name,
+      specialtyCode: statement.stream.group.specialty?.code,
+      admissionYear: statement.stream.group.admissionYear,
+      subjectName: cleanSubjName,
+      manualBinding,
+    });
+
     return NextResponse.json({
       statement: {
         ...statement,
@@ -132,10 +152,11 @@ export async function GET(req: Request) {
           ...statement.stream,
           subject: {
             ...statement.stream.subject,
-            nameRu: cleanSubjectDisplayName(statement.stream.subject.nameRu),
+            nameRu: cleanSubjName,
           },
         },
       },
+      linkedOutcomes,
       deadline,
       ...policy,
     });
@@ -557,8 +578,14 @@ const patchStatementSchema = z.object({
       'REMOVE_STUDENT_ROW',
       'UPDATE_META',
       'DELETE_STATEMENT',
+      'BIND_RO_MODULE',
     ])
     .default('SAVE_ROWS'),
+  // For BIND_RO_MODULE (TEACHER / REGISTRAR / DEPT_HEAD / ADMIN)
+  planId: z.string().optional(),
+  moduleId: z.string().optional(),
+  selectedOutcomeCodes: z.array(z.string()).max(5).optional(),
+  reset: z.boolean().optional(),
   // For SET_DEADLINES (DEPT_HEAD / ADMIN)
   streamId: z.string().optional(),
   applyAllStreams: z.boolean().optional(),
@@ -705,6 +732,44 @@ export async function PATCH(req: Request) {
     });
     if (!stmt) {
       return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
+    }
+
+    if (parsed.action === 'BIND_RO_MODULE') {
+      if (
+        (user.role === 'TEACHER' || user.role === 'CURATOR') &&
+        stmt.stream.teacherId !== user.id
+      ) {
+        return NextResponse.json({ error: 'Нет доступа к чужой ведомости' }, { status: 403 });
+      }
+      if (parsed.reset) {
+        await saveStreamRoBinding({
+          statementId: stmt.id,
+          streamId: stmt.streamId,
+          binding: null,
+        });
+        return NextResponse.json({ ok: true, reset: true });
+      }
+      if (!parsed.planId || !parsed.moduleId) {
+        return NextResponse.json(
+          { error: 'Укажите РУП (planId) и модуль (moduleId)' },
+          { status: 400 }
+        );
+      }
+      await saveStreamRoBinding({
+        statementId: stmt.id,
+        streamId: stmt.streamId,
+        binding: {
+          planId: parsed.planId,
+          moduleId: parsed.moduleId,
+          selectedOutcomeCodes:
+            parsed.selectedOutcomeCodes && parsed.selectedOutcomeCodes.length > 0
+              ? parsed.selectedOutcomeCodes.slice(0, 5)
+              : undefined,
+          updatedBy: user.fullName,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      return NextResponse.json({ ok: true });
     }
 
     // =========================================================================

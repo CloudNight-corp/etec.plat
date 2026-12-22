@@ -2,6 +2,7 @@
 
 import {
   BookOpen,
+  BookOpenCheck,
   Briefcase,
   ChevronDown,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import * as React from 'react';
+import { RupOutcomesBrowser } from '@/components/rup-outcomes-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -494,6 +496,10 @@ export default function RupPage() {
           <TabsTrigger value="tarification">
             Тарификация педагогов ({filteredTeachers.length})
           </TabsTrigger>
+          <TabsTrigger value="outcomes" className="inline-flex items-center gap-1.5">
+            <BookOpenCheck className="h-3.5 w-3.5 text-[#EA580C]" />
+            Модули (КМ/ООМ) и РО
+          </TabsTrigger>
           <TabsTrigger value="streams">
             Учебные потоки ({data?.streams.length || 0})
           </TabsTrigger>
@@ -801,6 +807,11 @@ export default function RupPage() {
               </table>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* TAB 1B: OFFICIAL RUP MODULES (KM/OOM) & LEARNING OUTCOMES (RO/ON) */}
+        <TabsContent value="outcomes" className="space-y-4">
+          <RupOutcomesBrowser />
         </TabsContent>
 
         {/* TAB 2: STREAMS */}
