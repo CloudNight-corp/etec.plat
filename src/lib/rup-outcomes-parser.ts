@@ -116,7 +116,7 @@ export async function parseRupWorkbookBuffer(params: {
     // 2. Parse modules & outcomes from table body
     const modules: RupModule[] = [];
     let curMod: RupModule | null = null;
-    let curOutcome: RupOutcome | null = null;
+    let pendingOutcomes: RupOutcome[] = [];
 
     for (let r = 45; r <= ws.rowCount; r++) {
       const row = ws.getRow(r);
@@ -130,7 +130,7 @@ export async function parseRupWorkbookBuffer(params: {
       // Stop at totals / elective footer
       if (/^(ТО\s*\/|ӨО\s*\/|Барлық теориялық|Міндетті білім алу|Факультатив)/i.test(`${c1} ${c2}`)) {
         curMod = null;
-        curOutcome = null;
+        pendingOutcomes = [];
         continue;
       }
 
@@ -160,7 +160,7 @@ export async function parseRupWorkbookBuffer(params: {
         const existing = modules.find((m) => m.id === modId);
         if (existing) {
           curMod = existing;
-          curOutcome = null;
+          pendingOutcomes = [];
           continue;
         }
 
@@ -176,7 +176,7 @@ export async function parseRupWorkbookBuffer(params: {
           disciplines: [],
         };
         modules.push(curMod);
-        curOutcome = null;
+        pendingOutcomes = [];
         continue;
       }
 
@@ -193,7 +193,7 @@ export async function parseRupWorkbookBuffer(params: {
 
         const existingOut = curMod.outcomes.find((o) => o.code === code);
         if (existingOut) {
-          curOutcome = existingOut;
+          if (!pendingOutcomes.includes(existingOut)) pendingOutcomes.push(existingOut);
           continue;
         }
 
@@ -205,11 +205,11 @@ export async function parseRupWorkbookBuffer(params: {
           disciplines: [],
         };
         curMod.outcomes.push(out);
-        curOutcome = out;
+        pendingOutcomes.push(out);
         continue;
       }
 
-      // Child discipline row under current module / outcome
+      // Child discipline row under current module: applies to ALL outcomes in pendingOutcomes block above it!
       if (
         !c1 &&
         c2raw &&
@@ -217,14 +217,23 @@ export async function parseRupWorkbookBuffer(params: {
         !/^(Өндірістік тәжірибе|Оқу тәжірибесі|Барлығы|Итого|Аралық|Қорытынды)/i.test(c2raw)
       ) {
         const bi = splitBilingualText(c2raw);
-        const disc = (bi.ru || bi.kk).replace(/\.$/, '').trim();
-        if (disc.length >= 3 && disc.length <= 160) {
-          if (!curMod.disciplines.includes(disc)) {
-            curMod.disciplines.push(disc);
+        const variants = [bi.ru, bi.kk]
+          .map((d) => d.replace(/\.$/, '').trim())
+          .filter((d) => d.length >= 3 && d.length <= 160);
+        const uniqueVariants = Array.from(new Set(variants));
+        if (uniqueVariants.length > 0) {
+          for (const disc of uniqueVariants) {
+            if (!curMod.disciplines.includes(disc)) {
+              curMod.disciplines.push(disc);
+            }
+            for (const po of pendingOutcomes) {
+              if (!po.disciplines.includes(disc)) {
+                po.disciplines.push(disc);
+              }
+            }
           }
-          if (curOutcome && !curOutcome.disciplines.includes(disc)) {
-            curOutcome.disciplines.push(disc);
-          }
+          // Close the current outcome block after attaching its discipline row
+          pendingOutcomes = [];
         }
       }
     }
