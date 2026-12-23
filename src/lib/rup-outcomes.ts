@@ -135,13 +135,79 @@ export function normalizeCyrillicCodes(input: string): string {
 }
 
 function normalizeSearchTokens(text: string): string[] {
-  return text
+  let s = text
     .toLowerCase()
     .replace(/ё/g, 'е')
-    .replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
+    // Normalize frequent schedule/RUP typos ("пердприниматель...", "пердприятия")
+    .replace(/пердпри/g, 'предпри')
+    .replace(/детелей/g, 'деталей')
+    // Rejoin obvious mid-word line-wraps from Excel/Word RUPs ("коммуни-кационные", "жизнедея-тельности")
+    .replace(/коммуни-\s*кац/g, 'коммуникац')
+    .replace(/жизнедея-\s*тельн/g, 'жизнедеятельн')
+    .replace(/эксплуа-\s*тац/g, 'эксплуатац')
+    .replace(/әлеумет-\s*тану/g, 'әлеуметтану');
+
+  // Expand standard college PE abbreviations & Kazakh equivalents so 2023/2024/2025 plans all match ООМ 1 / БМ 1
+  if (
+    /(?:физ\.?\s*культ|физическ\w*\s+культ|дене\s+шынықт|дене\s+қасиет)/i.test(s)
+  ) {
+    s += ' физическая культура дене шынықтыру развитие совершенствование физических качеств';
+  }
+
+  return Array.from(
+    new Set(
+      s
+        .replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter((t) => t.length >= 3)
+    )
+  );
+}
+
+/**
+ * Checks whether two normalized Russian/Kazakh tokens match despite inflection or 1-edit typo/transposition
+ * (e.g. "предпринимательской" <-> "предпринимательства", "прокуроский" <-> "прокурорский").
+ */
+function tokensFuzzyMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length < 5 || b.length < 5) return false;
+  // Shared stem for Russian/Kazakh inflections (e.g. "планирование" vs "планирования", "предпринимательской" vs "предпринимательства")
+  const minLen = Math.min(a.length, b.length);
+  const maxLen = Math.max(a.length, b.length);
+  if (minLen >= 6 && maxLen - minLen <= 3 && a.slice(0, minLen - 2) === b.slice(0, minLen - 2)) {
+    return true;
+  }
+  if (minLen >= 10 && a.slice(0, 9) === b.slice(0, 9)) {
+    return true;
+  }
+  if (Math.abs(a.length - b.length) > 1) return false;
+  // Optimal string alignment (Damerau-Levenshtein distance <= 1, handles single typo or adjacent transposition)
+  let i = 0;
+  while (i < minLen && a[i] === b[i]) i++;
+  let j = a.length - 1;
+  let k = b.length - 1;
+  while (j >= i && k >= i && a[j] === b[k]) {
+    j--;
+    k--;
+  }
+  const remA = a.slice(i, j + 1);
+  const remB = b.slice(i, k + 1);
+  if (remA.length <= 1 && remB.length <= 1) return true;
+  if (remA.length === 2 && remB.length === 2 && remA[0] === remB[1] && remA[1] === remB[0]) {
+    return true;
+  }
+  return false;
+}
+
+function countFuzzyOverlap(sourceTokens: string[], targetTokens: string[]): number {
+  let count = 0;
+  for (const t of targetTokens) {
+    if (sourceTokens.some((st) => tokensFuzzyMatch(st, t))) {
+      count++;
+    }
+  }
+  return count;
 }
 
 export interface ParsedGroupMeta {
@@ -625,7 +691,7 @@ export function resolveOutcomesForStatement(params: {
         for (const d of out.disciplines) {
           const dTokens = normalizeSearchTokens(d);
           if (dTokens.length === 0) continue;
-          const overlap = dTokens.filter((t) => subjTokens.includes(t)).length;
+          const overlap = countFuzzyOverlap(subjTokens, dTokens);
           const ratio = overlap / Math.max(dTokens.length, 1);
           if (overlap >= 1 && (ratio >= 0.6 || overlap >= 2)) {
             modScore = Math.max(modScore, overlap * 10 + Math.round(ratio * 10));
@@ -647,10 +713,11 @@ export function resolveOutcomesForStatement(params: {
       return {
         plan: planSummary,
         module: bestDiscMod,
-        activeOutcomes:
+        activeOutcomes: sortOutcomesNaturally(
           bestDiscOutcomes.length > 0
             ? bestDiscOutcomes.slice(0, 5)
-            : bestDiscMod.outcomes.slice(0, 5),
+            : bestDiscMod.outcomes.slice(0, 5)
+        ),
         allModuleOutcomes: bestDiscMod.outcomes,
         availableModules,
         availablePlans,
@@ -664,7 +731,7 @@ export function resolveOutcomesForStatement(params: {
     let bestTitleScore = 0;
     for (const mod of bestPlan.modules) {
       const mTokens = normalizeSearchTokens(`${mod.titleRu} ${mod.titleKk}`);
-      const overlap = subjTokens.filter((t) => mTokens.includes(t)).length;
+      const overlap = countFuzzyOverlap(subjTokens, mTokens);
       if (overlap > bestTitleScore) {
         bestTitleScore = overlap;
         bestTitleMod = mod;
@@ -674,7 +741,7 @@ export function resolveOutcomesForStatement(params: {
       return {
         plan: planSummary,
         module: bestTitleMod,
-        activeOutcomes: bestTitleMod.outcomes.slice(0, 5),
+        activeOutcomes: sortOutcomesNaturally(bestTitleMod.outcomes.slice(0, 5)),
         allModuleOutcomes: bestTitleMod.outcomes,
         availableModules,
         availablePlans,

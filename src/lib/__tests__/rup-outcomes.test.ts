@@ -263,6 +263,89 @@ describe('rup-outcomes matching', () => {
     expect(res.activeOutcomes.map((o) => o.code)).toEqual(['РО 2.1', 'РО 2.2']);
   });
 
+  it('matches PE abbreviations, Kazakh titles, and minor schedule typos via fuzzy matching', () => {
+    const peCatalog: RupOutcomesCatalog = {
+      version: 1,
+      updatedAt: '2026-12-23T00:00:00.000Z',
+      plans: [
+        {
+          id: '2025-2026:dual:06130100:mpo-9',
+          cohort: '2025-2026',
+          isDual: true,
+          sheetName: '3. +25-26 МПО, 9 кл 4 г',
+          label: 'МПО, 9 кл 4 г (2025-2026, дуальное)',
+          specialtyCode: '06130100',
+          specialtyNameRu: 'Программное обеспечение',
+          baseGrade: 9,
+          durationYears: 4,
+          groupPrefixes: ['МПО', 'КПО', 'ПО'],
+          modules: [
+            {
+              id: 'OOM-1',
+              code: 'ООМ 1',
+              altCode: 'ЖММ 1',
+              kind: 'BASIC',
+              num: 1,
+              titleRu: 'Развитие и совершенствование физических качеств',
+              titleKk: 'Дене қасиеттерін дамыту және жетілдіру',
+              disciplines: ['Физическая культура', 'Дене шынықтыру'],
+              outcomes: [
+                {
+                  code: 'РО 1.2',
+                  codeKk: 'ОН 1.2',
+                  titleRu: 'Физическая подготовка',
+                  titleKk: 'Дене дайындығы',
+                  disciplines: ['Физическая культура', 'Дене шынықтыру'],
+                },
+                {
+                  code: 'РО 1.1',
+                  codeKk: 'ОН 1.1',
+                  titleRu: 'Укрепление здоровья',
+                  titleKk: 'Денсаулықты нығайту',
+                  disciplines: ['Физическая культура', 'Дене шынықтыру'],
+                },
+              ],
+            },
+            {
+              id: 'OOM-3',
+              code: 'ООМ 3',
+              altCode: 'ЖММ 3',
+              kind: 'BASIC',
+              num: 3,
+              titleRu: 'Применение базовых знаний экономики и основ предпринимательства',
+              titleKk: 'Экономика негіздері',
+              disciplines: ['Основы экономики и предпринимательства'],
+              outcomes: [
+                {
+                  code: 'РО 3.1',
+                  codeKk: 'ОН 3.1',
+                  titleRu: 'Основы экономики',
+                  titleKk: 'Экономика',
+                  disciplines: ['Основы экономики и предпринимательства'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const pe = resolveOutcomesForStatement({
+      catalog: peCatalog,
+      groupName: 'МПО 9-25-2',
+      subjectName: 'Физ. культура 1 подгр',
+    });
+    expect(pe.module?.code).toBe('ООМ 1');
+    expect(pe.activeOutcomes.map((o) => o.code)).toEqual(['РО 1.1', 'РО 1.2']);
+
+    const typo = resolveOutcomesForStatement({
+      catalog: peCatalog,
+      groupName: 'МПО 9-25-2',
+      subjectName: 'Основы пердпринимательской деятельности',
+    });
+    expect(typo.module?.code).toBe('ООМ 3');
+  });
+
   it('respects manual binding overrides', () => {
     const res = resolveOutcomesForStatement({
       catalog: MOCK_CATALOG,
