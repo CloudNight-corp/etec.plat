@@ -29,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import {
   AddStudentToStatementModal,
   AllGroupsModal,
@@ -1600,15 +1601,17 @@ export default function StatementsPage() {
             </div>
           )}
 
-          {/* OVERLAY MODAL WINDOW FOR OPENED STATEMENT (per approved design with × close button) */}
-          {selectedStmt && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-2 sm:p-5"
-              onClick={() => {
-                setSelectedStmt(null);
-                setShowMetaEditor(false);
-              }}
-            >
+          {/* OVERLAY MODAL WINDOW FOR OPENED STATEMENT (rendered in document.body portal for true full-viewport centering) */}
+          {selectedStmt &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-2 sm:p-5"
+                onClick={() => {
+                  setSelectedStmt(null);
+                  setShowMetaEditor(false);
+                }}
+              >
               <div
                 className="w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200"
                 onClick={(e) => e.stopPropagation()}
@@ -2433,8 +2436,9 @@ export default function StatementsPage() {
               </div>
                 </div>
               </div>
-            </div>
-          )}
+            </div>,
+              document.body
+            )}
         </TabsContent>
 
         {/* TAB 2B: ONLINE STATEMENT EDIT & INDIVIDUAL STATEMENT REQUESTS */}

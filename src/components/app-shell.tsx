@@ -207,7 +207,7 @@ export function AppShell({
   return (
     <div className="min-h-screen flex flex-col bg-[#F3F5F8] text-[#182840]">
       {/* Clean White Institutional Top Header (no blue bar per user request) */}
-      <header className="sticky top-0 z-30 h-15 bg-white text-[#182840] border-b border-slate-200/90">
+      <header className="sticky top-0 z-30 h-[60px] bg-white text-[#182840] border-b border-slate-200/90">
         <div className="flex h-full items-center justify-between px-4 lg:px-5 gap-3">
           {/* Left: Mobile Menu + Official etecSpace Logo */}
           <div className="flex items-center gap-3 min-w-0 lg:w-[240px] shrink-0">
@@ -382,10 +382,10 @@ export function AppShell({
         </div>
       </header>
 
-      {/* Main Layout: Flush White Institutional Sidebar + Cool Gray Content Canvas */}
-      <div className="flex flex-1 min-h-[calc(100vh-3.75rem)]">
-        {/* Wider Left Sidebar (256px) — strictly sticky to viewport while scrolling long tables */}
-        <aside className="hidden lg:block sticky top-15 self-start h-[calc(100vh-3.75rem)] w-[256px] shrink-0 border-r border-slate-200/90 bg-white overflow-y-auto">
+      {/* Main Layout: Fixed Left Sidebar + Cool Gray Content Canvas */}
+      <div className="flex flex-1 min-h-[calc(100vh-60px)]">
+        {/* Wider Left Sidebar (256px) — fixed to viewport so it ALWAYS stays visible when scrolling */}
+        <aside className="hidden lg:block fixed top-[60px] left-0 bottom-0 z-20 w-[256px] border-r border-slate-200/90 bg-white overflow-y-auto">
           <div className="px-3 py-4 space-y-5">
             {groupedNav.map((group) => (
               <div key={group.key} className="space-y-0.5">
@@ -526,8 +526,8 @@ export function AppShell({
         )}
 
         {/* Main Workspace Canvas */}
-        <main className="min-w-0 flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
-          <div className="mx-auto max-w-[1220px] animate-fade-up">{children}</div>
+        <main className="min-w-0 flex-1 lg:ml-[256px] px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+          <div className="mx-auto max-w-[1220px]">{children}</div>
         </main>
       </div>
 
