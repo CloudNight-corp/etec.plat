@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildStatementSubjectHeader,
   extractExplicitModuleRef,
   extractExplicitOutcomeNums,
   parseGroupMeta,
   resolveOutcomesForStatement,
+  sortOutcomesNaturally,
   type RupOutcomesCatalog,
 } from '../rup-outcomes';
 
@@ -208,8 +210,34 @@ describe('rup-outcomes matching', () => {
     expect(res.module?.code).toBe('КМ 7');
     expect(res.matchSource).toBe('AUTO_MODULE_CODE');
     expect(res.activeOutcomes).toHaveLength(5);
-    expect(res.activeOutcomes[0].code).toBe('РО 7.3');
+    expect(res.activeOutcomes.map((o) => o.code)).toEqual([
+      'РО 7.1',
+      'РО 7.2',
+      'РО 7.3',
+      'РО 7.4',
+      'РО 7.5',
+    ]);
     expect(res.allModuleOutcomes).toHaveLength(6);
+  });
+
+  it('sorts outcomes naturally and formats director subject header without internal [CODE]', () => {
+    const sorted = sortOutcomesNaturally([
+      { code: 'РО 2.3' },
+      { code: 'РО 2.1' },
+      { code: 'РО 2.2' },
+    ]);
+    expect(sorted.map((x) => x.code)).toEqual(['РО 2.1', 'РО 2.2', 'РО 2.3']);
+
+    const hdr = buildStatementSubjectHeader({
+      subjectName: '[INFORM-D203] Информационно коммуникационные и цифровые технологии',
+      module: { code: 'ООМ 2', titleRu: 'Применение ИКТ' },
+      activeOutcomes: [{ code: 'РО 2.3' }, { code: 'РО 2.1' }, { code: 'РО 2.2' }],
+    });
+    expect(hdr.prefix).toBe('ООМ 2 · РО 2.1, РО 2.2, РО 2.3');
+    expect(hdr.cleanTitle).toBe('Информационно коммуникационные и цифровые технологии');
+    expect(hdr.fullLine).toBe(
+      'ООМ 2 · РО 2.1, РО 2.2, РО 2.3 — Информационно коммуникационные и цифровые технологии'
+    );
   });
 
   it('auto-resolves 24-25 cohort for 2024 intake group МПО 9-24-1', () => {

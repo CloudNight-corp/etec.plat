@@ -1,6 +1,6 @@
 'use client';
 
-import { Database, Download, ExternalLink, Globe, Settings, Shield, UserPlus } from 'lucide-react';
+import { Database, Download, ExternalLink, Globe, Search, Settings, Shield, UserPlus } from 'lucide-react';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,8 @@ export default function AdminPage() {
   const [googleCode, setGoogleCode] = React.useState('');
   const [seoSaving, setSeoSaving] = React.useState(false);
   const [notice, setNotice] = React.useState('');
+  const [userSearch, setUserSearch] = React.useState('');
+  const [userGroupFilter, setUserGroupFilter] = React.useState<'STAFF' | 'STUDENTS' | 'ALL'>('STAFF');
 
   // Create user form
   const [iin, setIin] = React.useState('');
@@ -340,11 +342,44 @@ export default function AdminPage() {
       </Card>
 
       <Card className="overflow-hidden border-slate-200">
-        <CardHeader className="bg-slate-50 py-3 border-b">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Shield className="h-5 w-5 text-etec-600" />
-            Учетные записи Системы ({data?.users.length || 0})
-          </CardTitle>
+        <CardHeader className="bg-slate-50 py-3 border-b space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Shield className="h-5 w-5 text-etec-600" />
+              Учетные записи Системы ({data?.users.length || 0})
+            </CardTitle>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
+              {(
+                [
+                  ['STAFF', 'Сотрудники'],
+                  ['STUDENTS', 'Студенты'],
+                  ['ALL', 'Все'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setUserGroupFilter(val)}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                    userGroupFilter === val
+                      ? 'bg-[#182840] text-white'
+                      : 'text-slate-600 hover:text-[#182840]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="relative max-w-md">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Поиск по ФИО, логину (например serikbaeva.m) или ИИН..."
+              className="h-9 pl-9 bg-white text-xs"
+            />
+          </div>
         </CardHeader>
         <CardContent className="p-0 overflow-x-auto">
           <table className="w-full text-sm">
@@ -358,7 +393,25 @@ export default function AdminPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {data?.users.map((u) => (
+              {(data?.users || [])
+                .filter((u) => {
+                  if (userGroupFilter === 'STAFF' && (u.role === 'STUDENT' || u.role === 'PARENT')) {
+                    return false;
+                  }
+                  if (userGroupFilter === 'STUDENTS' && u.role !== 'STUDENT') {
+                    return false;
+                  }
+                  const q = userSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    u.fullName.toLowerCase().includes(q) ||
+                    u.login.toLowerCase().includes(q) ||
+                    u.iin.includes(q) ||
+                    u.email.toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 120)
+                .map((u) => (
                 <tr key={u.id} className="hover:bg-slate-50">
                   <td className="p-3">
                     <p className="font-bold text-slate-900">{u.fullName}</p>

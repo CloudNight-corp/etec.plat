@@ -3,7 +3,10 @@ import { getCurrentUser } from '@/lib/auth';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateStatementPdf } from '@/lib/reports';
-import { resolveOutcomesForStatement } from '@/lib/rup-outcomes';
+import {
+  buildStatementSubjectHeader,
+  resolveOutcomesForStatement,
+} from '@/lib/rup-outcomes';
 import {
   getBindingForStatement,
   getRupOutcomesCatalog,
@@ -64,11 +67,30 @@ export async function GET(req: Request) {
   const isIndividualExport = Boolean(filterStudentIds && exportRows.length > 0);
   const exportNumber = isIndividualExport ? `${stmt.number} (Инд.)` : stmt.number;
 
+  const cleanSubjName = cleanSubjectDisplayName(stmt.stream.subject.nameRu);
+  const [rupCatalog, manualBinding] = await Promise.all([
+    getRupOutcomesCatalog(),
+    getBindingForStatement(stmt.id, stmt.streamId),
+  ]);
+  const resolvedRo = resolveOutcomesForStatement({
+    catalog: rupCatalog,
+    groupName: stmt.stream.group.name,
+    specialtyCode: stmt.stream.group.specialty?.code,
+    admissionYear: stmt.stream.group.admissionYear,
+    subjectName: cleanSubjName,
+    manualBinding,
+  });
+  const subjHeader = buildStatementSubjectHeader({
+    subjectName: cleanSubjName,
+    module: resolvedRo.module,
+    activeOutcomes: resolvedRo.activeOutcomes,
+  });
+
   if (format === 'pdf') {
     const buffer = await generateStatementPdf({
       streamCode: stmt.stream.code,
       subjectCode: stmt.stream.subject.code,
-      subjectName: stmt.stream.subject.nameRu,
+      subjectName: subjHeader.fullLine,
       credits: stmt.stream.subject.credits,
       groupName: stmt.stream.group.name,
       teacherName: stmt.stream.teacher.fullName,
@@ -105,7 +127,8 @@ export async function GET(req: Request) {
     const buffer = await generateOrder130ExamXlsx({
       number: exportNumber,
       subjectCode: stmt.stream.subject.code,
-      subjectName: cleanSubjectDisplayName(stmt.stream.subject.nameRu),
+      subjectName: cleanSubjName,
+      formattedSubjectLine: subjHeader.fullLine,
       course: stmt.stream.group.course,
       semester: stmt.stream.semester,
       groupName: stmt.stream.group.name,
@@ -141,25 +164,12 @@ export async function GET(req: Request) {
     });
   }
 
-  const cleanSubjName = cleanSubjectDisplayName(stmt.stream.subject.nameRu);
-  const [rupCatalog, manualBinding] = await Promise.all([
-    getRupOutcomesCatalog(),
-    getBindingForStatement(stmt.id, stmt.streamId),
-  ]);
-  const resolvedRo = resolveOutcomesForStatement({
-    catalog: rupCatalog,
-    groupName: stmt.stream.group.name,
-    specialtyCode: stmt.stream.group.specialty?.code,
-    admissionYear: stmt.stream.group.admissionYear,
-    subjectName: cleanSubjName,
-    manualBinding,
-  });
-
   const buffer = await generateOrder130CreditXlsx({
     number: exportNumber,
     academicYear: stmt.stream.academicYear,
     subjectCode: stmt.stream.subject.code,
     subjectName: cleanSubjName,
+    formattedSubjectLine: subjHeader.fullLine,
     course: stmt.stream.group.course,
     semester: stmt.stream.semester,
     groupName: stmt.stream.group.name,

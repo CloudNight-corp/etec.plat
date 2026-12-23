@@ -45,7 +45,10 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { ResolvedStatementOutcomes } from '@/lib/rup-outcomes';
+import {
+  buildStatementSubjectHeader,
+  type ResolvedStatementOutcomes,
+} from '@/lib/rup-outcomes';
 
 type SummaryPeriod = 'SEM1' | 'SEM2' | 'YEAR_1' | 'YEARS_3' | 'YEARS_4' | 'ALL';
 
@@ -1655,10 +1658,28 @@ export default function StatementsPage() {
                       <h2 className="text-lg font-extrabold text-[#182840]">
                         № {selectedStmt.number}, группа {selectedStmt.stream.group.name}
                       </h2>
-                      <p className="text-xs text-slate-500">
-                        {selectedStmt.stream.subject.nameRu} • преподаватель{' '}
-                        {selectedStmt.stream.teacher.fullName}
-                      </p>
+                      {(() => {
+                        const subjHdr = buildStatementSubjectHeader({
+                          subjectName: selectedStmt.stream.subject.nameRu,
+                          module: selectedOutcomes?.module,
+                          activeOutcomes: selectedOutcomes?.activeOutcomes,
+                        });
+                        return (
+                          <div className="space-y-0.5 pt-0.5">
+                            {subjHdr.prefix && (
+                              <p className="text-xs font-extrabold text-[#EA580C]">
+                                {subjHdr.prefix}
+                              </p>
+                            )}
+                            <p className="text-sm font-bold text-[#182840] leading-snug">
+                              {subjHdr.cleanTitle}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Преподаватель: {selectedStmt.stream.teacher.fullName}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <button

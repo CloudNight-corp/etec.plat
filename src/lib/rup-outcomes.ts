@@ -375,6 +375,73 @@ function summarizeModules(plan: RupPlan) {
   }));
 }
 
+function outcomeSortKey(code: string): [number, number, string] {
+  const m = code.match(/(\d+)\.(\d+)/);
+  if (m) return [Number(m[1]), Number(m[2]), code];
+  const m1 = code.match(/(\d+)/);
+  if (m1) return [Number(m1[1]), 0, code];
+  return [999, 999, code];
+}
+
+/**
+ * Sorts outcomes naturally: РО 2.1, РО 2.2, РО 2.3 (instead of click order like 2.3, 2.1, 2.2).
+ */
+export function sortOutcomesNaturally<T extends { code: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const [a1, a2, as] = outcomeSortKey(a.code);
+    const [b1, b2, bs] = outcomeSortKey(b.code);
+    if (a1 !== b1) return a1 - b1;
+    if (a2 !== b2) return a2 - b2;
+    return as.localeCompare(bs, 'ru');
+  });
+}
+
+/**
+ * Builds the official ETEC statement subject header without internal [CODE] tags,
+ * putting linked Module + sorted RO codes first, followed by the clean subject name:
+ * e.g. prefix: "ООМ 2 · РО 2.1, РО 2.2, РО 2.3"
+ *      cleanTitle: "Информационно коммуникационные и цифровые технологии"
+ *      fullLine: "ООМ 2 · РО 2.1, РО 2.2, РО 2.3 — Информационно коммуникационные и цифровые технологии"
+ */
+export function buildStatementSubjectHeader(params: {
+  subjectName: string;
+  module?: { code: string; titleRu?: string } | null;
+  activeOutcomes?: Array<{ code: string }>;
+}): { prefix: string; cleanTitle: string; fullLine: string } {
+  // Remove leading internal code brackets like [INFORM-D203]
+  let cleaned = (params.subjectName || '')
+    .replace(/^\s*\[[^\]]+\]\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const sortedOuts = sortOutcomesNaturally(params.activeOutcomes || []);
+  const modCode = params.module?.code?.trim() || '';
+  const roCodes = sortedOuts.map((o) => o.code.trim()).filter(Boolean);
+
+  const prefixParts: string[] = [];
+  if (modCode) prefixParts.push(modCode);
+  if (roCodes.length > 0) prefixParts.push(roCodes.join(', '));
+  const prefix = prefixParts.join(' · ');
+
+  // Avoid duplicating leading module/RO codes already embedded in subjectName when prefix is shown
+  if (prefix) {
+    cleaned = cleaned
+      .replace(/^(?:(?:ЖММ|ООМ|БМ|КМ|ПМ)\s*0?\d+\.?\s*[,;:\-–·]*\s*)+/i, '')
+      .replace(/^(?:(?:О\.?\s*Н\.?|Р\.?\s*О\.?)\s*\d+(?:\.\d+)?\.?\s*[,;:\-–·/]*\s*)+/i, '')
+      .replace(/^[\s.,;:\-–·/]+/, '')
+      .trim();
+  }
+
+  const cleanTitle = cleaned || params.module?.titleRu || params.subjectName || '';
+  const fullLine = prefix
+    ? cleanTitle
+      ? `${prefix} — ${cleanTitle}`
+      : prefix
+    : cleanTitle;
+
+  return { prefix, cleanTitle, fullLine };
+}
+
 /**
  * Resolves the RUP plan, module (БМ/ООМ/КМ), and linked outcomes (РО/ОН) for a statement/stream.
  */
@@ -415,7 +482,7 @@ export function resolveOutcomesForStatement(params: {
           .map((code) => manualMod.outcomes.find((o) => o.code === code || o.codeKk === code))
           .filter((o): o is RupOutcome => Boolean(o));
         if (selected.length > 0) {
-          activeOutcomes = selected.slice(0, 5);
+          activeOutcomes = sortOutcomesNaturally(selected.slice(0, 5));
         }
       }
       return {
@@ -428,7 +495,7 @@ export function resolveOutcomesForStatement(params: {
           baseGrade: manualPlan.baseGrade,
         },
         module: manualMod,
-        activeOutcomes,
+        activeOutcomes: sortOutcomesNaturally(activeOutcomes),
         allModuleOutcomes: manualMod.outcomes,
         availableModules: summarizeModules(manualPlan),
         availablePlans,
@@ -494,7 +561,7 @@ export function resolveOutcomesForStatement(params: {
       return {
         plan: planSummary,
         module: matchedMod,
-        activeOutcomes: matchedOutcomes.slice(0, 5),
+        activeOutcomes: sortOutcomesNaturally(matchedOutcomes.slice(0, 5)),
         allModuleOutcomes: matchedMod.outcomes,
         availableModules,
         availablePlans,
@@ -533,7 +600,7 @@ export function resolveOutcomesForStatement(params: {
       return {
         plan: planSummary,
         module: foundMod,
-        activeOutcomes,
+        activeOutcomes: sortOutcomesNaturally(activeOutcomes),
         allModuleOutcomes: foundMod.outcomes,
         availableModules,
         availablePlans,

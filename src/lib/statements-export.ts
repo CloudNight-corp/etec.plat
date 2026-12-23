@@ -198,6 +198,7 @@ export interface Order130ExamExportInput {
   number: string;
   subjectCode: string;
   subjectName: string;
+  formattedSubjectLine?: string;
   course: number;
   semester: number;
   groupName: string;
@@ -275,8 +276,21 @@ export async function generateOrder130ExamXlsx(
   ws.getCell('A6').font = { name: 'Times New Roman', bold: true, size: 11 };
 
   ws.mergeCells('A7:L7');
-  ws.getCell('A7').value = `Модуль немесе пән бойынша модуль индексі/Индекс модуля, по дисциплине и (или) модулю: [${input.subjectCode}] ${input.subjectName}`;
-  ws.getCell('A7').font = { name: 'Times New Roman', size: 10 };
+  const examSubjectText = (input.formattedSubjectLine || input.subjectName || '').trim();
+  ws.getCell('A7').value = {
+    richText: [
+      {
+        text: 'Модуль немесе пән бойынша модуль индексі/Индекс модуля, по дисциплине и (или) модулю: ',
+        font: { name: 'Times New Roman', size: 10 },
+      },
+      {
+        text: examSubjectText,
+        font: { name: 'Times New Roman', bold: true, size: 10 },
+      },
+    ],
+  };
+  ws.getCell('A7').alignment = { vertical: 'middle', wrapText: true };
+  if (examSubjectText.length > 55) ws.getRow(7).height = 28;
 
   ws.mergeCells('A8:L8');
   ws.getCell('A8').value = `${input.course} курсы/курса     ${input.semester} семестр,     ${input.groupName} тобы/группы`;
@@ -456,6 +470,7 @@ export interface Order130CreditExportInput {
   academicYear: string;
   subjectCode: string;
   subjectName: string;
+  formattedSubjectLine?: string;
   course: number;
   semester: number;
   groupName: string;
@@ -535,7 +550,15 @@ export async function generateOrder130CreditXlsx(
   ws.getCell('A6').font = { name: 'Times New Roman', size: 10 };
 
   ws.mergeCells('A7:N7');
-  ws.getCell('A7').value = `Пән/ предмет: [${input.subjectCode}] ${input.subjectName}`;
+  const creditSubjectText = (input.formattedSubjectLine || input.subjectName || '').trim();
+  ws.getCell('A7').value = {
+    richText: [
+      { text: 'Пән/ предмет: ', font: { name: 'Times New Roman', size: 10 } },
+      { text: creditSubjectText, font: { name: 'Times New Roman', bold: true, size: 10 } },
+    ],
+  };
+  ws.getCell('A7').alignment = { vertical: 'middle', wrapText: true };
+  if (creditSubjectText.length > 70) ws.getRow(7).height = 28;
   ws.mergeCells('A8:N8');
   ws.getCell('A8').value = `Курс: ${input.course}`;
   ws.mergeCells('A9:N9');
@@ -551,7 +574,7 @@ export async function generateOrder130CreditXlsx(
     '(тегі, аты, әкесінің аты болған жағдайда/фамилия, имя, отчество (при его наличии))';
   ws.getCell('A13').alignment = { horizontal: 'center' };
 
-  for (let rr = 7; rr <= 12; rr++) {
+  for (let rr = 8; rr <= 12; rr++) {
     ws.getCell(`A${rr}`).font = { name: 'Times New Roman', size: 10 };
   }
   ws.getCell('A13').font = { name: 'Times New Roman', italic: true, size: 8.5 };
