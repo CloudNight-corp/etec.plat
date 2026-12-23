@@ -13,6 +13,13 @@ import {
   getRupOutcomesCatalog,
   saveStreamRoBinding,
 } from '@/lib/rup-outcomes-db';
+import {
+  createEditRequestId,
+  getActiveIndividualGrant,
+  getStatementEditRequests,
+  saveStatementEditRequests,
+  type StatementEditRequest,
+} from '@/lib/statement-edit-requests';
 
 const ALLOWED_VIEW_ROLES = [
   'TEACHER',
@@ -132,9 +139,10 @@ export async function GET(req: Request) {
         : statement.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
 
     const cleanSubjName = cleanSubjectDisplayName(statement.stream.subject.nameRu);
-    const [rupCatalog, manualBinding] = await Promise.all([
+    const [rupCatalog, manualBinding, allEditRequests] = await Promise.all([
       getRupOutcomesCatalog(),
       getBindingForStatement(statement.id, statement.streamId),
+      getStatementEditRequests(),
     ]);
     const linkedOutcomes = resolveOutcomesForStatement({
       catalog: rupCatalog,
@@ -144,6 +152,17 @@ export async function GET(req: Request) {
       subjectName: cleanSubjName,
       manualBinding,
     });
+
+    const statementEditRequests = allEditRequests.filter(
+      (r) => r.statementId === statement.id
+    );
+    const activeIndividualGrant =
+      statementEditRequests.find(
+        (r) =>
+          r.scope === 'INDIVIDUAL' &&
+          r.status === 'APPROVED' &&
+          (r.teacherId === user.id || EDITOR_ROLES.includes(user.role))
+      ) || null;
 
     return NextResponse.json({
       statement: {
@@ -157,6 +176,8 @@ export async function GET(req: Request) {
         },
       },
       linkedOutcomes,
+      activeIndividualGrant,
+      statementEditRequests,
       deadline,
       ...policy,
     });
@@ -167,13 +188,29 @@ export async function GET(req: Request) {
   const isEditor = EDITOR_ROLES.includes(user.role);
   const streamWhere = isTeacher ? { teacherId: user.id } : {};
 
-  const [statementsRaw, streamsRaw, groups, teachers] = await Promise.all([
+  // Draft Privacy Rule:
+  // - Teachers see all their own statements (DRAFT, SUBMITTED, APPROVED).
+  // - Director sees APPROVED.
+  // - Dept Head & Registrar see SUBMITTED + APPROVED from teachers, plus only their own/manual DRAFTs
+  //   (unfinished teacher drafts remain private until teacher clicks "Сдать ведомость").
+  // - Admin sees everything.
+  const statementWhere = isTeacher
+    ? { stream: { teacherId: user.id } }
+    : isDirector
+    ? { status: 'APPROVED' as StatementStatus }
+    : user.role === 'ADMIN'
+    ? {}
+    : {
+        OR: [
+          { status: { in: ['SUBMITTED', 'APPROVED'] as StatementStatus[] } },
+          { stream: { teacherId: user.id } },
+          { stream: { code: { startsWith: 'MAN-' } } },
+        ],
+      };
+
+  const [statementsRaw, streamsRaw, groups, teachers, allEditRequests] = await Promise.all([
     prisma.gradeStatement.findMany({
-      where: isTeacher
-        ? { stream: { teacherId: user.id } }
-        : isDirector
-        ? { status: 'APPROVED' }
-        : {},
+      where: statementWhere,
       include: {
         stream: {
           include: {
@@ -221,6 +258,7 @@ export async function GET(req: Request) {
           orderBy: { fullName: 'asc' },
         })
       : Promise.resolve([]),
+    getStatementEditRequests(),
   ]);
 
   const statements = statementsRaw.map((st) => ({
@@ -263,10 +301,16 @@ export async function GET(req: Request) {
     };
   });
 
+  const visibleEditRequests = isEditor
+    ? allEditRequests
+    : allEditRequests.filter((r) => r.teacherId === user.id);
+
   return NextResponse.json({
     role: user.role,
+    userId: user.id,
     canUseManualEditor: isEditor,
     statements: enrichedStatements,
+    editRequests: visibleEditRequests,
     streams: streams.map((s) => ({
       ...s,
       creditDeadline: s.pk2Deadline?.toISOString() || policy.deadlines.creditDefault,
@@ -461,26 +505,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Нет доступа к чужому потоку' }, { status: 403 });
     }
 
-    // Strict Hierarchy Check: Step 1 (CREDIT) -> Step 2 (EXAM)
+    // Flexible creation: teacher can create Credit and/or Exam statement independently
+    // (if Credit statement already exists, its scores still prefill admissionRating below).
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
-    if (parsed.type === 'EXAM' && !EDITOR_ROLES.includes(user.role)) {
-      const creditHasScores =
-        existingCredit &&
-        (existingCredit.status === 'SUBMITTED' ||
-          existingCredit.status === 'APPROVED' ||
-          existingCredit.rows.some((r) => r.finalScore !== null || r.roAvg !== null));
-
-      if (!existingCredit || !creditHasScores) {
-        return NextResponse.json(
-          {
-            error:
-              'Нарушение иерархии ведомостей: сначала необходимо создать и заполнить Зачётную ведомость (Шаг 1) по этому потоку, и только затем открывать Экзаменационную ведомость (Шаг 2).',
-            code: 'CREDIT_REQUIRED_FIRST',
-          },
-          { status: 409 }
-        );
-      }
-    }
 
     const students = stream.group.students.filter(
       (s) => stream.subgroup === 0 || s.subgroup === stream.subgroup
@@ -579,8 +606,18 @@ const patchStatementSchema = z.object({
       'UPDATE_META',
       'DELETE_STATEMENT',
       'BIND_RO_MODULE',
+      'REQUEST_EDIT',
+      'DECIDE_EDIT_REQUEST',
+      'COMPLETE_INDIVIDUAL_EDIT',
     ])
     .default('SAVE_ROWS'),
+  // For REQUEST_EDIT / DECIDE_EDIT_REQUEST
+  scope: z.enum(['FULL', 'INDIVIDUAL']).optional(),
+  studentIds: z.array(z.string()).optional(),
+  reason: z.string().trim().optional(),
+  requestId: z.string().optional(),
+  decision: z.enum(['APPROVE', 'REJECT']).optional(),
+  decisionNote: z.string().trim().optional(),
   // For BIND_RO_MODULE (TEACHER / REGISTRAR / DEPT_HEAD / ADMIN)
   planId: z.string().optional(),
   moduleId: z.string().optional(),
@@ -719,6 +756,63 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (parsed.action === 'DECIDE_EDIT_REQUEST') {
+      if (!isEditor) {
+        return NextResponse.json(
+          { error: 'Одобрять заявления на редактирование может только Зав. отделением или Офис-регистратор' },
+          { status: 403 }
+        );
+      }
+      if (!parsed.requestId || !parsed.decision) {
+        return NextResponse.json(
+          { error: 'Укажите requestId и decision (APPROVE / REJECT)' },
+          { status: 400 }
+        );
+      }
+      const list = await getStatementEditRequests();
+      const idx = list.findIndex((r) => r.id === parsed.requestId);
+      if (idx === -1) {
+        return NextResponse.json({ error: 'Заявление не найдено' }, { status: 404 });
+      }
+      const target = list[idx];
+      target.status = parsed.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+      target.decidedAt = new Date().toISOString();
+      target.decidedByName = user.fullName;
+      target.decisionNote = parsed.decisionNote || null;
+
+      if (parsed.decision === 'APPROVE' && target.scope === 'FULL') {
+        await prisma.gradeStatement.update({
+          where: { id: target.statementId },
+          data: { status: 'DRAFT' as StatementStatus },
+        });
+      }
+
+      list[idx] = target;
+      await saveStatementEditRequests(list);
+
+      await prisma.notification.create({
+        data: {
+          userId: target.teacherId,
+          type: 'STATEMENT_EDIT_DECISION',
+          title:
+            parsed.decision === 'APPROVE'
+              ? target.scope === 'INDIVIDUAL'
+                ? `Открыта индивидуальная ведомость № ${target.statementNumber}`
+                : `Ведомость № ${target.statementNumber} открыта для редактирования`
+              : `Отклонено заявление по ведомости № ${target.statementNumber}`,
+          body:
+            parsed.decision === 'APPROVE'
+              ? target.scope === 'INDIVIDUAL'
+                ? `Зав. отделением (${user.fullName}) открыл редактирование по студентам: ${target.studentNames.join(', ')}.`
+                : `Зав. отделением (${user.fullName}) вернул ведомость в черновик для редактирования.`
+              : `Причина отказа: ${parsed.decisionNote || 'не указана'}.`,
+          link: '/statements',
+        },
+      });
+
+      return NextResponse.json({ ok: true, request: target });
+    }
+
     if (!parsed.statementId) {
       return NextResponse.json({ error: 'statementId обязателен' }, { status: 400 });
     }
@@ -727,7 +821,7 @@ export async function PATCH(req: Request) {
       where: { id: parsed.statementId },
       include: {
         stream: { include: { subject: true, group: true } },
-        rows: { include: { student: true } },
+        rows: { include: { student: { include: { user: { select: { fullName: true } } } } } },
       },
     });
     if (!stmt) {
@@ -986,19 +1080,88 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (parsed.action === 'REQUEST_EDIT') {
+      const scope = parsed.scope || 'INDIVIDUAL';
+      const reason = (parsed.reason || '').trim();
+      if (reason.length < 3) {
+        return NextResponse.json(
+          { error: 'Укажите причину онлайн-заявления (минимум 3 символа)' },
+          { status: 400 }
+        );
+      }
+
+      let selectedStudentIds: string[] = [];
+      let selectedStudentNames: string[] = [];
+      if (scope === 'INDIVIDUAL') {
+        const requestedIds = parsed.studentIds || [];
+        const matchedRows = stmt.rows.filter((r) => requestedIds.includes(r.studentId));
+        if (matchedRows.length === 0) {
+          return NextResponse.json(
+            { error: 'Выберите хотя бы 1 студента для индивидуальной ведомости' },
+            { status: 400 }
+          );
+        }
+        selectedStudentIds = matchedRows.map((r) => r.studentId);
+        selectedStudentNames = matchedRows.map((r) => r.student.user.fullName);
+      }
+
+      const list = await getStatementEditRequests();
+      const newReq: StatementEditRequest = {
+        id: createEditRequestId(),
+        statementId: stmt.id,
+        statementNumber: stmt.number,
+        statementType: stmt.type as 'CREDIT' | 'EXAM',
+        groupName: stmt.stream.group.name,
+        subjectName: cleanSubjectDisplayName(stmt.stream.subject.nameRu),
+        teacherId: user.id,
+        teacherName: user.fullName,
+        scope,
+        studentIds: selectedStudentIds,
+        studentNames: selectedStudentNames,
+        reason,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      };
+      list.unshift(newReq);
+      await saveStatementEditRequests(list);
+
+      await notifyRoleGroup(
+        ['DEPT_HEAD', 'REGISTRAR', 'ADMIN'],
+        scope === 'INDIVIDUAL'
+          ? `Заявление на индивидуальную ведомость № ${stmt.number}`
+          : `Заявление на редактирование ведомости № ${stmt.number}`,
+        `${user.fullName} • Группа ${stmt.stream.group.name} (${cleanSubjectDisplayName(
+          stmt.stream.subject.nameRu
+        )})${
+          scope === 'INDIVIDUAL'
+            ? ` • Студенты: ${selectedStudentNames.join(', ')}`
+            : ' • Вся ведомость'
+        }. Причина: ${reason}`,
+        '/statements',
+        'STATEMENT_EDIT_REQUEST'
+      );
+
+      return NextResponse.json({ ok: true, request: newReq }, { status: 201 });
+    }
+
     if (parsed.action === 'DELETE_STATEMENT') {
-      if (!isEditor) {
+      const isOwnDraftTeacher =
+        (user.role === 'TEACHER' || user.role === 'CURATOR') &&
+        stmt.stream.teacherId === user.id &&
+        stmt.status === 'DRAFT';
+
+      if (!isEditor && !isOwnDraftTeacher) {
         return NextResponse.json(
-          { error: 'Удалять ведомость может только Офис-регистратор или Зав. отделением' },
+          {
+            error:
+              stmt.status === 'DRAFT'
+                ? 'Удалять чужую ведомость может только Офис-регистратор или Зав. отделением'
+                : 'Сданную или утверждённую ведомость может удалить только Зав. отделением или Офис-регистратор',
+          },
           { status: 403 }
         );
       }
-      if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
-        return NextResponse.json(
-          { error: 'Нельзя удалить утверждённую ведомость — сначала верните её в черновик' },
-          { status: 403 }
-        );
-      }
+
       await prisma.$transaction(async (tx) => {
         await tx.gradeStatement.delete({ where: { id: stmt.id } });
         if (stmt.stream.code.startsWith('MAN-')) {
@@ -1044,18 +1207,33 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: true, status: 'DRAFT' });
     }
 
-    if (stmt.status === 'APPROVED' && user.role !== 'ADMIN') {
+    const individualGrant =
+      stmt.status === 'APPROVED' && !isEditor
+        ? await getActiveIndividualGrant(stmt.id, user.id)
+        : null;
+
+    if (stmt.status === 'APPROVED' && !isEditor && !individualGrant) {
       return NextResponse.json(
-        { error: 'Утверждённая ведомость заблокирована для редактирования' },
+        {
+          error:
+            'Утверждённая ведомость заблокирована. Отправьте онлайн-заявление Зав. отделению на редактирование или индивидуальную ведомость.',
+        },
         { status: 403 }
       );
     }
+
+    const allowedIndividualIds = individualGrant
+      ? new Set(individualGrant.studentIds)
+      : null;
 
     if (parsed.rows && parsed.rows.length > 0) {
       const rowMap = new Map(stmt.rows.map((r) => [r.id, r]));
       for (const r of parsed.rows) {
         const existing = rowMap.get(r.id);
         if (!existing) continue;
+        if (allowedIndividualIds && !allowedIndividualIds.has(existing.studentId)) {
+          continue;
+        }
 
         const isDebtBlocked =
           existing.student.fundingType === 'PAID' &&
@@ -1169,6 +1347,22 @@ export async function PATCH(req: Request) {
           : {}),
       },
     });
+
+    if (parsed.action === 'COMPLETE_INDIVIDUAL_EDIT' && individualGrant) {
+      const list = await getStatementEditRequests();
+      const idx = list.findIndex((r) => r.id === individualGrant.id);
+      if (idx !== -1) {
+        list[idx] = { ...list[idx], status: 'COMPLETED' };
+        await saveStatementEditRequests(list);
+      }
+      await notifyRoleGroup(
+        ['DEPT_HEAD', 'REGISTRAR'],
+        `Заполнена индивидуальная ведомость № ${stmt.number}`,
+        `${user.fullName} обновил оценки по индивидуальной ведомости (${individualGrant.studentNames.join(', ')}) — группа ${stmt.stream.group.name}.`,
+        '/statements',
+        'STATEMENT_INDIVIDUAL_COMPLETED'
+      );
+    }
 
     return NextResponse.json({
       ok: true,

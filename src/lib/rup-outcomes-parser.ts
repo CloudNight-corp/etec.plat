@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import {
   inferSheetClassification,
   normalizeCyrillicCodes,
@@ -254,4 +255,210 @@ export async function parseRupWorkbookBuffer(params: {
   }
 
   return plans;
+}
+
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function extractXmlText(fragment: string): string {
+  const parts: string[] = [];
+  const re = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(fragment)) !== null) {
+    parts.push(decodeXmlEntities(m[1]));
+  }
+  return cleanSpaces(parts.join(''));
+}
+
+/**
+ * Parses an official ETEC Word (.docx) RUP document (e.g. 2023-2024 intake:
+ * "1. МПО 9-23-1,2,3 КПО 9-23-2.docx", "2. МОПУАТ Д 9-23-1,2.docx", "3. МТОРЭ 9-23-1,2.docx").
+ */
+export async function parseRupDocxBuffer(params: {
+  buffer: Buffer;
+  fileName: string;
+  cohort: RupCohort;
+  isDual: boolean;
+}): Promise<RupPlan[]> {
+  const zip = await JSZip.loadAsync(params.buffer);
+  const docEntry = zip.file('word/document.xml');
+  if (!docEntry) return [];
+  const xml = await docEntry.async('string');
+
+  // Extract specialty code & title from document header paragraphs
+  const allTextTop = extractXmlText(xml.slice(0, Math.min(xml.length, 45000)));
+  let parsedSpecCode = '';
+  const codeMatch = allTextTop.match(/\b((?:0|1)\d{7})\b/);
+  if (codeMatch) parsedSpecCode = codeMatch[1];
+
+  let specialtyNameRu = '';
+  const specMatch = allTextTop.match(
+    /(?:Специальность|Мамандық\/Специальность)\s*:\s*«?\s*(?:(?:0|1)\d{7}\s*[–-]?\s*)?([^»\n]{5,180})/i
+  );
+  if (specMatch) {
+    const bi = splitBilingualText(specMatch[1]);
+    specialtyNameRu = (bi.ru || bi.kk).replace(/».*$/, '').trim();
+  }
+
+  const baseName = params.fileName.replace(/\.docx$/i, '').trim();
+  const cls = inferSheetClassification(`${baseName} ${specialtyNameRu}`, parsedSpecCode);
+
+  // Parse all tables in the document and pick rows with БМ/ООМ/ЖММ/КМ/ПМ and Р.О./РО/ОН
+  const tableMatches = xml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
+  const modules: RupModule[] = [];
+  let curMod: RupModule | null = null;
+  let curOutcome: RupOutcome | null = null;
+
+  for (const tblXml of tableMatches) {
+    const rowMatches = tblXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
+    if (rowMatches.length < 10) continue;
+
+    for (const trXml of rowMatches) {
+      const cellMatches = trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+      if (cellMatches.length < 2) continue;
+
+      const c0raw = extractXmlText(cellMatches[0] || '');
+      const c1raw = extractXmlText(cellMatches[1] || '');
+      if (!c0raw && !c1raw) continue;
+
+      const c0 = normalizeCyrillicCodes(c0raw);
+      const c1 = normalizeCyrillicCodes(c1raw);
+
+      if (/^(АА|ҚА|ТО|ӨО|Міндетті|Барлығы|Итого|Факультатив)/i.test(`${c0} ${c1}`)) {
+        curMod = null;
+        curOutcome = null;
+        continue;
+      }
+
+      // Skip section banner rows like "БМ. 00 | Базовые модули:" or "КМ | Кәсіби модульдер"
+      if (/^БМ\.?\s*00$/i.test(c0) || /^(КМ|ПМ|БМ)$/i.test(c0)) {
+        continue;
+      }
+
+      // Module header: БМ 01 / БМ 1 / ООМ 1 / КМ 1 / КМ 11
+      const modMatch = c0.match(/^(ЖММ|ООМ|БМ|КМ|ПМ)\s*\.?\s*0?(\d+)\.?/i);
+      if (modMatch) {
+        const kindTag = modMatch[1].toUpperCase();
+        const num = Number(modMatch[2]);
+        if (num === 0) continue;
+        const isBasic = kindTag === 'ЖММ' || kindTag === 'ООМ' || kindTag === 'БМ';
+        const code = isBasic
+          ? kindTag === 'БМ'
+            ? `БМ ${num}`
+            : `ООМ ${num}`
+          : `КМ ${num}`;
+        const altCode = isBasic
+          ? kindTag === 'БМ'
+            ? `БМ ${num}`
+            : `ЖММ ${num}`
+          : `ПМ ${num}`;
+        const modId = `${isBasic ? 'OOM' : 'KM'}-${num}`;
+        const bi = splitBilingualText(c1raw || c0raw);
+
+        const existing = modules.find((m) => m.id === modId);
+        if (existing) {
+          curMod = existing;
+          curOutcome = null;
+          continue;
+        }
+
+        curMod = {
+          id: modId,
+          code,
+          altCode,
+          kind: isBasic ? 'BASIC' : 'PRO',
+          num,
+          titleRu: stripModulePrefix(bi.ru) || bi.ru,
+          titleKk: stripModulePrefix(bi.kk) || bi.kk,
+          outcomes: [],
+          disciplines: [],
+        };
+        modules.push(curMod);
+        curOutcome = null;
+        continue;
+      }
+
+      // Outcome row: Р.О. 7.1 / Р.О 7.1. / РО 7.1 / РО 1 / ОН 7.1
+      const roDotMatch = c0.match(/^(?:Р\.?\s*О\.?|О\.?\s*Н\.?)\s*(\d+\.\d+)\.?/i);
+      const roSimpleMatch = !roDotMatch
+        ? c0.match(/^(?:Р\.?\s*О\.?|О\.?\s*Н\.?)\s*(\d+)\.?$/i)
+        : null;
+
+      if ((roDotMatch || roSimpleMatch) && curMod) {
+        const numStr = roDotMatch
+          ? roDotMatch[1]
+          : `${curMod.num}.${roSimpleMatch![1]}`;
+        const bi = splitBilingualText(c1raw || c0raw);
+        const code = `РО ${numStr}`;
+        const codeKk = `ОН ${numStr}`;
+
+        const existingOut = curMod.outcomes.find((o) => o.code === code);
+        if (existingOut) {
+          curOutcome = existingOut;
+          continue;
+        }
+
+        const out: RupOutcome = {
+          code,
+          codeKk,
+          titleRu: stripOutcomePrefix(bi.ru) || bi.ru,
+          titleKk: stripOutcomePrefix(bi.kk) || bi.kk,
+          disciplines: [],
+        };
+        curMod.outcomes.push(out);
+        curOutcome = out;
+        continue;
+      }
+
+      // Child discipline row if c0 is empty under current module
+      if (
+        !c0 &&
+        c1raw &&
+        curMod &&
+        !/^(Өндірістік тәжірибе|Оқу тәжірибесі|Учебная практика|Производственная практика|Барлығы|Итого)/i.test(
+          c1raw
+        )
+      ) {
+        const bi = splitBilingualText(c1raw);
+        const disc = (bi.ru || bi.kk).replace(/\.$/, '').trim();
+        if (disc.length >= 3 && disc.length <= 160) {
+          if (!curMod.disciplines.includes(disc)) curMod.disciplines.push(disc);
+          if (curOutcome && !curOutcome.disciplines.includes(disc)) {
+            curOutcome.disciplines.push(disc);
+          }
+        }
+      }
+    }
+  }
+
+  if (modules.length === 0) return [];
+
+  const cleanLabel = baseName
+    .replace(/^[\d.\s+\-–]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const planId = `${params.cohort}:${params.isDual ? 'dual' : 'nondual'}:${cls.specialtyCode || 'gen'}:${cls.variantTag}`;
+
+  return [
+    {
+      id: planId,
+      cohort: params.cohort,
+      isDual: params.isDual,
+      sheetName: baseName,
+      label: `${cleanLabel || baseName} (${params.cohort}${params.isDual ? ', дуальное' : ''})`,
+      specialtyCode: cls.specialtyCode,
+      specialtyNameRu: specialtyNameRu || cleanLabel || baseName,
+      baseGrade: cls.baseGrade ?? 9,
+      durationYears: cls.durationYears ?? 4,
+      groupPrefixes: cls.groupPrefixes,
+      modules,
+    },
+  ];
 }

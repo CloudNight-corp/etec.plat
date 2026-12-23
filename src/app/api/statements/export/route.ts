@@ -27,6 +27,10 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const statementId = searchParams.get('statementId');
   const format = searchParams.get('format') || 'xlsx';
+  const studentIdsParam = (searchParams.get('studentIds') || '').trim();
+  const filterStudentIds = studentIdsParam
+    ? new Set(studentIdsParam.split(',').map((s) => s.trim()).filter(Boolean))
+    : null;
   if (!statementId) {
     return NextResponse.json({ error: 'statementId обязателен' }, { status: 400 });
   }
@@ -54,6 +58,12 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
   }
 
+  const exportRows = filterStudentIds
+    ? stmt.rows.filter((r) => filterStudentIds.has(r.studentId))
+    : stmt.rows;
+  const isIndividualExport = Boolean(filterStudentIds && exportRows.length > 0);
+  const exportNumber = isIndividualExport ? `${stmt.number} (Инд.)` : stmt.number;
+
   if (format === 'pdf') {
     const buffer = await generateStatementPdf({
       streamCode: stmt.stream.code,
@@ -65,7 +75,7 @@ export async function GET(req: Request) {
       semester: stmt.stream.semester,
       academicYear: stmt.stream.academicYear,
       generatedAt: new Date(),
-      rows: stmt.rows.map((r, i) => ({
+      rows: exportRows.map((r, i) => ({
         index: i + 1,
         fullName: r.student.user.fullName,
         iin: r.student.user.iin,
@@ -93,9 +103,9 @@ export async function GET(req: Request) {
 
   if (stmt.type === 'EXAM') {
     const buffer = await generateOrder130ExamXlsx({
-      number: stmt.number,
+      number: exportNumber,
       subjectCode: stmt.stream.subject.code,
-      subjectName: stmt.stream.subject.nameRu,
+      subjectName: cleanSubjectDisplayName(stmt.stream.subject.nameRu),
       course: stmt.stream.group.course,
       semester: stmt.stream.semester,
       groupName: stmt.stream.group.name,
@@ -108,7 +118,7 @@ export async function GET(req: Request) {
       oralStart: stmt.oralStart,
       oralEnd: stmt.oralEnd,
       totalDurationMinutes: stmt.totalDurationMinutes,
-      rows: stmt.rows.map((r, i) => ({
+      rows: exportRows.map((r, i) => ({
         index: i + 1,
         fullName: r.student.user.fullName,
         admissionRating: r.admissionRating,
@@ -146,7 +156,7 @@ export async function GET(req: Request) {
   });
 
   const buffer = await generateOrder130CreditXlsx({
-    number: stmt.number,
+    number: exportNumber,
     academicYear: stmt.stream.academicYear,
     subjectCode: stmt.stream.subject.code,
     subjectName: cleanSubjName,
@@ -165,7 +175,7 @@ export async function GET(req: Request) {
       titleRu: o.titleRu,
       titleKk: o.titleKk,
     })),
-    rows: stmt.rows.map((r, i) => ({
+    rows: exportRows.map((r, i) => ({
       index: i + 1,
       fullName: r.student.user.fullName,
       ro1: r.ro1,

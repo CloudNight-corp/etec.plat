@@ -202,6 +202,12 @@ export default function RegistrarPage() {
   const [groupId, setGroupId] = React.useState('');
   const [subgroup, setSubgroup] = React.useState(1);
   const [fundingType, setFundingType] = React.useState<'STATE_GRANT' | 'PAID'>('STATE_GRANT');
+  const [restoreCandidate, setRestoreCandidate] = React.useState<{
+    fullName: string;
+    iin: string;
+    groupName: string;
+    statusLabel: string;
+  } | null>(null);
 
   // Create group form
   const [gName, setGName] = React.useState('');
@@ -251,10 +257,11 @@ export default function RegistrarPage() {
     setFilterCategory('');
   }
 
-  async function createStudent(e: React.FormEvent) {
-    e.preventDefault();
+  async function createStudent(e?: React.FormEvent, restoreIfArchived = false) {
+    if (e) e.preventDefault();
     setError('');
     setNotice('');
+    setRestoreCandidate(null);
     const res = await fetch('/api/registrar', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -267,18 +274,27 @@ export default function RegistrarPage() {
         groupId,
         subgroup,
         fundingType,
+        restoreIfArchived,
       }),
     });
     const j = await res.json();
     if (!res.ok) {
+      if (j.canRestore && j.existingStudent) {
+        setRestoreCandidate(j.existingStudent);
+      }
       setError(j.error || 'Ошибка создания студента');
       return;
     }
-    setNotice(`Студент ${fullName} добавлен (пароль по умолчанию: Etec2026!).`);
+    setNotice(
+      j.restored
+        ? j.message || `Студент ${fullName} восстановлен из архива и зачислен.`
+        : `Студент ${fullName} добавлен (пароль по умолчанию: Etec2026!).`
+    );
     setIin('');
     setFullName('');
     setEmail('');
     setLogin('');
+    setRestoreCandidate(null);
     await load();
   }
 
@@ -1114,6 +1130,28 @@ export default function RegistrarPage() {
                     Зачислить
                   </Button>
                 </form>
+
+                {restoreCandidate && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <div>
+                      <p className="font-bold">
+                        Найден в архиве: {restoreCandidate.fullName} (ИИН {restoreCandidate.iin})
+                      </p>
+                      <p className="text-amber-800 mt-0.5">
+                        Прежняя группа: <strong>{restoreCandidate.groupName}</strong> • Статус:{' '}
+                        <strong>{restoreCandidate.statusLabel}</strong>. При восстановлении ФИО, группа, подгруппа и форма оплаты обновятся из формы выше.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void createStudent(undefined, true)}
+                      className="bg-[#EA580C] hover:bg-[#D95B16] text-white shrink-0"
+                    >
+                      Восстановить и зачислить в выбранную группу
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}

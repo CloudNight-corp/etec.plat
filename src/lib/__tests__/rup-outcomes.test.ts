@@ -173,9 +173,15 @@ describe('rup-outcomes matching', () => {
       admissionShortYear: 24,
       cohort: '2024-2025',
     });
+    expect(parseGroupMeta('МТОРЭ 9-23-1')).toEqual({
+      prefix: 'МТОРЭ',
+      baseGrade: 9,
+      admissionShortYear: 23,
+      cohort: '2023-2024',
+    });
   });
 
-  it('extracts explicit module codes and outcome numbers (incl. Latin homoglyphs)', () => {
+  it('extracts explicit module codes and outcome numbers (incl. Latin homoglyphs & dot RO)', () => {
     expect(extractExplicitModuleRef('КM 7 Алгоритмизация и программирование')).toEqual({
       kind: 'PRO',
       num: 7,
@@ -188,6 +194,7 @@ describe('rup-outcomes matching', () => {
       '2.1',
       '2.2',
     ]);
+    expect(extractExplicitOutcomeNums('Р.О 7.1. Команда жұмысын үйлестіру')).toEqual(['7.1']);
   });
 
   it('auto-resolves 25-26 MPO 11kl KM 7 with prioritized discipline outcomes and 5-column cap', () => {

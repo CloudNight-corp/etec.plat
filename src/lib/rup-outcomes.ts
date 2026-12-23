@@ -4,7 +4,7 @@
  * 2024-2025 (поступившие в 2024) and 2025-2026 (поступившие в 2025).
  */
 
-export type RupCohort = '2024-2025' | '2025-2026';
+export type RupCohort = '2023-2024' | '2024-2025' | '2025-2026';
 
 export interface RupOutcome {
   /** Canonical Russian code, e.g. "РО 7.1" */
@@ -187,7 +187,9 @@ export function parseGroupMeta(
 
   let cohort: RupCohort | null = null;
   if (admissionShortYear !== null) {
-    cohort = admissionShortYear >= 25 ? '2025-2026' : '2024-2025';
+    if (admissionShortYear >= 25) cohort = '2025-2026';
+    else if (admissionShortYear === 24) cohort = '2024-2025';
+    else cohort = '2023-2024';
   }
 
   return { prefix, baseGrade, admissionShortYear, cohort };
@@ -281,9 +283,10 @@ function scorePlanForGroup(
 ): number {
   let score = 0;
 
-  // Cohort match is strong (24-25 = 2024 intake, 25-26 = 2025 intake)
+  // Cohort match is strong (23-24 = 2023 intake, 24-25 = 2024 intake, 25-26 = 2025 intake)
   if (meta.cohort) {
-    if (plan.cohort === meta.cohort) score += 60;
+    if (plan.cohort === meta.cohort) score += 75;
+    else if (meta.cohort === '2023-2024' && plan.cohort === '2024-2025') score += 15;
     else score -= 10;
   }
 
@@ -320,7 +323,7 @@ function scorePlanForGroup(
 export function extractExplicitOutcomeNums(subjectName: string): string[] {
   const norm = normalizeCyrillicCodes(subjectName);
   const found: string[] = [];
-  const regex = /(?:ОН|РО)\s*(\d+\.\d+)/gi;
+  const regex = /(?:О\.?\s*Н\.?|Р\.?\s*О\.?)\s*(\d+\.\d+)/gi;
   let m: RegExpExecArray | null;
   while ((m = regex.exec(norm)) !== null) {
     if (!found.includes(m[1])) found.push(m[1]);

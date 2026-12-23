@@ -156,6 +156,7 @@ const actionSchema = z.discriminatedUnion('kind', [
     groupId: z.string().min(1),
     subgroup: z.number().int().min(1).max(2).default(1),
     fundingType: z.enum(['STATE_GRANT', 'PAID']).default('STATE_GRANT'),
+    restoreIfArchived: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('SET_SUBGROUP'),
@@ -187,7 +188,8 @@ export async function POST(req: Request) {
     }
 
     if (parsed.kind === 'CREATE_DEPARTMENT') {
-      const dept = await prisma.department.create({ data: parsed });
+      const { kind: _k, ...deptData } = parsed;
+      const dept = await prisma.department.create({ data: deptData });
       return NextResponse.json({ department: dept }, { status: 201 });
     }
 
@@ -211,16 +213,130 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
     }
 
+    const cleanLogin = parsed.login.trim().toLowerCase();
+    const cleanEmail = parsed.email.trim().toLowerCase();
+    const cleanName = parsed.fullName.trim();
+
+    const existingByIin = await prisma.user.findUnique({
+      where: { iin: parsed.iin },
+      include: {
+        studentProfile: {
+          include: { group: { select: { name: true } } },
+        },
+      },
+    });
+
+    if (existingByIin) {
+      const sp = existingByIin.studentProfile;
+      if (sp && sp.status !== 'ACTIVE') {
+        const statusRu =
+          sp.status === 'EXPELLED'
+            ? 'Отчислен (Архив)'
+            : sp.status === 'ACADEMIC_LEAVE'
+            ? 'Академический отпуск'
+            : 'Выпускник (Архив)';
+
+        if (parsed.restoreIfArchived) {
+          const [loginConflict, emailConflict] = await Promise.all([
+            prisma.user.findFirst({
+              where: { login: cleanLogin, id: { not: existingByIin.id } },
+              select: { id: true },
+            }),
+            prisma.user.findFirst({
+              where: { email: cleanEmail, id: { not: existingByIin.id } },
+              select: { id: true },
+            }),
+          ]);
+
+          const restored = await prisma.$transaction(async (tx) => {
+            await tx.user.update({
+              where: { id: existingByIin.id },
+              data: {
+                fullName: cleanName,
+                isActive: true,
+                preferredLocale: group.language,
+                ...(!loginConflict ? { login: cleanLogin } : {}),
+                ...(!emailConflict ? { email: cleanEmail } : {}),
+              },
+            });
+            return tx.student.update({
+              where: { id: sp.id },
+              data: {
+                groupId: group.id,
+                specialtyId: group.specialtyId,
+                course: group.course,
+                subgroup: parsed.subgroup,
+                fundingType: parsed.fundingType,
+                fundingSource: parsed.fundingType === 'PAID' ? 'PAID' : 'MB',
+                status: 'ACTIVE',
+              },
+            });
+          });
+
+          return NextResponse.json(
+            {
+              restored: true,
+              student: restored,
+              message: `Студент ${cleanName} восстановлен из архива и зачислен в группу ${group.name}.`,
+            },
+            { status: 200 }
+          );
+        }
+
+        return NextResponse.json(
+          {
+            error: `Студент с ИИН ${parsed.iin} уже есть в базе в архиве: «${existingByIin.fullName}» (группа ${sp.group.name}, статус: ${statusRu}). Вы можете восстановить его и зачислить в группу ${group.name}.`,
+            canRestore: true,
+            existingStudent: {
+              id: sp.id,
+              fullName: existingByIin.fullName,
+              iin: existingByIin.iin,
+              groupName: sp.group.name,
+              status: sp.status,
+              statusLabel: statusRu,
+            },
+          },
+          { status: 409 }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          error: sp
+            ? `Студент с ИИН ${parsed.iin} уже числится в активном контингенте: «${existingByIin.fullName}» (группа ${sp.group.name}). Измените его группу через редактирование в списке студентов или приказ.`
+            : `Пользователь с ИИН ${parsed.iin} уже зарегистрирован в системе (${existingByIin.fullName}, роль: ${existingByIin.role}).`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const [dupLogin, dupEmail] = await Promise.all([
+      prisma.user.findUnique({ where: { login: cleanLogin }, select: { fullName: true } }),
+      prisma.user.findUnique({ where: { email: cleanEmail }, select: { fullName: true } }),
+    ]);
+    if (dupLogin) {
+      return NextResponse.json(
+        { error: `Логин «${cleanLogin}» уже занят (${dupLogin.fullName}). Укажите другой логин.` },
+        { status: 409 }
+      );
+    }
+    if (dupEmail) {
+      return NextResponse.json(
+        { error: `Email «${cleanEmail}» уже занят (${dupEmail.fullName}). Укажите другой email.` },
+        { status: 409 }
+      );
+    }
+
     const passwordHash = await hashPassword('Etec2026!');
     const created = await prisma.$transaction(async (tx) => {
       const u = await tx.user.create({
         data: {
           iin: parsed.iin,
-          login: parsed.login,
-          email: parsed.email.toLowerCase(),
+          login: cleanLogin,
+          email: cleanEmail,
           passwordHash,
           role: 'STUDENT',
-          fullName: parsed.fullName,
+          fullName: cleanName,
           preferredLocale: group.language,
         },
       });
@@ -233,6 +349,7 @@ export async function POST(req: Request) {
           course: group.course,
           subgroup: parsed.subgroup,
           fundingType: parsed.fundingType,
+          fundingSource: parsed.fundingType === 'PAID' ? 'PAID' : 'MB',
           admissionYear: group.admissionYear,
           status: 'ACTIVE',
         },

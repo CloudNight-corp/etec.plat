@@ -204,6 +204,7 @@ export function RupOutcomesBrowser() {
                 >
                   <option value="2025-2026">2025–2026 (поступившие в 2025 г.)</option>
                   <option value="2024-2025">2024–2025 (поступившие в 2024 г.)</option>
+                  <option value="2023-2024">2023–2024 (поступившие в 2023 г.)</option>
                 </select>
               </div>
               <div>
@@ -221,11 +222,11 @@ export function RupOutcomesBrowser() {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Файл РУП (.xlsx)
+                  Файл РУП (.xlsx / .docx)
                 </label>
                 <Input
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.docx"
                   onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
                   className="h-9 bg-white text-xs"
                   required
@@ -248,6 +249,7 @@ export function RupOutcomesBrowser() {
               ['ALL', 'Все наборы'],
               ['2025-2026', '25–26 (пост. 2025)'],
               ['2024-2025', '24–25 (пост. 2024)'],
+              ['2023-2024', '23–24 (пост. 2023)'],
             ] as const
           ).map(([val, label]) => (
             <button

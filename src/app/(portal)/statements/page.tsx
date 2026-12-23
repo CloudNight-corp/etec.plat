@@ -2,8 +2,9 @@
 
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowUpDown,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   Lock,
+  LockOpen,
   Pencil,
   Plus,
   RefreshCw,
@@ -23,6 +25,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import * as React from 'react';
@@ -202,6 +205,28 @@ interface AccessRequestItem {
   };
 }
 
+interface StatementEditRequestItem {
+  id: string;
+  statementId: string;
+  statementNumber: string;
+  statementType: 'CREDIT' | 'EXAM';
+  groupName: string;
+  subjectName: string;
+  teacherId: string;
+  teacherName: string;
+  scope: 'FULL' | 'INDIVIDUAL';
+  studentIds: string[];
+  studentNames: string[];
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  createdAt: string;
+  decidedAt?: string | null;
+  decidedByName?: string | null;
+  decisionNote?: string | null;
+}
+
+type SortByOption = 'GROUP_ASC' | 'UPDATED_DESC' | 'SUBJECT_ASC' | 'STATUS';
+
 function tierRowClass(tier: string) {
   if (tier === 'ENHANCED') return 'bg-emerald-50/90';
   if (tier === 'LOST') return 'bg-amber-100/80';
@@ -352,10 +377,12 @@ function SummaryMatrixView({
 
 export default function StatementsPage() {
   const [role, setRole] = React.useState('');
+  const [currentUserId, setCurrentUserId] = React.useState('');
   const [loadingInit, setLoadingInit] = React.useState(true);
 
   // Staff statements state
   const [statements, setStatements] = React.useState<StatementListItem[]>([]);
+  const [editRequests, setEditRequests] = React.useState<StatementEditRequestItem[]>([]);
   const [streams, setStreams] = React.useState<StreamItem[]>([]);
   const [groups, setGroups] = React.useState<GroupOption[]>([]);
   const [teachers, setTeachers] = React.useState<TeacherOption[]>([]);
@@ -366,9 +393,10 @@ export default function StatementsPage() {
     examDefault: string | null;
   }>({ creditDefault: null, examDefault: null });
 
-  // Filters & Manual Statement Editor modals (Registrar & Dept Head)
+  // Filters, sorting & Manual Statement Editor modals
   const [filterYear, setFilterYear] = React.useState<string>('ALL');
   const [filterGroupId, setFilterGroupId] = React.useState<string>('');
+  const [sortBy, setSortBy] = React.useState<SortByOption>('GROUP_ASC');
   const [showAllGroupsModal, setShowAllGroupsModal] = React.useState(false);
   const [showManualCreator, setShowManualCreator] = React.useState(false);
   const [showAddStudentModal, setShowAddStudentModal] = React.useState(false);
@@ -390,9 +418,16 @@ export default function StatementsPage() {
   const [dlExam, setDlExam] = React.useState('');
   const [dlSaving, setDlSaving] = React.useState(false);
 
-  // Statement editor state
+  // Statement overlay modal state
   const [selectedStmt, setSelectedStmt] = React.useState<StatementDetail | null>(null);
   const [selectedOutcomes, setSelectedOutcomes] = React.useState<ResolvedStatementOutcomes | null>(null);
+  const [activeIndividualGrant, setActiveIndividualGrant] =
+    React.useState<StatementEditRequestItem | null>(null);
+  const [showAllRowsInIndividual, setShowAllRowsInIndividual] = React.useState(false);
+  const [showRequestEditForm, setShowRequestEditForm] = React.useState(false);
+  const [reqEditScope, setReqEditScope] = React.useState<'INDIVIDUAL' | 'FULL'>('INDIVIDUAL');
+  const [reqEditStudentIds, setReqEditStudentIds] = React.useState<string[]>([]);
+  const [reqEditReason, setReqEditReason] = React.useState('');
   const [selectedDeadline, setSelectedDeadline] = React.useState<string | null>(null);
   const [editRows, setEditRows] = React.useState<StatementRowItem[]>([]);
   const [editExamDate, setEditExamDate] = React.useState('');
@@ -449,6 +484,8 @@ export default function StatementsPage() {
         if (res.ok) {
           const j = await res.json();
           setStatements(j.statements || []);
+          setEditRequests(j.editRequests || []);
+          if (j.userId) setCurrentUserId(j.userId);
           setStreams(j.streams || []);
           setGroups(j.groups || []);
           setTeachers(j.teachers || []);
@@ -507,6 +544,12 @@ export default function StatementsPage() {
       const j = await res.json();
       setSelectedStmt(j.statement);
       setSelectedOutcomes(j.linkedOutcomes || null);
+      setActiveIndividualGrant(j.activeIndividualGrant || null);
+      setShowAllRowsInIndividual(false);
+      setShowRequestEditForm(false);
+      setReqEditScope('INDIVIDUAL');
+      setReqEditStudentIds([]);
+      setReqEditReason('');
       setSelectedDeadline(j.deadline || null);
       setEditRows(j.statement.rows || []);
       setEditExamDate(j.statement.examDate ? j.statement.examDate.slice(0, 10) : '');
@@ -585,9 +628,20 @@ export default function StatementsPage() {
     }
   }
 
-  async function deleteSelectedStatement() {
+  React.useEffect(() => {
     if (!selectedStmt) return;
-    if (!window.confirm(`Удалить ведомость № ${selectedStmt.number} (${selectedStmt.stream.subject.nameRu})?`)) {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !showAddStudentModal && !showAllGroupsModal && !showManualCreator) {
+        setSelectedStmt(null);
+        setShowMetaEditor(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedStmt, showAddStudentModal, showAllGroupsModal, showManualCreator]);
+
+  async function deleteStatementById(stmtId: string, label: string) {
+    if (!window.confirm(`Удалить ведомость ${label}?`)) {
       return;
     }
     setError('');
@@ -598,7 +652,7 @@ export default function StatementsPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          statementId: selectedStmt.id,
+          statementId: stmtId,
           action: 'DELETE_STATEMENT',
         }),
       });
@@ -607,9 +661,87 @@ export default function StatementsPage() {
         setError(j.error || 'Не удалось удалить ведомость');
         return;
       }
-      setSelectedStmt(null);
-      setShowMetaEditor(false);
+      if (selectedStmt?.id === stmtId) {
+        setSelectedStmt(null);
+        setShowMetaEditor(false);
+      }
       setNotice('Ведомость удалена.');
+      await loadList({ silent: true });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteSelectedStatement() {
+    if (!selectedStmt) return;
+    await deleteStatementById(
+      selectedStmt.id,
+      `№ ${selectedStmt.number} (${selectedStmt.stream.group.name} — ${selectedStmt.stream.subject.nameRu})`
+    );
+  }
+
+  async function submitEditRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStmt) return;
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      const res = await fetch('/api/statements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          statementId: selectedStmt.id,
+          action: 'REQUEST_EDIT',
+          scope: reqEditScope,
+          studentIds: reqEditScope === 'INDIVIDUAL' ? reqEditStudentIds : [],
+          reason: reqEditReason.trim(),
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Не удалось отправить заявление');
+        return;
+      }
+      setShowRequestEditForm(false);
+      setReqEditStudentIds([]);
+      setReqEditReason('');
+      setNotice(
+        reqEditScope === 'INDIVIDUAL'
+          ? 'Онлайн-заявление на индивидуальную ведомость отправлено Зав. отделению.'
+          : 'Онлайн-заявление на редактирование всей ведомости отправлено Зав. отделению.'
+      );
+      await loadList({ silent: true });
+      await openStatement(selectedStmt.id, { keepNotice: true });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function decideEditRequest(requestId: string, decision: 'APPROVE' | 'REJECT') {
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      const res = await fetch('/api/statements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'DECIDE_EDIT_REQUEST',
+          requestId,
+          decision,
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Ошибка обработки заявления');
+        return;
+      }
+      setNotice(
+        decision === 'APPROVE'
+          ? 'Доступ открыт, преподаватель получил уведомление.'
+          : 'Заявление отклонено.'
+      );
       await loadList({ silent: true });
     } finally {
       setSaving(false);
@@ -680,9 +812,10 @@ export default function StatementsPage() {
     );
   }
 
-  async function submitAction(action: 'SAVE_ROWS' | 'SUBMIT' | 'APPROVE' | 'REOPEN') {
+  async function submitAction(
+    action: 'SAVE_ROWS' | 'SUBMIT' | 'APPROVE' | 'REOPEN' | 'COMPLETE_INDIVIDUAL_EDIT'
+  ) {
     if (!selectedStmt) return;
-    const savedY = typeof window !== 'undefined' ? window.scrollY : 0;
     setError('');
     setNotice('');
     setSaving(true);
@@ -699,7 +832,9 @@ export default function StatementsPage() {
           oralStart: editOralStart || undefined,
           oralEnd: editOralEnd || undefined,
           rows:
-            action === 'SAVE_ROWS' || action === 'SUBMIT'
+            action === 'SAVE_ROWS' ||
+            action === 'SUBMIT' ||
+            action === 'COMPLETE_INDIVIDUAL_EDIT'
               ? editRows.map((r) => ({
                   id: r.id,
                   admissionRating: r.admissionRating,
@@ -726,16 +861,15 @@ export default function StatementsPage() {
         action === 'APPROVE'
           ? 'Ведомость утверждена.'
           : action === 'SUBMIT'
-          ? 'Ведомость сдана на проверку Офис-регистратору.'
+          ? 'Ведомость сдана на проверку Зав. отделению и Офис-регистратору.'
           : action === 'REOPEN'
           ? 'Ведомость возвращена в черновик.'
+          : action === 'COMPLETE_INDIVIDUAL_EDIT'
+          ? 'Индивидуальная ведомость сохранена и закрыта. Зав. отделением уведомлён.'
           : 'Данные ведомости сохранены и пересчитаны. Теперь можно скачать заполненный Excel!'
       );
       await loadList({ silent: true });
       await openStatement(selectedStmt.id, { keepNotice: true });
-      if (typeof window !== 'undefined') {
-        requestAnimationFrame(() => window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior }));
-      }
     } finally {
       setSaving(false);
     }
@@ -1005,20 +1139,56 @@ export default function StatementsPage() {
   const canApprove = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(role);
   const canSetDeadlines = ['DEPT_HEAD', 'ADMIN'].includes(role);
   const canApproveAccess = ['REGISTRAR', 'ADMIN'].includes(role);
+  const isTeacherRole = role === 'TEACHER' || role === 'CURATOR';
 
-  const selectedStreamObj = streams.find((s) => s.id === newStreamId);
-  const examBlockedForStream =
-    !canUseManualEditor &&
-    newType === 'EXAM' &&
-    selectedStreamObj &&
-    !selectedStreamObj.hasCreditStatement;
+  const individualStudentIdSet = React.useMemo(
+    () => new Set(activeIndividualGrant?.studentIds || []),
+    [activeIndividualGrant]
+  );
 
-  const canEditRows =
-    canFill &&
+  const hasIndividualEditAccess = Boolean(
     selectedStmt &&
-    (selectedStmt.status !== 'APPROVED' || role === 'ADMIN');
+      selectedStmt.status === 'APPROVED' &&
+      activeIndividualGrant &&
+      individualStudentIdSet.size > 0
+  );
+
+  const canEditRows = Boolean(
+    canFill &&
+      selectedStmt &&
+      (selectedStmt.status === 'DRAFT' ||
+        (selectedStmt.status === 'SUBMITTED' && canUseManualEditor) ||
+        role === 'ADMIN' ||
+        hasIndividualEditAccess)
+  );
+
+  const canDeleteCard = (st: StatementListItem) =>
+    canUseManualEditor || (isTeacherRole && st.status === 'DRAFT');
+
+  const canDeleteSelected = Boolean(
+    selectedStmt &&
+      (canUseManualEditor ||
+        (isTeacherRole &&
+          selectedStmt.status === 'DRAFT' &&
+          (!currentUserId || selectedStmt.stream.teacher.id === currentUserId)))
+  );
+
+  const canRequestEditSelected = Boolean(
+    isTeacherRole &&
+      selectedStmt &&
+      selectedStmt.status === 'APPROVED' &&
+      !hasIndividualEditAccess
+  );
+
+  const displayedEditRows = React.useMemo(() => {
+    if (hasIndividualEditAccess && !showAllRowsInIndividual) {
+      return editRows.filter((r) => individualStudentIdSet.has(r.student.id));
+    }
+    return editRows;
+  }, [editRows, hasIndividualEditAccess, showAllRowsInIndividual, individualStudentIdSet]);
 
   const pendingAccessCount = accessRequests.filter((r) => r.status === 'NEW').length;
+  const pendingEditRequestsCount = editRequests.filter((r) => r.status === 'PENDING').length;
 
   const allYearOptions = Array.from(
     new Set([
@@ -1030,11 +1200,31 @@ export default function StatementsPage() {
 
   const activeFilterGroup = groups.find((g) => g.id === filterGroupId) || null;
 
-  const filteredStatements = statements.filter((st) => {
-    if (filterYear !== 'ALL' && st.stream.academicYear !== filterYear) return false;
-    if (filterGroupId && st.stream.group.id !== filterGroupId) return false;
-    return true;
-  });
+  const STATUS_ORDER: Record<string, number> = { DRAFT: 0, SUBMITTED: 1, APPROVED: 2 };
+
+  const filteredStatements = statements
+    .filter((st) => {
+      if (filterYear !== 'ALL' && st.stream.academicYear !== filterYear) return false;
+      if (filterGroupId && st.stream.group.id !== filterGroupId) return false;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === 'GROUP_ASC') {
+        const gCmp = a.stream.group.name.localeCompare(b.stream.group.name, 'ru');
+        if (gCmp !== 0) return gCmp;
+        return a.stream.subject.nameRu.localeCompare(b.stream.subject.nameRu, 'ru');
+      }
+      if (sortBy === 'SUBJECT_ASC') {
+        return a.stream.subject.nameRu.localeCompare(b.stream.subject.nameRu, 'ru');
+      }
+      if (sortBy === 'STATUS') {
+        const sCmp = (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9);
+        if (sCmp !== 0) return sCmp;
+        return a.stream.group.name.localeCompare(b.stream.group.name, 'ru');
+      }
+      return 0;
+    });
 
   return (
     <div className="space-y-6">
@@ -1141,6 +1331,16 @@ export default function StatementsPage() {
           <TabsTrigger value="summary">
             3. Сводная ведомость (1 год / 3–4 года)
           </TabsTrigger>
+          {(canUseManualEditor || editRequests.length > 0) && (
+            <TabsTrigger value="edit-requests" className="gap-1.5">
+              Заявления на редактирование
+              {pendingEditRequestsCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#EA580C] px-1.5 text-[10px] font-black text-white">
+                  {pendingEditRequestsCount}
+                </span>
+              )}
+            </TabsTrigger>
+          )}
           {['REGISTRAR', 'ADMIN', 'DEPT_HEAD', 'DIRECTOR'].includes(role) && (
             <TabsTrigger value="access" className="gap-1.5">
               Запросы студентов на доступ
@@ -1225,6 +1425,22 @@ export default function StatementsPage() {
                     Сбросить группу
                   </Button>
                 )}
+
+                {/* Sort selector (including Sort by Group!) */}
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 h-9">
+                  <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortByOption)}
+                    className="bg-transparent text-xs font-bold text-[#182840] focus:outline-none"
+                    aria-label="Сортировка ведомостей"
+                  >
+                    <option value="GROUP_ASC">Сортировка: По группам (А–Я)</option>
+                    <option value="UPDATED_DESC">Сортировка: По дате (новые)</option>
+                    <option value="STATUS">Сортировка: По статусу</option>
+                    <option value="SUBJECT_ASC">Сортировка: По предмету (А–Я)</option>
+                  </select>
+                </div>
               </div>
 
               {canUseManualEditor && (
@@ -1245,7 +1461,7 @@ export default function StatementsPage() {
             <Card className="border-slate-200">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">
-                  Создать / заполнить ведомость по учебному потоку (Шаг 1: Зачётная → Шаг 2: Экзаменационная)
+                  Создать / открыть ведомость по учебному потоку
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -1262,8 +1478,7 @@ export default function StatementsPage() {
                       .filter((s) => !filterGroupId || s.group.id === filterGroupId)
                       .map((s) => (
                         <option key={s.id} value={s.id}>
-                          [{s.group.name}] {s.subject.nameRu} ({s.academicYear}, {s.semester} сем.){' '}
-                          {s.hasCreditStatement ? '✓ Зачётная есть' : '• Нужна Зачётная'}
+                          [{s.group.name}] {s.subject.nameRu} ({s.academicYear}, {s.semester} сем.)
                         </option>
                       ))}
                   </select>
@@ -1272,33 +1487,14 @@ export default function StatementsPage() {
                     onChange={(e) => setNewType(e.target.value as 'CREDIT' | 'EXAM')}
                     className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
                   >
-                    <option value="CREDIT">1. Зачётная ведомость (ОН 1–5) — сначала</option>
-                    <option value="EXAM">2. Экзаменационная ведомость — после зачётной</option>
+                    <option value="CREDIT">Зачётная ведомость (ОН / РО)</option>
+                    <option value="EXAM">Экзаменационная ведомость</option>
                   </select>
-                  <Button type="submit" disabled={Boolean(examBlockedForStream)}>
+                  <Button type="submit">
                     <Plus className="h-4 w-4 mr-1" />
                     Сформировать / Открыть
                   </Button>
                 </form>
-
-                {examBlockedForStream && (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                    <span className="flex items-center gap-2 font-medium">
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-                      По выбранному потоку ещё не заполнена <strong>Зачётная ведомость (Шаг 1)</strong>. Сначала создайте и заполните её, затем откроется Экзаменационная ведомость.
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs shrink-0"
-                      onClick={() => setNewType('CREDIT')}
-                    >
-                      Выбрать Зачётную
-                      <ArrowRight className="h-3 w-3" />
-                    </Button>
-                  </div>
-                )}
               </CardContent>
             </Card>
           )}
@@ -1343,27 +1539,45 @@ export default function StatementsPage() {
                             variant={st.type === 'CREDIT' ? 'secondary' : 'outline'}
                             className="text-[10px] font-bold"
                           >
-                            {st.type === 'CREDIT' ? 'Шаг 1 • Зачётная' : 'Шаг 2 • Экзамен'}
+                            {st.type === 'CREDIT' ? 'Зачётная' : 'Экзамен'}
                           </Badge>
                           <Badge variant="outline" className="text-[10px] font-semibold bg-slate-50">
                             {st.stream.academicYear} • {st.stream.semester} сем.
                           </Badge>
                         </div>
-                        <Badge
-                          variant={
-                            st.status === 'APPROVED'
-                              ? 'success'
+                        <div className="flex items-center gap-1">
+                          <Badge
+                            variant={
+                              st.status === 'APPROVED'
+                                ? 'success'
+                                : st.status === 'SUBMITTED'
+                                ? 'default'
+                                : 'secondary'
+                            }
+                          >
+                            {st.status === 'APPROVED'
+                              ? 'Утверждена'
                               : st.status === 'SUBMITTED'
-                              ? 'default'
-                              : 'secondary'
-                          }
-                        >
-                          {st.status === 'APPROVED'
-                            ? 'Утверждена'
-                            : st.status === 'SUBMITTED'
-                            ? 'Сдана'
-                            : 'Черновик'}
-                        </Badge>
+                              ? 'Сдана'
+                              : 'Черновик'}
+                          </Badge>
+                          {canDeleteCard(st) && (
+                            <button
+                              type="button"
+                              title="Удалить ведомость"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void deleteStatementById(
+                                  st.id,
+                                  `№ ${st.number} (${st.stream.group.name} — ${st.stream.subject.nameRu})`
+                                );
+                              }}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 transition"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="font-bold text-sm text-slate-900 line-clamp-1">
                         {st.stream.subject.nameRu}
@@ -1391,133 +1605,362 @@ export default function StatementsPage() {
             </div>
           )}
 
+          {/* OVERLAY MODAL WINDOW FOR OPENED STATEMENT (per approved design with × close button) */}
           {selectedStmt && (
-            <Card className="border-etec-200">
-              <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge variant={selectedStmt.type === 'CREDIT' ? 'secondary' : 'outline'}>
-                      {selectedStmt.type === 'CREDIT'
-                        ? 'Шаг 1 • Зачётная ведомость (ОН 1–5)'
-                        : 'Шаг 2 • Экзаменационная ведомость'}
-                    </Badge>
-                    <Badge variant="outline" className="bg-slate-50 font-bold">
-                      {selectedStmt.stream.academicYear} • {selectedStmt.stream.semester} семестр
-                    </Badge>
-                    {selectedDeadline && (
-                      <Badge
-                        variant={formatDeadlineBadge(selectedDeadline)?.variant || 'outline'}
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-2 sm:p-5"
+              onClick={() => {
+                setSelectedStmt(null);
+                setShowMetaEditor(false);
+              }}
+            >
+              <div
+                className="w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Modal Top Header */}
+                <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant={selectedStmt.type === 'CREDIT' ? 'secondary' : 'outline'}>
+                          {selectedStmt.type === 'CREDIT'
+                            ? 'Зачётная ведомость'
+                            : 'Экзаменационная ведомость'}
+                        </Badge>
+                        <Badge variant="outline" className="bg-slate-50 font-bold">
+                          {selectedStmt.stream.academicYear} • {selectedStmt.stream.semester} семестр
+                        </Badge>
+                        {selectedDeadline && (
+                          <Badge
+                            variant={formatDeadlineBadge(selectedDeadline)?.variant || 'outline'}
+                          >
+                            {formatDeadlineBadge(selectedDeadline)?.label}
+                          </Badge>
+                        )}
+                        <Badge
+                          variant={
+                            selectedStmt.status === 'APPROVED'
+                              ? 'success'
+                              : selectedStmt.status === 'SUBMITTED'
+                              ? 'default'
+                              : 'secondary'
+                          }
+                        >
+                          {selectedStmt.status === 'APPROVED'
+                            ? 'Утверждена'
+                            : selectedStmt.status === 'SUBMITTED'
+                            ? 'Сдана'
+                            : 'Черновик'}
+                        </Badge>
+                      </div>
+                      <h2 className="text-lg font-extrabold text-[#182840]">
+                        № {selectedStmt.number}, группа {selectedStmt.stream.group.name}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        {selectedStmt.stream.subject.nameRu} • преподаватель{' '}
+                        {selectedStmt.stream.teacher.fullName}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStmt(null);
+                        setShowMetaEditor(false);
+                      }}
+                      title="Закрыть окно ведомости"
+                      aria-label="Закрыть окно ведомости"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Action Buttons Row matching approved mockup */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canUseManualEditor && canEditRows && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="border-[#EA580C]/50 text-[#EA580C] hover:bg-orange-50"
+                          onClick={() => setShowAddStudentModal(true)}
+                        >
+                          <UserPlus className="h-3.5 w-3.5 mr-1" />
+                          Добавить студента
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowMetaEditor((v) => !v)}
+                        >
+                          <Pencil className="h-3.5 w-3.5 mr-1" />
+                          Реквизиты
+                        </Button>
+                      </>
+                    )}
+                    <a
+                      href={
+                        hasIndividualEditAccess && !showAllRowsInIndividual
+                          ? `/api/statements/export?statementId=${selectedStmt.id}&format=xlsx&studentIds=${encodeURIComponent(
+                              (activeIndividualGrant?.studentIds || []).join(',')
+                            )}`
+                          : `/api/statements/export?statementId=${selectedStmt.id}&format=xlsx`
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {hasIndividualEditAccess && !showAllRowsInIndividual
+                        ? 'Скачать индивидуальный Excel (№130)'
+                        : 'Скачать Excel (образец №130)'}
+                    </a>
+                    <a
+                      href={`/api/statements/export?statementId=${selectedStmt.id}&format=pdf`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      PDF
+                    </a>
+
+                    {hasIndividualEditAccess ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={saving}
+                          onClick={() => submitAction('SAVE_ROWS')}
+                        >
+                          <Save className="h-3.5 w-3.5 mr-1" />
+                          Сохранить
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700"
+                          disabled={saving}
+                          onClick={() => submitAction('COMPLETE_INDIVIDUAL_EDIT')}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                          Сохранить и закрыть индивидуальную
+                        </Button>
+                      </>
+                    ) : (
+                      canEditRows && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={saving}
+                            onClick={() => submitAction('SAVE_ROWS')}
+                          >
+                            <Save className="h-3.5 w-3.5 mr-1" />
+                            Сохранить
+                          </Button>
+                          {selectedStmt.status === 'DRAFT' && (
+                            <Button
+                              size="sm"
+                              disabled={saving}
+                              onClick={() => submitAction('SUBMIT')}
+                            >
+                              <Send className="h-3.5 w-3.5 mr-1" />
+                              Сдать ведомость
+                            </Button>
+                          )}
+                        </>
+                      )
+                    )}
+
+                    {canRequestEditSelected && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="border-[#EA580C] text-[#EA580C] hover:bg-orange-50 font-bold"
+                        onClick={() => setShowRequestEditForm((v) => !v)}
                       >
-                        {formatDeadlineBadge(selectedDeadline)?.label}
-                      </Badge>
+                        <LockOpen className="h-3.5 w-3.5 mr-1" />
+                        Редактировать (заявление Зав. отд.)
+                      </Button>
+                    )}
+
+                    {canApprove && selectedStmt.status !== 'APPROVED' && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        className="bg-emerald-600 hover:bg-emerald-700"
+                        disabled={saving}
+                        onClick={() => submitAction('APPROVE')}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                        Утвердить
+                      </Button>
+                    )}
+                    {canApprove && selectedStmt.status === 'APPROVED' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={saving}
+                        onClick={() => submitAction('REOPEN')}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                        Вернуть в черновик
+                      </Button>
+                    )}
+                    {canDeleteSelected && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                        disabled={saving}
+                        onClick={() => void deleteSelectedStatement()}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1" />
+                        Удалить ведомость
+                      </Button>
                     )}
                   </div>
-                  <CardTitle className="text-base mt-1.5">
-                    № {selectedStmt.number} — Группа {selectedStmt.stream.group.name}
-                  </CardTitle>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {selectedStmt.stream.subject.nameRu} •{' '}
-                    {selectedStmt.stream.teacher.fullName}
-                  </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {canUseManualEditor && canEditRows && (
-                    <>
+                {/* Scrollable Modal Body */}
+                <div className="flex-1 overflow-y-auto">
+                  {/* Active Individual Statement Banner (1-2 students unlocked by Dept Head) */}
+                  {hasIndividualEditAccess && activeIndividualGrant && (
+                    <div className="border-b border-emerald-200 bg-emerald-50/80 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+                      <div className="space-y-0.5">
+                        <p className="font-extrabold flex items-center gap-1.5">
+                          <LockOpen className="h-4 w-4 text-emerald-700" />
+                          Открыта индивидуальная ведомость ({activeIndividualGrant.studentNames.length} студ.)
+                        </p>
+                        <p className="text-emerald-800">
+                          Студенты: <strong>{activeIndividualGrant.studentNames.join(', ')}</strong> • Одобрено: {activeIndividualGrant.decidedByName || 'Зав. отделением'}
+                        </p>
+                      </div>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="border-etec-300 text-etec-700 hover:bg-etec-50"
-                        onClick={() => setShowAddStudentModal(true)}
+                        className="h-8 bg-white text-xs"
+                        onClick={() => setShowAllRowsInIndividual((v) => !v)}
                       >
-                        <UserPlus className="h-3.5 w-3.5 mr-1" />
-                        Добавить студента
+                        {showAllRowsInIndividual
+                          ? `Показать только индивидуальных (${activeIndividualGrant.studentNames.length})`
+                          : `Показать всю группу (${editRows.length})`}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setShowMetaEditor((v) => !v)}
-                      >
-                        <Pencil className="h-3.5 w-3.5 mr-1" />
-                        Реквизиты
-                      </Button>
-                    </>
+                    </div>
                   )}
-                  <a
-                    href={`/api/statements/export?statementId=${selectedStmt.id}&format=xlsx`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Скачать Excel (образец №130)
-                  </a>
-                  <a
-                    href={`/api/statements/export?statementId=${selectedStmt.id}&format=pdf`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    PDF
-                  </a>
-                  {canEditRows && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={saving}
-                        onClick={() => submitAction('SAVE_ROWS')}
-                      >
-                        <Save className="h-3.5 w-3.5 mr-1" />
-                        Сохранить
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={saving}
-                        onClick={() => submitAction('SUBMIT')}
-                      >
-                        <Send className="h-3.5 w-3.5 mr-1" />
-                        Сдать ведомость
-                      </Button>
-                    </>
-                  )}
-                  {canApprove && selectedStmt.status !== 'APPROVED' && (
-                    <Button
-                      size="sm"
-                      variant="default"
-                      className="bg-emerald-600 hover:bg-emerald-700"
-                      disabled={saving}
-                      onClick={() => submitAction('APPROVE')}
+
+                  {/* Teacher Online Edit Request Form for APPROVED statement */}
+                  {canRequestEditSelected && showRequestEditForm && (
+                    <form
+                      onSubmit={submitEditRequest}
+                      className="border-b border-amber-200 bg-amber-50/60 px-5 py-4 space-y-3"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
-                      Утвердить
-                    </Button>
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-extrabold text-[#182840]">
+                          Онлайн-заявление Зав. отделению на редактирование утверждённой ведомости
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReqEditScope('INDIVIDUAL')}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                            reqEditScope === 'INDIVIDUAL'
+                              ? 'border-[#EA580C] bg-[#EA580C] text-white'
+                              : 'border-slate-300 bg-white text-slate-700'
+                          }`}
+                        >
+                          Индивидуальная ведомость (1–2 студента)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReqEditScope('FULL')}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                            reqEditScope === 'FULL'
+                              ? 'border-[#182840] bg-[#182840] text-white'
+                              : 'border-slate-300 bg-white text-slate-700'
+                          }`}
+                        >
+                          Открыть всю ведомость
+                        </button>
+                      </div>
+
+                      {reqEditScope === 'INDIVIDUAL' && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-slate-600">
+                            Выберите студентов (отмечено: {reqEditStudentIds.length}):
+                          </label>
+                          <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-40 overflow-y-auto rounded-xl border border-amber-200 bg-white p-2.5">
+                            {editRows.map((row) => {
+                              const checked = reqEditStudentIds.includes(row.student.id);
+                              return (
+                                <button
+                                  key={row.student.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setReqEditStudentIds((prev) =>
+                                      prev.includes(row.student.id)
+                                        ? prev.filter((id) => id !== row.student.id)
+                                        : [...prev, row.student.id]
+                                    )
+                                  }
+                                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                                    checked
+                                      ? 'border-[#EA580C] bg-orange-50 font-bold text-[#182840]'
+                                      : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                      checked
+                                        ? 'border-[#EA580C] bg-[#EA580C] text-white'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  >
+                                    {checked && <Check className="h-3 w-3" />}
+                                  </span>
+                                  <span className="truncate">{row.student.user.fullName}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <Input
+                          value={reqEditReason}
+                          onChange={(e) => setReqEditReason(e.target.value)}
+                          placeholder="Причина заявления (например: пересдача по уважительной причине / техническая ошибка)"
+                          className="h-9 flex-1 min-w-[260px] bg-white text-xs"
+                          required
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowRequestEditForm(false)}
+                        >
+                          Отмена
+                        </Button>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={
+                            saving ||
+                            (reqEditScope === 'INDIVIDUAL' && reqEditStudentIds.length === 0)
+                          }
+                        >
+                          <Send className="h-3.5 w-3.5 mr-1" />
+                          Отправить Зав. отделению
+                        </Button>
+                      </div>
+                    </form>
                   )}
-                  {canApprove && selectedStmt.status === 'APPROVED' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => submitAction('REOPEN')}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5 mr-1" />
-                      Вернуть в черновик
-                    </Button>
-                  )}
-                  {canUseManualEditor && (selectedStmt.status !== 'APPROVED' || role === 'ADMIN') && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                      disabled={saving}
-                      onClick={() => void deleteSelectedStatement()}
-                      title="Удалить ведомость"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
-                </div>
-              </CardHeader>
 
               {/* Inline Metadata Editor (Manual Subject Name, Year -1/+1, Semester, Group, Teacher, Number) */}
               {canUseManualEditor && canEditRows && showMetaEditor && (
@@ -1728,8 +2171,8 @@ export default function StatementsPage() {
                 />
               )}
 
-              <CardContent className="p-0 overflow-x-auto">
-                {editRows.length === 0 ? (
+              <div className="p-0 overflow-x-auto">
+                {displayedEditRows.length === 0 ? (
                   <div className="py-10 text-center space-y-2.5">
                     <p className="text-sm text-slate-500">В этой ведомости пока нет студентов.</p>
                     {canUseManualEditor && canEditRows && (
@@ -1761,7 +2204,12 @@ export default function StatementsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {editRows.map((r, i) => (
+                      {displayedEditRows.map((r, i) => {
+                        const rowEditable =
+                          canEditRows &&
+                          (!hasIndividualEditAccess ||
+                            individualStudentIdSet.has(r.student.id));
+                        return (
                         <tr
                           key={r.id}
                           className={r.blockedByDebt ? 'bg-red-50/70' : ''}
@@ -1777,7 +2225,7 @@ export default function StatementsPage() {
                             )}
                           </td>
                           <td className="p-2.5 text-center font-bold">
-                            {canUseManualEditor && canEditRows ? (
+                            {canUseManualEditor && rowEditable ? (
                               <Input
                                 type="number"
                                 min={0}
@@ -1799,7 +2247,7 @@ export default function StatementsPage() {
                           <td className="p-2.5 text-center">
                             <Input
                               value={r.ticketNumber ?? ''}
-                              disabled={!canEditRows}
+                              disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'ticketNumber', e.target.value)}
                               className="h-8 w-20 mx-auto text-center text-xs"
                               placeholder="Б-01"
@@ -1811,7 +2259,7 @@ export default function StatementsPage() {
                               min={0}
                               max={100}
                               value={r.writtenScore ?? ''}
-                              disabled={!canEditRows}
+                              disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'writtenScore', e.target.value)}
                               className="h-8 w-20 mx-auto text-center text-xs"
                             />
@@ -1822,7 +2270,7 @@ export default function StatementsPage() {
                               min={0}
                               max={100}
                               value={r.oralScore ?? ''}
-                              disabled={!canEditRows}
+                              disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'oralScore', e.target.value)}
                               className="h-8 w-20 mx-auto text-center text-xs"
                             />
@@ -1848,7 +2296,8 @@ export default function StatementsPage() {
                             </td>
                           )}
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 ) : (
@@ -1902,7 +2351,12 @@ export default function StatementsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {editRows.map((r, i) => (
+                      {displayedEditRows.map((r, i) => {
+                        const rowEditable =
+                          canEditRows &&
+                          (!hasIndividualEditAccess ||
+                            individualStudentIdSet.has(r.student.id));
+                        return (
                         <tr
                           key={r.id}
                           className={r.blockedByDebt ? 'bg-red-50/70' : ''}
@@ -1932,9 +2386,8 @@ export default function StatementsPage() {
                                   min={0}
                                   max={100}
                                   value={r[field] ?? ''}
-                                  disabled={!canEditRows}
+                                  disabled={!rowEditable}
                                   onChange={(e) => updateCell(r.id, field, e.target.value)}
-                                  placeholder={lo ? lo.code.replace(/^РО\s*/, '') : ''}
                                   className={`h-8 w-14 mx-auto text-center text-xs px-1 ${
                                     isInactive ? 'opacity-50' : ''
                                   }`}
@@ -1951,7 +2404,7 @@ export default function StatementsPage() {
                               min={0}
                               max={100}
                               value={r.creditScore ?? ''}
-                              disabled={!canEditRows}
+                              disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'creditScore', e.target.value)}
                               className="h-8 w-16 mx-auto text-center text-xs px-1"
                             />
@@ -1977,14 +2430,133 @@ export default function StatementsPage() {
                             </td>
                           )}
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+                </div>
+              </div>
+            </div>
           )}
         </TabsContent>
+
+        {/* TAB 2B: ONLINE STATEMENT EDIT & INDIVIDUAL STATEMENT REQUESTS */}
+        {(canUseManualEditor || editRequests.length > 0) && (
+          <TabsContent value="edit-requests" className="space-y-4">
+            <Card className="border-slate-200 overflow-hidden">
+              <CardHeader className="border-b border-slate-100 pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <LockOpen className="h-5 w-5 text-[#EA580C]" />
+                  Онлайн-заявления на редактирование ведомостей и индивидуальные ведомости (1–2 студ.)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0">
+                {editRequests.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    Заявлений от преподавателей на редактирование утверждённых ведомостей пока нет.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {editRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              № {req.statementNumber}
+                            </Badge>
+                            <Badge
+                              variant={req.scope === 'INDIVIDUAL' ? 'default' : 'secondary'}
+                              className="text-[10px]"
+                            >
+                              {req.scope === 'INDIVIDUAL'
+                                ? `Индивидуальная ведомость (${req.studentNames.length} студ.)`
+                                : 'Вся ведомость'}
+                            </Badge>
+                            <Badge
+                              variant={
+                                req.status === 'APPROVED' || req.status === 'COMPLETED'
+                                  ? 'success'
+                                  : req.status === 'REJECTED'
+                                  ? 'destructive'
+                                  : 'warning'
+                              }
+                            >
+                              {req.status === 'PENDING'
+                                ? 'Ожидает решения'
+                                : req.status === 'APPROVED'
+                                ? 'Доступ открыт'
+                                : req.status === 'COMPLETED'
+                                ? 'Заполнено и закрыто'
+                                : 'Отклонено'}
+                            </Badge>
+                          </div>
+                          <p className="text-sm font-bold text-[#182840]">
+                            {req.groupName} — {req.subjectName}
+                          </p>
+                          <p className="text-xs text-slate-700">
+                            Преподаватель: <strong>{req.teacherName}</strong>
+                            {req.scope === 'INDIVIDUAL' && req.studentNames.length > 0 && (
+                              <>
+                                {' '}
+                                • Студенты: <strong>{req.studentNames.join(', ')}</strong>
+                              </>
+                            )}
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            Причина: {req.reason}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Подано: {new Date(req.createdAt).toLocaleString('ru-RU')}
+                            {req.decidedByName ? ` • Решение: ${req.decidedByName}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void openStatement(req.statementId)}
+                          >
+                            <Eye className="h-3.5 w-3.5 mr-1" />
+                            Открыть ведомость
+                          </Button>
+                          {canUseManualEditor && req.status === 'PENDING' && (
+                            <>
+                              <Button
+                                size="sm"
+                                className="bg-emerald-600 hover:bg-emerald-700"
+                                disabled={saving}
+                                onClick={() => void decideEditRequest(req.id, 'APPROVE')}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                                Открыть доступ
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-red-600 border-red-200 hover:bg-red-50"
+                                disabled={saving}
+                                onClick={() => void decideEditRequest(req.id, 'REJECT')}
+                              >
+                                <XCircle className="h-3.5 w-3.5 mr-1" />
+                                Отклонить
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
         {/* TAB 2: ON-DEMAND AUTOMATIC SUMMARY STATEMENT (1 YEAR / 3-4 YEARS) */}
         <TabsContent value="summary" className="space-y-4">

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import type { RupCohort, RupPlan } from '@/lib/rup-outcomes';
 import { getRupOutcomesCatalog, saveRupOutcomesCatalog } from '@/lib/rup-outcomes-db';
-import { parseRupWorkbookBuffer } from '@/lib/rup-outcomes-parser';
+import { parseRupDocxBuffer, parseRupWorkbookBuffer } from '@/lib/rup-outcomes-parser';
 
 const VIEW_ROLES = [
   'TEACHER',
@@ -71,11 +71,23 @@ export async function POST(req: Request) {
       const mode = String(fd.get('mode') || 'MERGE') === 'REPLACE' ? 'REPLACE' : 'MERGE';
 
       if (!(file instanceof File)) {
-        return NextResponse.json({ error: 'Прикрепите Excel-файл РУП (.xlsx)' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Прикрепите файл РУП (.xlsx или .docx)' },
+          { status: 400 }
+        );
       }
-      const cohort: RupCohort = cohortRaw === '2024-2025' ? '2024-2025' : '2025-2026';
+      const cohort: RupCohort =
+        cohortRaw === '2023-2024'
+          ? '2023-2024'
+          : cohortRaw === '2024-2025'
+          ? '2024-2025'
+          : '2025-2026';
       const buffer = Buffer.from(await file.arrayBuffer());
-      const parsedPlans = await parseRupWorkbookBuffer({ buffer, cohort, isDual });
+      const customLabel = String(fd.get('fileName') || file.name || 'rup');
+      const isDocx = /\.docx$/i.test(file.name) || /\.docx$/i.test(customLabel);
+      const parsedPlans = isDocx
+        ? await parseRupDocxBuffer({ buffer, fileName: customLabel, cohort, isDual })
+        : await parseRupWorkbookBuffer({ buffer, cohort, isDual });
 
       if (parsedPlans.length === 0) {
         return NextResponse.json(

@@ -251,7 +251,7 @@ export function StatementRoPanel({
                     className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-[#182840]"
                   >
                     <option value="">— Выберите РУП —</option>
-                    {['2025-2026', '2024-2025'].map((cohort) => {
+                    {['2025-2026', '2024-2025', '2023-2024'].map((cohort) => {
                       const items = catalogPlans.filter((p) => p.cohort === cohort);
                       if (items.length === 0) return null;
                       return (
@@ -260,7 +260,9 @@ export function StatementRoPanel({
                           label={
                             cohort === '2025-2026'
                               ? 'РУП 2025–2026 (поступившие в 2025 г.)'
-                              : 'РУП 2024–2025 (поступившие в 2024 г.)'
+                              : cohort === '2024-2025'
+                              ? 'РУП 2024–2025 (поступившие в 2024 г.)'
+                              : 'РУП 2023–2024 (поступившие в 2023 г.)'
                           }
                         >
                           {items.map((p) => (
