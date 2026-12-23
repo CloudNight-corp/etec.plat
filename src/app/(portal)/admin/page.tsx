@@ -145,6 +145,27 @@ export default function AdminPage() {
     await load();
   }
 
+  async function resetUserPassword(userId: string, fullName: string, loginName: string) {
+    if (
+      !window.confirm(
+        `Сбросить пароль для ${fullName} (${loginName}) на стартовый Etec2026! с обязательной сменой при входе?`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'RESET_PASSWORD', userId }),
+    });
+    if (res.ok) {
+      setNotice(
+        `Пароль для ${fullName} (${loginName}) сброшен на Etec2026!. При следующем входе система попросит задать новый пароль.`
+      );
+      await load();
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -355,13 +376,22 @@ export default function AdminPage() {
                     </Badge>
                   </td>
                   <td className="p-3 text-center">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void toggleUser(u.id, !u.isActive)}
-                    >
-                      {u.isActive ? 'Отключить' : 'Включить'}
-                    </Button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void resetUserPassword(u.id, u.fullName, u.login)}
+                      >
+                        Сбросить пароль
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void toggleUser(u.id, !u.isActive)}
+                      >
+                        {u.isActive ? 'Отключить' : 'Включить'}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}

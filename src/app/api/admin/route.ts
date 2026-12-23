@@ -77,6 +77,11 @@ const adminActionSchema = z.discriminatedUnion('kind', [
     isActive: z.boolean(),
   }),
   z.object({
+    kind: z.literal('RESET_PASSWORD'),
+    userId: z.string().min(1),
+    newPassword: z.string().min(6).default('Etec2026!'),
+  }),
+  z.object({
     kind: z.literal('CREATE_USER'),
     iin: z.string().regex(/^\d{12}$/),
     login: z.string().min(3),
@@ -122,8 +127,40 @@ export async function POST(req: Request) {
       const updated = await prisma.user.update({
         where: { id: parsed.userId },
         data: { isActive: parsed.isActive },
+        select: { id: true, login: true, fullName: true, isActive: true },
       });
       return NextResponse.json({ user: updated });
+    }
+
+    if (parsed.kind === 'RESET_PASSWORD') {
+      const target = await prisma.user.findUnique({
+        where: { id: parsed.userId },
+        select: { id: true, login: true, fullName: true, widgetConfigJson: true },
+      });
+      if (!target) {
+        return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
+      }
+      const passwordHash = await hashPassword(parsed.newPassword);
+      const prevCfg =
+        target.widgetConfigJson &&
+        typeof target.widgetConfigJson === 'object' &&
+        !Array.isArray(target.widgetConfigJson)
+          ? (target.widgetConfigJson as Record<string, unknown>)
+          : {};
+      await prisma.user.update({
+        where: { id: target.id },
+        data: {
+          passwordHash,
+          pinHash: null,
+          isActive: true,
+          widgetConfigJson: { ...prevCfg, mustChangePassword: true },
+        },
+      });
+      return NextResponse.json({
+        ok: true,
+        login: target.login,
+        fullName: target.fullName,
+      });
     }
 
     const passwordHash = await hashPassword(parsed.password);

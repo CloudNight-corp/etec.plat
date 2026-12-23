@@ -384,9 +384,9 @@ export function AppShell({
 
       {/* Main Layout: Flush White Institutional Sidebar + Cool Gray Content Canvas */}
       <div className="flex flex-1 min-h-[calc(100vh-3.75rem)]">
-        {/* Wider Left Sidebar (256px) so menu labels never truncate */}
-        <aside className="hidden lg:flex lg:flex-col w-[256px] shrink-0 border-r border-slate-200/90 bg-white">
-          <div className="sticky top-15 max-h-[calc(100vh-3.75rem)] overflow-y-auto px-3 py-4 space-y-5 flex-1">
+        {/* Wider Left Sidebar (256px) — strictly sticky to viewport while scrolling long tables */}
+        <aside className="hidden lg:block sticky top-15 self-start h-[calc(100vh-3.75rem)] w-[256px] shrink-0 border-r border-slate-200/90 bg-white overflow-y-auto">
+          <div className="px-3 py-4 space-y-5">
             {groupedNav.map((group) => (
               <div key={group.key} className="space-y-0.5">
                 <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.07em] text-slate-400">

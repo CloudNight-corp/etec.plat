@@ -170,6 +170,8 @@ export async function GET(req: Request) {
     semester: activeStream.semester,
   });
 
+  // Per ETEC policy (Dec 23): Electronic Journal cells are never time-locked for teachers;
+  // deadlines apply exclusively to Statements (Зачётная / Экзаменационная ведомость).
   const rows = students.map((st) => ({
     studentId: st.id,
     fullName: st.user.fullName,
@@ -177,7 +179,7 @@ export async function GET(req: Request) {
     subgroup: st.subgroup,
     grades: st.grades.map((g) => ({
       ...g,
-      lockStatus: getGradeLockStatus(g, activeStream, lockHours),
+      lockStatus: { locked: false, reason: null },
     })),
     summary: calculateStreamSummary(st.grades, activeStream.subject.controlForm),
   }));
@@ -371,49 +373,7 @@ export async function POST(req: Request) {
     const weekNumber =
       gradeType === 'PK1' ? 7 : gradeType === 'PK2' ? 15 : gradeType === 'EXAM' ? 16 : parsed.weekNumber;
 
-    // Check Grade-Lock BEFORE allowing direct API edit
-    const existing = await prisma.grade.findUnique({
-      where: {
-        studentId_streamId_weekNumber_gradeType: {
-          studentId: parsed.studentId,
-          streamId: stream.id,
-          weekNumber,
-          gradeType,
-        },
-      },
-    });
-
-    if (existing) {
-      const lockStatus = getGradeLockStatus(existing, stream, lockHours);
-      if (lockStatus.locked) {
-        return NextResponse.json(
-          {
-            error:
-              'Ячейка заблокирована (Grade-Lock). Прямое редактирование через API запрещено — оформите заявку в grade_unlock_requests.',
-            code: 'GRADE_LOCKED',
-            gradeId: existing.id,
-            reason: lockStatus.reason,
-          },
-          { status: 403 }
-        );
-      }
-    } else {
-      // Also prevent creating new cells inside a closed period
-      const periodLock = getGradeLockStatus(
-        { date: new Date(), weekNumber, gradeType, isLocked: false },
-        stream,
-        lockHours
-      );
-      if (periodLock.locked) {
-        return NextResponse.json(
-          {
-            error: 'Аттестационный период закрыт. Создание новой оценки заблокировано.',
-            code: 'PERIOD_CLOSED',
-          },
-          { status: 403 }
-        );
-      }
-    }
+    // Electronic Journal editing is unlocked for teachers; deadlines apply only to Statements.
 
     // Check admission rule before entering EXAM grade (unless DIFF_CREDIT/PRACTICE)
     if (

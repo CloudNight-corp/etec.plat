@@ -1141,10 +1141,7 @@ export default function StatementsPage() {
   const canApproveAccess = ['REGISTRAR', 'ADMIN'].includes(role);
   const isTeacherRole = role === 'TEACHER' || role === 'CURATOR';
 
-  const individualStudentIdSet = React.useMemo(
-    () => new Set(activeIndividualGrant?.studentIds || []),
-    [activeIndividualGrant]
-  );
+  const individualStudentIdSet = new Set(activeIndividualGrant?.studentIds || []);
 
   const hasIndividualEditAccess = Boolean(
     selectedStmt &&
@@ -1180,12 +1177,10 @@ export default function StatementsPage() {
       !hasIndividualEditAccess
   );
 
-  const displayedEditRows = React.useMemo(() => {
-    if (hasIndividualEditAccess && !showAllRowsInIndividual) {
-      return editRows.filter((r) => individualStudentIdSet.has(r.student.id));
-    }
-    return editRows;
-  }, [editRows, hasIndividualEditAccess, showAllRowsInIndividual, individualStudentIdSet]);
+  const displayedEditRows =
+    hasIndividualEditAccess && !showAllRowsInIndividual
+      ? editRows.filter((r) => individualStudentIdSet.has(r.student.id))
+      : editRows;
 
   const pendingAccessCount = accessRequests.filter((r) => r.status === 'NEW').length;
   const pendingEditRequestsCount = editRequests.filter((r) => r.status === 'PENDING').length;
