@@ -4,6 +4,11 @@ import { calculateStreamSummary } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import {
+  resolveOutcomesForStatement,
+  type ResolvedStatementOutcomes,
+} from '@/lib/rup-outcomes';
+import { getRupOutcomesCatalog } from '@/lib/rup-outcomes-db';
+import {
   evaluateStudentSummary,
   generateGroupSummaryXlsx,
   scoreToTraditionalNumeric,
@@ -35,6 +40,95 @@ function parseRequestMeta(comment: string | null): { period?: string; groupId?: 
   } catch {
     return {};
   }
+}
+
+function isKazakhText(text: string): boolean {
+  return /[әіңғүұқөһ]/i.test(text) || /\b(?:негіздері|басқару|жүйелері|қорғау|оқыту|тәжірибе|сызу|дене\s+шынықтыру|кәсіпкерлік|экономикасы|тану)\b/i.test(text);
+}
+
+function isPeSubject(text: string): boolean {
+  return /(?:физ\.?\s*культ|физическ\w*\s+(?:культ|качеств)|дене\s+шынықт|дене\s+қасиет)/i.test(text);
+}
+
+function splitBilingualHalf(raw: string, preferKk: boolean): string {
+  const cleaned = cleanSubjectDisplayName(raw)
+    .replace(/\s+[12]\s*подгр\.?/gi, '')
+    .replace(/\s+не\s+дил\.?/gi, '')
+    .trim();
+  if (!cleaned.includes('/')) return cleaned;
+  const parts = cleaned
+    .split(/\s*\/\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length < 2) return cleaned;
+
+  const kkParts = parts.filter((p) => isKazakhText(p));
+  const ruParts = parts.filter((p) => !isKazakhText(p));
+  if (preferKk && kkParts.length > 0) return kkParts[0];
+  if (!preferKk && ruParts.length > 0) return ruParts[0];
+  return preferKk ? parts[0] : parts[parts.length - 1];
+}
+
+function normalizeTextKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/^(?:(?:жмм|оом|бм|км|пм)\s*0?\d+\.?\s*[,;:\-–·]*\s*)+/i, '')
+    .replace(/^(?:(?:о\.?\s*н\.?|р\.?\s*о\.?)\s*\d+(?:\.\d+)?\.?\s*[,;:\-–·/]*\s*)+/i, '')
+    .replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ')
+    .trim();
+}
+
+function pickSubjectNameForGroupLang(params: {
+  rawNames: string[];
+  resolved: ResolvedStatementOutcomes | null;
+  preferKk: boolean;
+  isPe: boolean;
+}): string {
+  const { rawNames, resolved, preferKk, isPe } = params;
+  if (isPe) {
+    return preferKk ? 'Дене шынықтыру' : 'Физическая культура';
+  }
+
+  const candidates = rawNames.map((n) => splitBilingualHalf(n, preferKk)).filter(Boolean);
+
+  // 1. Check if any stream name in this bucket already matches the group's language
+  const directMatch = candidates.find((c) => (preferKk ? isKazakhText(c) : !isKazakhText(c)));
+  if (directMatch) return directMatch;
+
+  // 2. Use linked RUP outcome discipline names (bilingual KK + RU stored in catalog)
+  if (resolved?.activeOutcomes?.length) {
+    const rupDiscs = Array.from(
+      new Set(resolved.activeOutcomes.flatMap((o) => o.disciplines || []))
+    )
+      .map((d) => splitBilingualHalf(d, preferKk))
+      .filter(Boolean);
+    const rupDiscMatch = rupDiscs.find((d) => (preferKk ? isKazakhText(d) : !isKazakhText(d)));
+    if (rupDiscMatch) {
+      const roPrefix = resolved.activeOutcomes
+        .map((o) => (preferKk ? o.codeKk || o.code : o.code))
+        .join(', ');
+      return roPrefix ? `${roPrefix}. ${rupDiscMatch}` : rupDiscMatch;
+    }
+  }
+
+  // 3. Fallback to RUP module title in the group's language
+  if (resolved?.module) {
+    const modTitle = preferKk
+      ? resolved.module.titleKk || resolved.module.titleRu
+      : resolved.module.titleRu || resolved.module.titleKk;
+    if (modTitle) {
+      const modMatch = preferKk ? isKazakhText(modTitle) : !isKazakhText(modTitle);
+      if (modMatch) {
+        const modCode = preferKk
+          ? resolved.module.altCode || resolved.module.code
+          : resolved.module.code;
+        return `${modCode}. ${modTitle}`;
+      }
+    }
+  }
+
+  return candidates[0] || rawNames[0] || 'Дисциплина';
 }
 
 export async function GET(req: Request) {
@@ -105,7 +199,7 @@ export async function GET(req: Request) {
       ? { academicYear: requestedYear }
       : {}; // YEARS_3 / YEARS_4 / ALL include all available academic years for the group
 
-  const [group, thresholdSetting] = await Promise.all([
+  const [group, thresholdSetting, rupCatalog] = await Promise.all([
     prisma.group.findUnique({
       where: { id: groupId },
       include: {
@@ -131,11 +225,15 @@ export async function GET(req: Request) {
       },
     }),
     prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
+    getRupOutcomesCatalog(),
   ]);
 
   if (!group) {
     return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
   }
+
+  // ETEC convention: "-1" groups are Kazakh division; "-2"/"-3" are Russian division
+  const preferKk = /-1\s*$/.test(group.name.trim()) || group.language === 'kk';
 
   const debtThreshold = Number(thresholdSetting?.value || 100000);
   const years = Array.from(new Set(group.streams.map((s) => s.academicYear))).sort();
@@ -145,29 +243,131 @@ export async function GET(req: Request) {
       : years[0] || '2026-2027';
   const periodLabel = SUMMARY_PERIOD_LABELS[period];
 
-  const subjects = group.streams.map((s) => {
-    const hasExamStmt = s.statements.some((sm) => sm.type === 'EXAM');
-    const hasCreditStmt = s.statements.some((sm) => sm.type === 'CREDIT');
+  // Deduplicate streams representing the same subject (RU+KK pairs, PE subgroups 1 & 2,
+  // or separate Credit + Exam streams) into ONE canonical column per subject with a single final grade.
+  type GroupStream = (typeof group.streams)[number];
+  interface MergedSubjectBucket {
+    bucketKey: string;
+    primaryStreamId: string;
+    subjectCode: string;
+    academicYear: string;
+    semester: number;
+    hoursTotal: number;
+    isPe: boolean;
+    streams: GroupStream[];
+    rawNames: string[];
+    resolved: ResolvedStatementOutcomes | null;
+  }
+
+  const bucketMap = new Map<string, MergedSubjectBucket>();
+
+  for (const s of group.streams) {
     const cleanName = cleanSubjectDisplayName(s.subject.nameRu);
+    const isPe = isPeSubject(cleanName);
+    const resolved = rupCatalog
+      ? resolveOutcomesForStatement({
+          catalog: rupCatalog,
+          groupName: group.name,
+          specialtyCode: group.specialty?.code,
+          admissionYear: group.admissionYear,
+          subjectName: cleanName,
+        })
+      : null;
+
+    let bucketKey: string;
+    if (isPe) {
+      bucketKey = `PE:${s.academicYear}:${s.semester}`;
+    } else if (
+      resolved?.module &&
+      resolved.module.kind === 'BASIC' &&
+      (resolved.module.num === 1 || resolved.module.num === 2)
+    ) {
+      // Single-discipline basic modules (ООМ 1 / БМ 1 = PE, ООМ 2 / БМ 2 = ICT)
+      bucketKey = `MOD:${s.academicYear}:${s.semester}:${resolved.module.id}`;
+    } else if (resolved?.module && resolved.activeOutcomes.length > 0) {
+      const roKey = resolved.activeOutcomes.map((o) => o.code).join(',');
+      bucketKey = `RO:${s.academicYear}:${s.semester}:${resolved.module.id}:${roKey}`;
+    } else {
+      const langHalf = splitBilingualHalf(cleanName, preferKk);
+      bucketKey = `RAW:${s.academicYear}:${s.semester}:${normalizeTextKey(langHalf) || s.id}`;
+    }
+
+    const existing = bucketMap.get(bucketKey);
+    if (existing) {
+      existing.streams.push(s);
+      existing.rawNames.push(cleanName);
+      if (s.subject.hoursTotal > existing.hoursTotal) {
+        existing.hoursTotal = s.subject.hoursTotal;
+      }
+      if (!existing.resolved?.module && resolved?.module) {
+        existing.resolved = resolved;
+      }
+    } else {
+      bucketMap.set(bucketKey, {
+        bucketKey,
+        primaryStreamId: s.id,
+        subjectCode: s.subject.code,
+        academicYear: s.academicYear,
+        semester: s.semester,
+        hoursTotal: s.subject.hoursTotal,
+        isPe,
+        streams: [s],
+        rawNames: [cleanName],
+        resolved,
+      });
+    }
+  }
+
+  const mergedBuckets = Array.from(bucketMap.values());
+
+  const subjects = mergedBuckets.map((b) => {
+    const hasExamStmt = b.streams.some((s) =>
+      s.statements.some((sm) => sm.type === 'EXAM')
+    );
+    const hasCreditStmt = b.streams.some((s) =>
+      s.statements.some((sm) => sm.type === 'CREDIT')
+    );
+    const hasExamControl = b.streams.some((s) => s.subject.controlForm === 'EXAM');
+    const hasDiffCredit = b.streams.some((s) => s.subject.controlForm === 'DIFF_CREDIT');
+
+    const langTitle = pickSubjectNameForGroupLang({
+      rawNames: b.rawNames,
+      resolved: b.resolved,
+      preferKk,
+      isPe: b.isPe,
+    });
+
+    const controlFormLabel = hasExamStmt
+      ? preferKk
+        ? 'Емтихан'
+        : 'Экзамен'
+      : hasCreditStmt
+      ? preferKk
+        ? 'Сынақ'
+        : 'Зачёт'
+      : hasExamControl
+      ? preferKk
+        ? 'Емтихан'
+        : 'Экзамен'
+      : hasDiffCredit
+      ? preferKk
+        ? 'Диф. сынақ'
+        : 'Диф. зачёт'
+      : preferKk
+      ? 'Тәжірибе'
+      : 'Практика';
+
     return {
-      streamId: s.id,
-      subjectCode: s.subject.code,
+      streamId: b.primaryStreamId,
+      subjectCode: b.subjectCode,
       subjectName:
         period === 'SEM1' || period === 'SEM2'
-          ? cleanName
-          : `${cleanName} (${s.academicYear}, ${s.semester} сем.)`,
-      hoursTotal: s.subject.hoursTotal,
-      academicYear: s.academicYear,
-      semester: s.semester,
-      controlFormLabel: hasExamStmt
-        ? 'Экзамен'
-        : hasCreditStmt
-        ? 'Зачёт'
-        : s.subject.controlForm === 'EXAM'
-        ? 'Экзамен'
-        : s.subject.controlForm === 'DIFF_CREDIT'
-        ? 'Диф. зачёт'
-        : 'Практика',
+          ? langTitle
+          : `${langTitle} (${b.academicYear}, ${b.semester} сем.)`,
+      hoursTotal: b.hoursTotal,
+      academicYear: b.academicYear,
+      semester: b.semester,
+      controlFormLabel,
     };
   });
 
@@ -178,34 +378,55 @@ export async function GET(req: Request) {
     > = {};
     const scoresArray: Array<number | null> = [];
 
-    for (const stream of group.streams) {
-      // Strict hierarchy priority:
-      // 1) EXAM statement row (if exam was held & graded)
-      // 2) CREDIT statement row (always filled first)
+    for (const bucket of mergedBuckets) {
+      // Strict single-final-grade priority across ALL merged streams in this subject bucket:
+      // 1) EXAM statement finalScore (overall final grade when exam exists)
+      // 2) CREDIT statement finalScore
       // 3) Live Journal calculation fallback
-      const examStmt = stream.statements.find((sm) => sm.type === 'EXAM');
-      const creditStmt = stream.statements.find((sm) => sm.type === 'CREDIT');
+      let bestExam: { score: number; letter: string | null } | null = null;
+      let bestCredit: { score: number; letter: string | null } | null = null;
+      let bestJournal: { score: number; letter: string | null } | null = null;
 
-      const examRow = examStmt?.rows.find(
-        (r) => r.studentId === st.id && r.finalScore !== null
-      );
-      const creditRow = creditStmt?.rows.find(
-        (r) => r.studentId === st.id && r.finalScore !== null
-      );
-      const preferredRow = examRow ?? creditRow;
+      for (const stream of bucket.streams) {
+        const examStmt = stream.statements.find((sm) => sm.type === 'EXAM');
+        const creditStmt = stream.statements.find((sm) => sm.type === 'CREDIT');
 
-      let score: number | null = preferredRow?.finalScore ?? null;
-      let letter: string | null = preferredRow?.letter ?? null;
+        const examRow = examStmt?.rows.find(
+          (r) => r.studentId === st.id && r.finalScore !== null
+        );
+        if (examRow && examRow.finalScore !== null) {
+          if (!bestExam || examRow.finalScore > bestExam.score) {
+            bestExam = { score: examRow.finalScore, letter: examRow.letter };
+          }
+        }
 
-      if (score === null) {
-        const stGrades = stream.grades.filter((g) => g.studentId === st.id);
-        const calc = calculateStreamSummary(stGrades, stream.subject.controlForm);
-        score = calc.finalScore ?? calc.rd;
-        letter = calc.letter;
+        const creditRow = creditStmt?.rows.find(
+          (r) => r.studentId === st.id && r.finalScore !== null
+        );
+        if (creditRow && creditRow.finalScore !== null) {
+          if (!bestCredit || creditRow.finalScore > bestCredit.score) {
+            bestCredit = { score: creditRow.finalScore, letter: creditRow.letter };
+          }
+        }
+
+        if (!bestExam && !bestCredit) {
+          const stGrades = stream.grades.filter((g) => g.studentId === st.id);
+          if (stGrades.length > 0) {
+            const calc = calculateStreamSummary(stGrades, stream.subject.controlForm);
+            const jScore = calc.finalScore ?? calc.rd;
+            if (jScore !== null && (!bestJournal || jScore > bestJournal.score)) {
+              bestJournal = { score: jScore, letter: calc.letter };
+            }
+          }
+        }
       }
 
+      const chosen = bestExam ?? bestCredit ?? bestJournal;
+      const score = chosen?.score ?? null;
+      const letter = chosen?.letter ?? null;
+
       const trad5 = scoreToTraditionalNumeric(score);
-      scoresByStream[stream.id] = { score, letter, trad5 };
+      scoresByStream[bucket.primaryStreamId] = { score, letter, trad5 };
       scoresArray.push(score);
     }
 

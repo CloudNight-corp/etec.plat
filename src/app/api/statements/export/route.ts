@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { extractContingentMeta } from '@/lib/contingent-meta';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateStatementPdf } from '@/lib/reports';
@@ -30,6 +31,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const statementId = searchParams.get('statementId');
   const format = searchParams.get('format') || 'xlsx';
+  const scope = (searchParams.get('scope') || 'all').toLowerCase(); // all | regular | distance
   const studentIdsParam = (searchParams.get('studentIds') || '').trim();
   const filterStudentIds = studentIdsParam
     ? new Set(studentIdsParam.split(',').map((s) => s.trim()).filter(Boolean))
@@ -50,7 +52,11 @@ export async function GET(req: Request) {
       },
       rows: {
         include: {
-          student: { include: { user: { select: { fullName: true, iin: true } } } },
+          student: {
+            include: {
+              user: { select: { fullName: true, iin: true, widgetConfigJson: true } },
+            },
+          },
         },
         orderBy: { student: { user: { fullName: 'asc' } } },
       },
@@ -61,11 +67,34 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
   }
 
-  const exportRows = filterStudentIds
+  const isRowDistance = (row: (typeof stmt.rows)[number]) => {
+    const meta = extractContingentMeta(row.student.user.widgetConfigJson);
+    return (
+      /дистанц/i.test(row.student.studyForm || '') ||
+      Boolean(meta?.specialCategories.includes('DISTANCE_LEARNING'))
+    );
+  };
+
+  let exportRows = filterStudentIds
     ? stmt.rows.filter((r) => filterStudentIds.has(r.studentId))
     : stmt.rows;
+
+  if (!filterStudentIds) {
+    if (scope === 'regular') {
+      exportRows = exportRows.filter((r) => !isRowDistance(r));
+    } else if (scope === 'distance') {
+      exportRows = exportRows.filter((r) => isRowDistance(r));
+    }
+  }
+
   const isIndividualExport = Boolean(filterStudentIds && exportRows.length > 0);
-  const exportNumber = isIndividualExport ? `${stmt.number} (Инд.)` : stmt.number;
+  const isDistanceExport = !isIndividualExport && scope === 'distance';
+  const exportNumber = isIndividualExport
+    ? `${stmt.number} (Инд.)`
+    : isDistanceExport
+    ? `${stmt.number} (ДО)`
+    : stmt.number;
+  const filenameSuffix = isDistanceExport ? '_DO' : isIndividualExport ? '_IND' : '';
 
   const cleanSubjName = cleanSubjectDisplayName(stmt.stream.subject.nameRu);
   const [rupCatalog, manualBinding] = await Promise.all([
@@ -159,7 +188,7 @@ export async function GET(req: Request) {
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="order130_exam_${encodeURIComponent(stmt.number)}.xlsx"`,
+        'Content-Disposition': `attachment; filename="order130_exam_${encodeURIComponent(stmt.number)}${filenameSuffix}.xlsx"`,
       },
     });
   }
@@ -194,7 +223,7 @@ export async function GET(req: Request) {
       ro4: r.ro4,
       ro5: r.ro5,
       roAvg: r.roAvg,
-      creditScore: r.creditScore,
+      creditScore: r.creditScore ?? r.roAvg,
       finalScore: r.finalScore,
       letter: r.letter,
       gpa: r.gpa,
@@ -207,7 +236,7 @@ export async function GET(req: Request) {
     headers: {
       'Content-Type':
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="order130_credit_${encodeURIComponent(stmt.number)}.xlsx"`,
+      'Content-Disposition': `attachment; filename="order130_credit_${encodeURIComponent(stmt.number)}${filenameSuffix}.xlsx"`,
     },
   });
 }

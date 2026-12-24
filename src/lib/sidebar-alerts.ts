@@ -1,4 +1,5 @@
 import { UserRole } from '@prisma/client';
+import { getAcademicDebtsReport } from './academic-debts';
 import { getCollegeMetrics } from './metrics';
 import { type NavVisibilityContext } from './navigation';
 import { prisma } from './prisma';
@@ -195,8 +196,11 @@ export async function getSidebarAlertsForUser(
     }
   }
 
-  // 7. Unified College Metrics for Director / Registrar / Dept Head / Teacher
-  if (['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'TEACHER', 'ADMIN'].includes(user.role)) {
+  // 7. Unified College Metrics (role-scoped for academic debts!)
+  // - DIRECTOR / REGISTRAR / DEPT_HEAD / ADMIN see college-wide academic debt count.
+  // - TEACHER / CURATOR / DISPATCHER see ONLY students with debts in their curated groups or taught streams
+  //   (exact same scoping as /api/academic-debts so the sidebar badge never contradicts the page).
+  if (['DIRECTOR', 'REGISTRAR', 'DEPT_HEAD', 'ADMIN'].includes(user.role)) {
     const metrics = await getCollegeMetrics(prisma);
 
     if (
@@ -214,6 +218,32 @@ export async function getSidebarAlertsForUser(
       alerts['/academic-debts'] = {
         label: `Студентов с академ. задолженностями: ${metrics.academicDebtsUniqueStudents}`,
         badgeText: String(metrics.academicDebtsUniqueStudents),
+        urgent: true,
+      };
+    }
+  } else if (['TEACHER', 'CURATOR', 'DISPATCHER'].includes(user.role)) {
+    const [curGroups, taughtStreams, report] = await Promise.all([
+      prisma.group.findMany({
+        where: { curatorId: user.id },
+        select: { id: true },
+      }),
+      prisma.stream.findMany({
+        where: { teacherId: user.id },
+        select: { id: true },
+      }),
+      getAcademicDebtsReport(),
+    ]);
+    const curatedIds = new Set(curGroups.map((g) => g.id));
+    const taughtStreamIds = new Set(taughtStreams.map((s) => s.id));
+    const scopedStudentIds = new Set(
+      report.items
+        .filter((it) => curatedIds.has(it.groupId) || taughtStreamIds.has(it.streamId))
+        .map((it) => it.studentId)
+    );
+    if (scopedStudentIds.size > 0) {
+      alerts['/academic-debts'] = {
+        label: `Студентов с академ. задолженностями (мои группы/предметы): ${scopedStudentIds.size}`,
+        badgeText: String(scopedStudentIds.size),
         urgent: true,
       };
     }

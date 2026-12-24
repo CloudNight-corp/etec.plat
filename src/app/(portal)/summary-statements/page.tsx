@@ -76,7 +76,7 @@ function getStudentRowStyle(st: SummaryMatrixData['students'][number]): {
   const has2 = scores.some((n) => n <= 2) || st.evaluation.tier === 'FAILED' || st.evaluation.debtAlert;
   if (has2) {
     return {
-      rowClass: 'bg-red-50/75 hover:bg-red-50',
+      rowClass: 'bg-red-50 hover:brightness-[0.97]',
       badgeLabel: 'Долг / «2»',
       badgeClass: 'bg-red-100 text-red-700 border-red-200',
     };
@@ -84,14 +84,14 @@ function getStudentRowStyle(st: SummaryMatrixData['students'][number]): {
   const has3 = scores.some((n) => n === 3) || st.evaluation.count3 > 0;
   if (has3) {
     return {
-      rowClass: 'bg-amber-50/75 hover:bg-amber-50',
+      rowClass: 'bg-amber-50 hover:brightness-[0.97]',
       badgeLabel: 'Без стипендии',
       badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
     };
   }
   if (scores.length > 0 && scores.every((n) => n === 5)) {
     return {
-      rowClass: 'bg-emerald-50/80 hover:bg-emerald-50',
+      rowClass: 'bg-emerald-50 hover:brightness-[0.97]',
       badgeLabel: 'Повыш. стипендия',
       badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
     };
@@ -241,17 +241,17 @@ export default function SummaryStatementsPage() {
               <Badge variant="outline">Дисциплин: {summary.subjects.length}</Badge>
             </div>
           </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
-            <table className="w-full text-xs border-collapse min-w-[760px]">
+          <CardContent className="p-0 max-h-[70vh] overflow-auto relative">
+            <table className="w-full text-xs border-separate border-spacing-0 min-w-[760px]">
               <thead>
-                <tr className="border-b bg-slate-50 text-[11px] text-slate-600">
-                  <th className="p-2.5 text-left sticky left-0 bg-slate-50 z-10 min-w-[210px] border-r">
+                <tr className="text-[11px] text-slate-600">
+                  <th className="p-2.5 text-left sticky top-0 left-0 bg-slate-100 z-30 min-w-[210px] border-b border-r border-slate-300 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.1)]">
                     ФИО обучающегося
                   </th>
                   {summary.subjects.map((sub) => (
                     <th
                       key={sub.streamId}
-                      className="p-2 text-center border-r max-w-[140px] font-semibold"
+                      className="p-2 text-center sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 min-w-[110px] max-w-[160px] font-semibold"
                       title={cleanSubjectDisplayName(sub.subjectName)}
                     >
                       <span className="line-clamp-2 leading-tight">
@@ -259,11 +259,11 @@ export default function SummaryStatementsPage() {
                       </span>
                     </th>
                   ))}
-                  <th className="p-2.5 text-center border-r whitespace-nowrap">Средний</th>
-                  <th className="p-2.5 text-left whitespace-nowrap">Статус стипендии</th>
+                  <th className="p-2.5 text-center sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 whitespace-nowrap">Средний</th>
+                  <th className="p-2.5 text-left sticky top-0 z-20 bg-slate-50 border-b border-slate-200 whitespace-nowrap">Статус стипендии</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200/70">
+              <tbody>
                 {summary.students.length === 0 ? (
                   <tr>
                     <td
@@ -276,9 +276,10 @@ export default function SummaryStatementsPage() {
                 ) : (
                   summary.students.map((st) => {
                     const style = getStudentRowStyle(st);
+                    const stickyBg = style.rowClass.split(' ')[0] || 'bg-white';
                     return (
                       <tr key={st.studentId} className={style.rowClass}>
-                        <td className="p-2.5 font-semibold text-[#182840] border-r sticky left-0 bg-inherit z-10">
+                        <td className={`p-2.5 font-semibold text-[#182840] border-b border-r border-slate-300 sticky left-0 ${stickyBg} z-10 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]`}>
                           {st.index}. {st.fullName}
                         </td>
                         {summary.subjects.map((sub) => {
@@ -286,7 +287,8 @@ export default function SummaryStatementsPage() {
                           return (
                             <td
                               key={sub.streamId}
-                              className="p-2 text-center border-r tabular-nums font-semibold"
+                              title={`${st.fullName} — ${cleanSubjectDisplayName(sub.subjectName)}`}
+                              className="p-2 text-center border-b border-r border-slate-200/70 tabular-nums font-semibold"
                             >
                               {cell?.score !== null && cell?.score !== undefined ? (
                                 <span>
@@ -303,12 +305,12 @@ export default function SummaryStatementsPage() {
                             </td>
                           );
                         })}
-                        <td className="p-2.5 text-center font-bold border-r tabular-nums">
+                        <td className="p-2.5 text-center font-bold border-b border-r border-slate-200/70 tabular-nums">
                           {st.evaluation.avgScore !== null
                             ? st.evaluation.avgScore.toFixed(1)
                             : '—'}
                         </td>
-                        <td className="p-2.5 whitespace-nowrap">
+                        <td className="p-2.5 border-b border-slate-200/70 whitespace-nowrap">
                           <span
                             className={`inline-flex rounded border px-2 py-0.5 text-[10px] font-bold ${style.badgeClass}`}
                           >

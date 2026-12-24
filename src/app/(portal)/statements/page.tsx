@@ -45,6 +45,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { round2, scoreToGradeMeta } from '@/lib/grading';
 import {
   buildStatementSubjectHeader,
   type ResolvedStatementOutcomes,
@@ -116,6 +117,8 @@ interface StatementRowItem {
     id: string;
     fundingType: string;
     tuitionDebt: number;
+    studyForm?: string;
+    isDistance?: boolean;
     user: { fullName: string; iin: string };
   };
 }
@@ -232,10 +235,10 @@ interface StatementEditRequestItem {
 type SortByOption = 'GROUP_ASC' | 'UPDATED_DESC' | 'SUBJECT_ASC' | 'STATUS';
 
 function tierRowClass(tier: string) {
-  if (tier === 'ENHANCED') return 'bg-emerald-50/90';
-  if (tier === 'LOST') return 'bg-amber-100/80';
-  if (tier === 'PAID_DEBT') return 'bg-red-50/90';
-  if (tier === 'PAID_OK') return 'bg-slate-50/50';
+  if (tier === 'ENHANCED') return 'bg-emerald-50';
+  if (tier === 'LOST') return 'bg-amber-100';
+  if (tier === 'PAID_DEBT') return 'bg-red-50';
+  if (tier === 'PAID_OK') return 'bg-slate-50';
   return 'bg-white';
 }
 
@@ -317,38 +320,58 @@ function SummaryMatrixView({
       </div>
 
       <Card className="border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 border-b text-slate-700">
+        <div className="max-h-[70vh] overflow-auto relative">
+          <table className="w-full text-xs border-separate border-spacing-0">
+            <thead className="text-slate-700">
               <tr>
-                <th className="p-2.5 text-left">№</th>
-                <th className="p-2.5 text-left min-w-[180px]">Білім алушының Т.А.Ә.</th>
+                <th className="sticky top-0 left-0 z-30 bg-slate-100 border-b border-r border-slate-200 p-2.5 text-left w-[44px] min-w-[44px]">
+                  №
+                </th>
+                <th className="sticky top-0 left-[44px] z-30 bg-slate-100 border-b border-r border-slate-300 p-2.5 text-left min-w-[200px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)]">
+                  Білім алушының Т.А.Ә.
+                </th>
                 {summary.subjects.map((sub) => (
-                  <th key={sub.streamId} className="p-2 text-center min-w-[95px]">
-                    <p className="font-bold line-clamp-2">{sub.subjectName}</p>
-                    <p className="text-[10px] text-slate-400 font-normal">
+                  <th
+                    key={sub.streamId}
+                    title={`${sub.subjectName} (${sub.hoursTotal}ч • ${sub.controlFormLabel})`}
+                    className="sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 p-2 text-center min-w-[110px] max-w-[165px]"
+                  >
+                    <p className="font-bold line-clamp-2 leading-snug">{sub.subjectName}</p>
+                    <p className="text-[10px] text-slate-400 font-normal mt-0.5">
                       {sub.hoursTotal}ч • {sub.controlFormLabel}
                     </p>
                   </th>
                 ))}
-                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;5&quot;</th>
-                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;4&quot;</th>
-                <th className="p-2 text-center bg-[#FBE3D6]/70">&quot;3&quot;</th>
-                <th className="p-2 text-center bg-[#DCEAF7]/80">% Үлгер.</th>
-                <th className="p-2 text-center bg-[#DCEAF7]/80">% Сапа</th>
-                <th className="p-2 text-center bg-[#DCEAF7]/80">Ср. балл</th>
-                <th className="p-2.5 text-left min-w-[180px]">Стипендия / Оплата</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;5&quot;</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;4&quot;</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;3&quot;</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#DCEAF7]">% Үлгер.</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#DCEAF7]">% Сапа</th>
+                <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#DCEAF7]">Ср. балл</th>
+                <th className="sticky top-0 z-20 border-b border-slate-200 p-2.5 text-left min-w-[180px] bg-slate-50">
+                  Стипендия / Оплата
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y">
-              {summary.students.map((st) => (
-                <tr key={st.studentId} className={tierRowClass(st.evaluation.tier)}>
-                  <td className="p-2.5">{st.index}</td>
-                  <td className="p-2.5 font-bold text-slate-900">{st.fullName}</td>
+            <tbody>
+              {summary.students.map((st) => {
+                const rowBg = tierRowClass(st.evaluation.tier);
+                return (
+                <tr key={st.studentId} className={`group ${rowBg} hover:brightness-[0.97]`}>
+                  <td className={`sticky left-0 z-10 ${rowBg} border-b border-r border-slate-200 p-2.5 w-[44px] min-w-[44px] font-semibold text-slate-500`}>
+                    {st.index}
+                  </td>
+                  <td className={`sticky left-[44px] z-10 ${rowBg} border-b border-r border-slate-300 p-2.5 font-bold text-slate-900 min-w-[200px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]`}>
+                    {st.fullName}
+                  </td>
                   {summary.subjects.map((sub) => {
                     const sc = st.scoresByStream[sub.streamId];
                     return (
-                      <td key={sub.streamId} className="p-2 text-center font-semibold">
+                      <td
+                        key={sub.streamId}
+                        title={`${st.fullName} — ${sub.subjectName}`}
+                        className="border-b border-r border-slate-200/70 p-2 text-center font-semibold"
+                      >
                         {sc && sc.score !== null ? (
                           <span>
                             {Math.round(sc.score)}{' '}
@@ -360,17 +383,18 @@ function SummaryMatrixView({
                       </td>
                     );
                   })}
-                  <td className="p-2 text-center font-bold">{st.evaluation.count5}</td>
-                  <td className="p-2 text-center font-bold">{st.evaluation.count4}</td>
-                  <td className="p-2 text-center font-bold">{st.evaluation.count3}</td>
-                  <td className="p-2 text-center">{st.evaluation.passPercent}%</td>
-                  <td className="p-2 text-center">{st.evaluation.qualityPercent}%</td>
-                  <td className="p-2 text-center font-bold">
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center font-bold">{st.evaluation.count5}</td>
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center font-bold">{st.evaluation.count4}</td>
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center font-bold">{st.evaluation.count3}</td>
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center">{st.evaluation.passPercent}%</td>
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center">{st.evaluation.qualityPercent}%</td>
+                  <td className="border-b border-r border-slate-200/70 p-2 text-center font-bold">
                     {st.evaluation.avgScore ?? '—'}
                   </td>
-                  <td className="p-2.5 font-bold text-xs">{st.evaluation.labelRu}</td>
+                  <td className="border-b border-slate-200/70 p-2.5 font-bold text-xs">{st.evaluation.labelRu}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -810,8 +834,52 @@ export default function StatementsPage() {
       prev.map((r) => {
         if (r.id !== rowId) return r;
         if (field === 'ticketNumber') return { ...r, ticketNumber: raw };
-        const num = raw.trim() === '' ? null : Math.max(0, Math.min(100, Number(raw)));
-        return { ...r, [field]: Number.isNaN(num as number) ? null : num };
+        const parsedVal = raw.trim() === '' ? null : Math.max(0, Math.min(100, Number(raw)));
+        const num = parsedVal !== null && Number.isNaN(parsedVal) ? null : parsedVal;
+        const next: StatementRowItem = { ...r, [field]: num };
+
+        // Live auto-calculation for CREDIT statements:
+        // Automatically populate "Зачёт" (creditScore) from average of filled РО/ОН grades
+        // unless the teacher explicitly typed a different custom creditScore.
+        if (selectedStmt?.type === 'CREDIT') {
+          const isRoField =
+            field === 'ro1' ||
+            field === 'ro2' ||
+            field === 'ro3' ||
+            field === 'ro4' ||
+            field === 'ro5';
+          const ros = [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5].filter(
+            (v): v is number => v !== null && v !== undefined
+          );
+          const nextRoAvg =
+            ros.length > 0 ? round2(ros.reduce((a, b) => a + b, 0) / ros.length) : null;
+          next.roAvg = nextRoAvg;
+
+          if (isRoField) {
+            const wasAuto =
+              r.creditScore === null ||
+              (r.roAvg !== null && Math.abs(r.creditScore - r.roAvg) < 0.01);
+            if (wasAuto) {
+              next.creditScore = nextRoAvg;
+            }
+          }
+
+          let nextFinal: number | null = null;
+          if (next.creditScore !== null && nextRoAvg !== null) {
+            nextFinal = round2(nextRoAvg * 0.6 + next.creditScore * 0.4);
+          } else if (next.creditScore !== null) {
+            nextFinal = round2(next.creditScore);
+          } else if (nextRoAvg !== null) {
+            nextFinal = nextRoAvg;
+          }
+          const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
+          next.finalScore = nextFinal;
+          next.letter = meta?.letter ?? null;
+          next.gpa = meta?.gpa ?? null;
+          next.traditional = meta?.traditionalRu ?? null;
+        }
+
+        return next;
       })
     );
   }
@@ -1185,6 +1253,54 @@ export default function StatementsPage() {
     hasIndividualEditAccess && !showAllRowsInIndividual
       ? editRows.filter((r) => individualStudentIdSet.has(r.student.id))
       : editRows;
+
+  // Separate Distance Learning (ДО) students to bottom of statement UI + dual Excel export
+  const regularEditRows = displayedEditRows.filter(
+    (r) => !r.student.isDistance && !/дистанц/i.test(r.student.studyForm || '')
+  );
+  const distanceEditRows = displayedEditRows.filter(
+    (r) => Boolean(r.student.isDistance) || /дистанц/i.test(r.student.studyForm || '')
+  );
+  const hasDistanceSplit =
+    !(hasIndividualEditAccess && !showAllRowsInIndividual) &&
+    distanceEditRows.length > 0 &&
+    regularEditRows.length > 0;
+
+  function triggerBrowserDownload(url: string) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1500);
+  }
+
+  function handleExcelDownload(statementId: string) {
+    if (hasIndividualEditAccess && !showAllRowsInIndividual) {
+      triggerBrowserDownload(
+        `/api/statements/export?statementId=${statementId}&format=xlsx&studentIds=${encodeURIComponent(
+          (activeIndividualGrant?.studentIds || []).join(',')
+        )}`
+      );
+      return;
+    }
+    if (hasDistanceSplit) {
+      // Download main statement (очная) AND separate distance-learning statement (ДО) automatically
+      triggerBrowserDownload(
+        `/api/statements/export?statementId=${statementId}&format=xlsx&scope=regular`
+      );
+      setTimeout(() => {
+        triggerBrowserDownload(
+          `/api/statements/export?statementId=${statementId}&format=xlsx&scope=distance`
+        );
+      }, 400);
+      setNotice(
+        `Скачиваются 2 ведомости: основная (${regularEditRows.length} очн.) и отдельная для ДО (${distanceEditRows.length} студ.).`
+      );
+      return;
+    }
+    triggerBrowserDownload(`/api/statements/export?statementId=${statementId}&format=xlsx`);
+  }
 
   const pendingAccessCount = accessRequests.filter((r) => r.status === 'NEW').length;
   const pendingEditRequestsCount = editRequests.filter((r) => r.status === 'PENDING').length;
@@ -1721,21 +1837,28 @@ export default function StatementsPage() {
                         </Button>
                       </>
                     )}
-                    <a
-                      href={
-                        hasIndividualEditAccess && !showAllRowsInIndividual
-                          ? `/api/statements/export?statementId=${selectedStmt.id}&format=xlsx&studentIds=${encodeURIComponent(
-                              (activeIndividualGrant?.studentIds || []).join(',')
-                            )}`
-                          : `/api/statements/export?statementId=${selectedStmt.id}&format=xlsx`
-                      }
+                    <button
+                      type="button"
+                      onClick={() => handleExcelDownload(selectedStmt.id)}
                       className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
                     >
                       <Download className="h-3.5 w-3.5" />
                       {hasIndividualEditAccess && !showAllRowsInIndividual
                         ? 'Скачать индивидуальный Excel (№130)'
+                        : hasDistanceSplit
+                        ? `Скачать Excel (2 файла: очн. + ДО)`
                         : 'Скачать Excel (образец №130)'}
-                    </a>
+                    </button>
+                    {hasDistanceSplit && (
+                      <a
+                        href={`/api/statements/export?statementId=${selectedStmt.id}&format=xlsx&scope=distance`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 transition"
+                        title="Скачать отдельную ведомость только для студентов дистанционного обучения"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Только ДО ({distanceEditRows.length})
+                      </a>
+                    )}
                     <a
                       href={`/api/statements/export?statementId=${selectedStmt.id}&format=pdf`}
                       className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
@@ -2223,7 +2346,32 @@ export default function StatementsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {displayedEditRows.map((r, i) => {
+                      {(hasDistanceSplit
+                        ? [
+                            ...regularEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: false })),
+                            { kind: 'DIVIDER' as const },
+                            ...distanceEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: true })),
+                          ]
+                        : displayedEditRows.map((row, idx) => ({
+                            kind: 'ROW' as const,
+                            row,
+                            num: idx + 1,
+                            isDist: Boolean(row.student.isDistance) || /дистанц/i.test(row.student.studyForm || ''),
+                          }))
+                      ).map((entry, idx) => {
+                        if (entry.kind === 'DIVIDER') {
+                          return (
+                            <tr key={`dist-divider-exam-${idx}`} className="bg-blue-50 border-y-2 border-blue-200">
+                              <td
+                                colSpan={canUseManualEditor && canEditRows ? 9 : 8}
+                                className="px-3 py-2 text-[11px] font-extrabold text-blue-900"
+                              >
+                                Дистанционное обучение (ДО — {distanceEditRows.length} студ.) • при скачивании выгружается отдельным Excel-файлом
+                              </td>
+                            </tr>
+                          );
+                        }
+                        const r = entry.row;
                         const rowEditable =
                           canEditRows &&
                           (!hasIndividualEditAccess ||
@@ -2231,11 +2379,24 @@ export default function StatementsPage() {
                         return (
                         <tr
                           key={r.id}
-                          className={r.blockedByDebt ? 'bg-red-50/70' : ''}
+                          className={
+                            r.blockedByDebt
+                              ? 'bg-red-50/70'
+                              : entry.isDist
+                              ? 'bg-blue-50/35'
+                              : ''
+                          }
                         >
-                          <td className="p-2.5">{i + 1}</td>
+                          <td className="p-2.5">{entry.num}</td>
                           <td className="p-2.5">
-                            <p className="font-bold text-slate-900">{r.student.user.fullName}</p>
+                            <p className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span>{r.student.user.fullName}</span>
+                              {entry.isDist && (
+                                <span className="inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                  ДО
+                                </span>
+                              )}
+                            </p>
                             {r.blockedByDebt && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-700">
                                 <AlertTriangle className="h-3 w-3" />
@@ -2370,7 +2531,32 @@ export default function StatementsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {displayedEditRows.map((r, i) => {
+                      {(hasDistanceSplit
+                        ? [
+                            ...regularEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: false })),
+                            { kind: 'DIVIDER' as const },
+                            ...distanceEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: true })),
+                          ]
+                        : displayedEditRows.map((row, idx) => ({
+                            kind: 'ROW' as const,
+                            row,
+                            num: idx + 1,
+                            isDist: Boolean(row.student.isDistance) || /дистанц/i.test(row.student.studyForm || ''),
+                          }))
+                      ).map((entry, idx) => {
+                        if (entry.kind === 'DIVIDER') {
+                          return (
+                            <tr key={`dist-divider-credit-${idx}`} className="bg-blue-50 border-y-2 border-blue-200">
+                              <td
+                                colSpan={canUseManualEditor && canEditRows ? 12 : 11}
+                                className="px-3 py-2 text-[11px] font-extrabold text-blue-900"
+                              >
+                                Дистанционное обучение (ДО — {distanceEditRows.length} студ.) • при скачивании выгружается отдельным Excel-файлом
+                              </td>
+                            </tr>
+                          );
+                        }
+                        const r = entry.row;
                         const rowEditable =
                           canEditRows &&
                           (!hasIndividualEditAccess ||
@@ -2378,11 +2564,24 @@ export default function StatementsPage() {
                         return (
                         <tr
                           key={r.id}
-                          className={r.blockedByDebt ? 'bg-red-50/70' : ''}
+                          className={
+                            r.blockedByDebt
+                              ? 'bg-red-50/70'
+                              : entry.isDist
+                              ? 'bg-blue-50/35'
+                              : ''
+                          }
                         >
-                          <td className="p-2">{i + 1}</td>
+                          <td className="p-2">{entry.num}</td>
                           <td className="p-2">
-                            <p className="font-bold text-slate-900">{r.student.user.fullName}</p>
+                            <p className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span>{r.student.user.fullName}</span>
+                              {entry.isDist && (
+                                <span className="inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                  ДО
+                                </span>
+                              )}
+                            </p>
                             {r.blockedByDebt && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-700">
                                 <AlertTriangle className="h-3 w-3" />

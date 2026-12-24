@@ -3,6 +3,7 @@ import { ControlForm, StatementStatus, StatementType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { extractContingentMeta } from '@/lib/contingent-meta';
 import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
@@ -121,7 +122,7 @@ export async function GET(req: Request) {
           include: {
             student: {
               include: {
-                user: { select: { fullName: true, iin: true } },
+                user: { select: { fullName: true, iin: true, widgetConfigJson: true } },
                 group: { select: { id: true, name: true } },
               },
             },
@@ -174,6 +175,23 @@ export async function GET(req: Request) {
             nameRu: cleanSubjName,
           },
         },
+        rows: statement.rows.map((row) => {
+          const meta = extractContingentMeta(row.student.user.widgetConfigJson);
+          const isDistance =
+            /дистанц/i.test(row.student.studyForm || '') ||
+            Boolean(meta?.specialCategories.includes('DISTANCE_LEARNING'));
+          return {
+            ...row,
+            student: {
+              ...row.student,
+              isDistance,
+              user: {
+                fullName: row.student.user.fullName,
+                iin: row.student.user.iin,
+              },
+            },
+          };
+        }),
       },
       linkedOutcomes,
       activeIndividualGrant,
@@ -509,8 +527,15 @@ export async function POST(req: Request) {
     // (if Credit statement already exists, its scores still prefill admissionRating below).
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
 
+    // PE & Subgroup Policy (ETEC rule):
+    // 1) Commercial groups (starting with "К") are NEVER split into subgroups.
+    // 2) Grant groups with fewer than 20 active students are NEVER split into subgroups.
+    const isCommercialGroup = /^[КK]/i.test(stream.group.name.trim());
+    const allowSubgroups = !isCommercialGroup && stream.group.students.length >= 20;
+    const effectiveSubgroup = allowSubgroups ? stream.subgroup : 0;
+
     const students = stream.group.students.filter(
-      (s) => stream.subgroup === 0 || s.subgroup === stream.subgroup
+      (s) => effectiveSubgroup === 0 || s.subgroup === effectiveSubgroup
     );
 
     const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
@@ -1261,6 +1286,7 @@ export async function PATCH(req: Request) {
         let finalScore: number | null = null;
         let roAvg: number | null = null;
         let examTotal: number | null = r.examTotalScore ?? null;
+        let effectiveCreditScore: number | null = r.creditScore ?? null;
 
         if (stmt.type === 'EXAM') {
           if (
@@ -1284,17 +1310,21 @@ export async function PATCH(req: Request) {
             finalScore = round2(effectiveRd);
           }
         } else {
-          // CREDIT statement (ОН 1..5 + Зачёт)
+          // CREDIT statement (ОН 1..5 + Зачёт):
+          // Auto-fill creditScore (Зачёт) from roAvg whenever РО grades are entered and Зачёт is empty.
           const ros = [r.ro1, r.ro2, r.ro3, r.ro4, r.ro5].filter(
             (v): v is number => v !== null && v !== undefined
           );
           if (ros.length > 0) {
             roAvg = round2(ros.reduce((a, b) => a + b, 0) / ros.length);
           }
-          if (r.creditScore !== null && r.creditScore !== undefined && roAvg !== null) {
-            finalScore = round2(roAvg * 0.6 + r.creditScore * 0.4);
-          } else if (r.creditScore !== null && r.creditScore !== undefined) {
-            finalScore = round2(r.creditScore);
+          if (effectiveCreditScore === null && roAvg !== null) {
+            effectiveCreditScore = roAvg;
+          }
+          if (effectiveCreditScore !== null && roAvg !== null) {
+            finalScore = round2(roAvg * 0.6 + effectiveCreditScore * 0.4);
+          } else if (effectiveCreditScore !== null) {
+            finalScore = round2(effectiveCreditScore);
           } else if (roAvg !== null) {
             finalScore = roAvg;
           }
@@ -1316,7 +1346,7 @@ export async function PATCH(req: Request) {
             ro4: r.ro4 ?? null,
             ro5: r.ro5 ?? null,
             roAvg,
-            creditScore: r.creditScore ?? null,
+            creditScore: effectiveCreditScore,
             finalScore,
             letter: meta?.letter ?? null,
             gpa: meta?.gpa ?? null,

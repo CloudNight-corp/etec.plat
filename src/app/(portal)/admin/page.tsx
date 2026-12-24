@@ -2,6 +2,7 @@
 
 import { Database, Download, ExternalLink, Globe, Search, Settings, Shield, UserPlus } from 'lucide-react';
 import * as React from 'react';
+import { AdminCollegeManager } from '@/components/admin-college-manager';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -193,6 +194,9 @@ export default function AdminPage() {
           {notice}
         </div>
       )}
+
+      {/* College Management: Teachers, Assigned Subjects/Streams & Subject Catalog */}
+      <AdminCollegeManager onGlobalNotice={setNotice} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="border-etec-200">
