@@ -1313,8 +1313,12 @@ export async function PATCH(req: Request) {
             r.oralScore !== undefined
           ) {
             examTotal = round2((r.writtenScore + r.oralScore) / 2);
-          } else if (examTotal === null && (r.writtenScore ?? r.oralScore) !== null) {
-            examTotal = r.writtenScore ?? r.oralScore ?? null;
+          } else if (r.writtenScore !== null && r.writtenScore !== undefined) {
+            examTotal = round2(r.writtenScore);
+          } else if (r.oralScore !== null && r.oralScore !== undefined) {
+            examTotal = round2(r.oralScore);
+          } else {
+            examTotal = null;
           }
           if (effectiveRd !== null && examTotal !== null) {
             finalScore =

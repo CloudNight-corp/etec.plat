@@ -894,6 +894,35 @@ export default function StatementsPage() {
           next.letter = meta?.letter ?? null;
           next.gpa = meta?.gpa ?? null;
           next.traditional = meta?.traditionalRu ?? null;
+        } else if (selectedStmt?.type === 'EXAM') {
+          // Live auto-calculation for EXAM statements:
+          // Always recompute examTotalScore from writtenScore / oralScore (never keep stale examTotalScore)
+          let nextExamTotal: number | null = null;
+          if (next.writtenScore !== null && next.oralScore !== null) {
+            nextExamTotal = round2((next.writtenScore + next.oralScore) / 2);
+          } else if (next.writtenScore !== null) {
+            nextExamTotal = round2(next.writtenScore);
+          } else if (next.oralScore !== null) {
+            nextExamTotal = round2(next.oralScore);
+          }
+          next.examTotalScore = nextExamTotal;
+
+          let nextFinal: number | null = null;
+          if (next.admissionRating !== null && nextExamTotal !== null) {
+            nextFinal =
+              next.admissionRating < 50
+                ? round2(next.admissionRating * 0.6)
+                : round2(next.admissionRating * 0.6 + nextExamTotal * 0.4);
+          } else if (nextExamTotal !== null) {
+            nextFinal = round2(nextExamTotal);
+          } else if (next.admissionRating !== null) {
+            nextFinal = round2(next.admissionRating);
+          }
+          const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
+          next.finalScore = nextFinal;
+          next.letter = meta?.letter ?? null;
+          next.gpa = meta?.gpa ?? null;
+          next.traditional = meta?.traditionalRu ?? null;
         }
 
         return next;
