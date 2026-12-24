@@ -452,8 +452,8 @@ export default function StatementsPage() {
   const [newStreamId, setNewStreamId] = React.useState('');
   const [newType, setNewType] = React.useState<'CREDIT' | 'EXAM'>('CREDIT');
 
-  // Dept Head deadlines form
-  const [dlStreamId, setDlStreamId] = React.useState('ALL');
+  // Dept Head deadlines form (per-group or all groups)
+  const [dlGroupId, setDlGroupId] = React.useState('ALL');
   const [dlCredit, setDlCredit] = React.useState('');
   const [dlExam, setDlExam] = React.useState('');
   const [dlSaving, setDlSaving] = React.useState(false);
@@ -823,8 +823,8 @@ export default function StatementsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'SET_DEADLINES',
-          applyAllStreams: dlStreamId === 'ALL',
-          streamId: dlStreamId === 'ALL' ? undefined : dlStreamId,
+          applyAllStreams: dlGroupId === 'ALL',
+          groupId: dlGroupId === 'ALL' ? undefined : dlGroupId,
           creditDeadline: dlCredit || null,
           examDeadline: dlExam || null,
         }),
@@ -834,8 +834,12 @@ export default function StatementsPage() {
         setError(j.error || 'Не удалось сохранить дедлайны');
         return;
       }
-      setNotice('Дедлайны Зачётной и Экзаменационной ведомостей сохранены, преподаватели уведомлены.');
-      await loadList();
+      const targetName =
+        dlGroupId === 'ALL'
+          ? 'всех групп колледжа'
+          : `группы ${groups.find((g) => g.id === dlGroupId)?.name || ''}`;
+      setNotice(`Дедлайны Зачётной и Экзаменационной ведомостей для ${targetName} сохранены, преподаватели уведомлены.`);
+      await loadList({ silent: true });
     } finally {
       setDlSaving(false);
     }
@@ -1376,33 +1380,75 @@ export default function StatementsPage() {
         )}
       </div>
 
-      {/* Dept Head Deadlines Management Panel */}
-      {canSetDeadlines && (
+      {/* Dept Head Deadlines Management Panel (Per-Group) */}
+      {canSetDeadlines && (() => {
+        const groupDeadlinesMap = new Map<string, { credit: string | null; exam: string | null }>();
+        for (const s of streams) {
+          if (!groupDeadlinesMap.has(s.group.id)) {
+            groupDeadlinesMap.set(s.group.id, {
+              credit: s.creditDeadline ? s.creditDeadline.slice(0, 10) : null,
+              exam: s.examDeadline ? s.examDeadline.slice(0, 10) : null,
+            });
+          }
+        }
+        const defaultCreditDay = deadlines.creditDefault ? deadlines.creditDefault.slice(0, 10) : '';
+        const defaultExamDay = deadlines.examDefault ? deadlines.examDefault.slice(0, 10) : '';
+        const customDeadlineGroups = groups.filter((g) => {
+          const gd = groupDeadlinesMap.get(g.id);
+          if (!gd) return false;
+          return (
+            (gd.credit && gd.credit !== defaultCreditDay) ||
+            (gd.exam && gd.exam !== defaultExamDay)
+          );
+        });
+
+        const handleDlGroupSelect = (nextGroupId: string) => {
+          setDlGroupId(nextGroupId);
+          if (nextGroupId === 'ALL') {
+            setDlCredit(defaultCreditDay);
+            setDlExam(defaultExamDay);
+          } else {
+            const gd = groupDeadlinesMap.get(nextGroupId);
+            setDlCredit(gd?.credit || defaultCreditDay);
+            setDlExam(gd?.exam || defaultExamDay);
+          }
+        };
+
+        return (
         <Card className="border-amber-200/80 bg-amber-50/30">
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <CalendarClock className="h-5 w-5 text-etec-600" />
-              Управление дедлайнами ведомостей (Зав. отделением)
+              Управление дедлайнами ведомостей по группам (Зав. отделением)
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
             <form
               onSubmit={saveDeadlines}
               className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end"
             >
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Область применения</label>
+                <label className="text-xs font-semibold text-slate-600">Группа</label>
                 <select
-                  value={dlStreamId}
-                  onChange={(e) => setDlStreamId(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm"
+                  value={dlGroupId}
+                  onChange={(e) => handleDlGroupSelect(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-input bg-white px-3 text-sm font-semibold"
                 >
-                  <option value="ALL">Все потоки колледжа</option>
-                  {streams.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.group.name}] {s.subject.nameRu}
-                    </option>
-                  ))}
+                  <option value="ALL">Все группы колледжа ({groups.length})</option>
+                  {groups.map((g) => {
+                    const gd = groupDeadlinesMap.get(g.id);
+                    const cFmt = gd?.credit
+                      ? new Date(gd.credit).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+                      : '—';
+                    const eFmt = gd?.exam
+                      ? new Date(gd.exam).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+                      : '—';
+                    return (
+                      <option key={g.id} value={g.id}>
+                        {g.name} (Зач: {cFmt} / Экз: {eFmt})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div className="space-y-1">
@@ -1434,9 +1480,33 @@ export default function StatementsPage() {
                 {dlSaving ? 'Сохранение...' : 'Установить дедлайны'}
               </Button>
             </form>
+
+            {customDeadlineGroups.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                <span className="font-semibold text-slate-500">Индивидуальные дедлайны:</span>
+                {customDeadlineGroups.map((g) => {
+                  const gd = groupDeadlinesMap.get(g.id);
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleDlGroupSelect(g.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-0.5 font-bold text-[#182840] hover:bg-amber-50 transition"
+                    >
+                      <span>{g.name}</span>
+                      <span className="font-normal text-slate-500">
+                        {gd?.credit ? new Date(gd.credit).toLocaleDateString('ru-RU') : '—'} /{' '}
+                        {gd?.exam ? new Date(gd.exam).toLocaleDateString('ru-RU') : '—'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </CardContent>
         </Card>
-      )}
+        );
+      })()}
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-700">

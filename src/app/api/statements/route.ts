@@ -727,7 +727,9 @@ export async function PATCH(req: Request) {
         );
       }
 
-      if (parsed.applyAllStreams || !parsed.streamId) {
+      let scopeLabel = 'Все группы колледжа';
+
+      if (parsed.applyAllStreams || (!parsed.groupId && !parsed.streamId)) {
         if (parsed.creditDeadline !== undefined) {
           await prisma.systemSetting.upsert({
             where: { key: 'credit_statement_deadline' },
@@ -756,7 +758,23 @@ export async function PATCH(req: Request) {
             ...(parsed.examDeadline !== undefined ? { examDeadline: examDate } : {}),
           },
         });
-      } else {
+      } else if (parsed.groupId) {
+        const grp = await prisma.group.findUnique({
+          where: { id: parsed.groupId },
+          select: { id: true, name: true },
+        });
+        if (!grp) {
+          return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
+        }
+        scopeLabel = `Группа ${grp.name}`;
+        await prisma.stream.updateMany({
+          where: { groupId: grp.id },
+          data: {
+            ...(parsed.creditDeadline !== undefined ? { pk2Deadline: creditDate } : {}),
+            ...(parsed.examDeadline !== undefined ? { examDeadline: examDate } : {}),
+          },
+        });
+      } else if (parsed.streamId) {
         await prisma.stream.update({
           where: { id: parsed.streamId },
           data: {
@@ -768,8 +786,8 @@ export async function PATCH(req: Request) {
 
       await notifyRoleGroup(
         ['TEACHER'],
-        'Установлены дедлайны ведомостей (Зав. отделением)',
-        `Зачётная ведомость: ${
+        `Установлены дедлайны ведомостей (${scopeLabel})`,
+        `${scopeLabel} • Зачётная ведомость: ${
           creditDate ? creditDate.toLocaleDateString('ru-RU') : 'не задан'
         } • Экзаменационная ведомость: ${
           examDate ? examDate.toLocaleDateString('ru-RU') : 'не задан'
@@ -778,7 +796,7 @@ export async function PATCH(req: Request) {
         'STATEMENT_DEADLINE'
       );
 
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, scopeLabel });
     }
 
     if (parsed.action === 'DECIDE_EDIT_REQUEST') {
