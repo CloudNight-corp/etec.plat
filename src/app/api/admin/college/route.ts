@@ -101,7 +101,7 @@ export async function GET() {
       language: g.language,
       activeStudents: g._count.students,
       isCommercial: /^[КK]/i.test(g.name.trim()),
-      allowPeSubgroups: !/^[КK]/i.test(g.name.trim()) && g._count.students >= 20,
+      allowPeSubgroups: g._count.students >= 20,
       departmentId: g.specialty.departmentId,
     })),
     subjects,
@@ -287,9 +287,8 @@ export async function POST(req: Request) {
         targetSubjectName = existingSubj.nameRu;
       }
 
-      // Enforce PE subgroup rule automatically
-      const isCommercial = /^[КK]/i.test(group.name.trim());
-      const allowSubgroups = !isCommercial && group._count.students >= 20;
+      // Enforce PE subgroup rule automatically (groups < 20 students cannot split)
+      const allowSubgroups = group._count.students >= 20;
       const effectiveSubgroup = allowSubgroups ? parsed.subgroup : 0;
 
       const rand = crypto.randomBytes(3).toString('hex').toUpperCase();

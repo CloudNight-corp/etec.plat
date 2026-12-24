@@ -85,6 +85,7 @@ interface StatementListItem {
 interface StreamItem {
   id: string;
   code: string;
+  subgroup?: number;
   semester: number;
   academicYear: string;
   subject: { nameRu: string };
@@ -1675,7 +1676,11 @@ export default function StatementsPage() {
                       .filter((s) => !filterGroupId || s.group.id === filterGroupId)
                       .map((s) => (
                         <option key={s.id} value={s.id}>
-                          [{s.group.name}] {s.subject.nameRu} ({s.academicYear}, {s.semester} сем.)
+                          [{s.group.name}] {s.subject.nameRu}
+                          {s.subgroup && s.subgroup > 0 && !/подгр/i.test(s.subject.nameRu)
+                            ? ` (${s.subgroup} подгр.)`
+                            : ''}{' '}
+                          ({s.academicYear}, {s.semester} сем.)
                         </option>
                       ))}
                   </select>

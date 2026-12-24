@@ -527,11 +527,10 @@ export async function POST(req: Request) {
     // (if Credit statement already exists, its scores still prefill admissionRating below).
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
 
-    // PE & Subgroup Policy (ETEC rule):
-    // 1) Commercial groups (starting with "К") are NEVER split into subgroups.
-    // 2) Grant groups with fewer than 20 active students are NEVER split into subgroups.
-    const isCommercialGroup = /^[КK]/i.test(stream.group.name.trim());
-    const allowSubgroups = !isCommercialGroup && stream.group.students.length >= 20;
+    // PE & Subgroup Policy:
+    // Respect stream.subgroup whenever the group has >= 20 active students
+    // (groups with fewer than 20 active students are never split into subgroups).
+    const allowSubgroups = stream.group.students.length >= 20;
     const effectiveSubgroup = allowSubgroups ? stream.subgroup : 0;
 
     const students = stream.group.students.filter(
