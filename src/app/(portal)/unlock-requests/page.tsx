@@ -110,15 +110,13 @@ export default function UnlockRequestsPage() {
   const [loadingStreams, setLoadingStreams] = React.useState(false);
   const [selectedSubjectName, setSelectedSubjectName] = React.useState('');
   const [selectedStreamId, setSelectedStreamId] = React.useState('');
-  const [lessonDates, setLessonDates] = React.useState<LessonDateSlot[]>([]);
-  const [studyPeriodLabel, setStudyPeriodLabel] = React.useState('');
   const [students, setStudents] = React.useState<JournalStudentRow[]>([]);
   const [loadingStreamDetail, setLoadingStreamDetail] = React.useState(false);
 
   const [selectedStudentId, setSelectedStudentId] = React.useState('');
-  const [gradeType, setGradeType] = React.useState<'CURRENT' | 'PK1' | 'PK2' | 'EXAM'>('CURRENT');
-  const [selectedSlot, setSelectedSlot] = React.useState<number>(1);
-  const [newAttendance, setNewAttendance] = React.useState<'PRESENT' | 'NU' | 'NP'>('PRESENT');
+  const [gradeType, setGradeType] = React.useState<
+    'CREDIT_STATEMENT' | 'EXAM' | 'PK1' | 'PK2'
+  >('CREDIT_STATEMENT');
   const [newScore, setNewScore] = React.useState<string>('');
   const [documentRef, setDocumentRef] = React.useState('');
   const [reason, setReason] = React.useState('');
@@ -179,7 +177,6 @@ export default function UnlockRequestsPage() {
         setSelectedSubjectName('');
         setSelectedStreamId('');
         setStudents([]);
-        setLessonDates([]);
       }
     } finally {
       setLoadingStreams(false);
@@ -207,12 +204,8 @@ export default function UnlockRequestsPage() {
         const j = await res.json();
         if (cancelled) return;
         const rows: JournalStudentRow[] = j.rows || [];
-        const slots: LessonDateSlot[] = j.lessonDates || [];
         setStudents(rows);
-        setLessonDates(slots);
-        setStudyPeriodLabel(j.studyPeriodLabel || '');
         setSelectedStudentId(rows[0]?.studentId || '');
-        setSelectedSlot(slots[0]?.slotIndex || 1);
       } finally {
         if (!cancelled) setLoadingStreamDetail(false);
       }
@@ -248,25 +241,25 @@ export default function UnlockRequestsPage() {
   );
 
   const resolvedWeekNumber =
-    gradeType === 'PK1'
+    gradeType === 'CREDIT_STATEMENT'
+      ? 99
+      : gradeType === 'PK1'
       ? 7
       : gradeType === 'PK2'
       ? 15
-      : gradeType === 'EXAM'
-      ? 16
-      : selectedSlot;
+      : 16;
 
   const existingGradeForSelection = React.useMemo(() => {
     if (!activeStudent) return null;
-    if (gradeType === 'CURRENT') {
+    if (gradeType === 'CREDIT_STATEMENT') {
       return (
         activeStudent.grades.find(
-          (g) => g.gradeType === 'CURRENT' && g.weekNumber === selectedSlot
+          (g) => g.gradeType === 'CURRENT' && g.weekNumber === 99
         ) || null
       );
     }
     return activeStudent.grades.find((g) => g.gradeType === gradeType) || null;
-  }, [activeStudent, gradeType, selectedSlot]);
+  }, [activeStudent, gradeType]);
 
   function handleSubjectChange(nextSubj: string) {
     setSelectedSubjectName(nextSubj);
@@ -282,8 +275,7 @@ export default function UnlockRequestsPage() {
     setFormError('');
     setNotice('');
     setError('');
-    setGradeType('CURRENT');
-    setNewAttendance('PRESENT');
+    setGradeType('CREDIT_STATEMENT');
     setNewScore('');
     setDocumentRef('');
     setReason('');
@@ -299,18 +291,10 @@ export default function UnlockRequestsPage() {
       return;
     }
 
-    const numericScore =
-      newAttendance === 'PRESENT'
-        ? newScore.trim() === ''
-          ? NaN
-          : Number(newScore)
-        : null;
+    const numericScore = newScore.trim() === '' ? NaN : Number(newScore);
 
-    if (
-      newAttendance === 'PRESENT' &&
-      (Number.isNaN(numericScore) || numericScore === null || numericScore < 0 || numericScore > 100)
-    ) {
-      setFormError('Укажите новый балл от 0 до 100 или выберите отметку посещаемости (н/у, н/п).');
+    if (Number.isNaN(numericScore) || numericScore < 0 || numericScore > 100) {
+      setFormError('Укажите новый балл от 0 до 100.');
       return;
     }
 
@@ -326,24 +310,16 @@ export default function UnlockRequestsPage() {
 
     setSubmitting(true);
     try {
-      const payload = existingGradeForSelection
-        ? {
-            gradeId: existingGradeForSelection.id,
-            newScore: numericScore,
-            newAttendance,
-            documentRef: documentRef.trim(),
-            reason: reason.trim(),
-          }
-        : {
-            streamId: selectedStreamId,
-            studentId: selectedStudentId,
-            gradeType,
-            weekNumber: resolvedWeekNumber,
-            newScore: numericScore,
-            newAttendance,
-            documentRef: documentRef.trim(),
-            reason: reason.trim(),
-          };
+      const payload = {
+        streamId: selectedStreamId,
+        studentId: selectedStudentId,
+        gradeType,
+        weekNumber: resolvedWeekNumber,
+        newScore: numericScore,
+        newAttendance: 'PRESENT' as const,
+        documentRef: documentRef.trim(),
+        reason: reason.trim(),
+      };
 
       const res = await fetch('/api/unlock-requests', {
         method: 'POST',
@@ -393,10 +369,10 @@ export default function UnlockRequestsPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
             <LockOpen className="h-6 w-6 text-etec-600" />
-            Заявки на разблокировку закрытых оценок (Grade-Lock)
+            Заявки на разблокировку ведомостей и закрытых оценок
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Корректировка заблокированной оценки выполняется только после подтверждения заведующим отделением с записью в журнал аудита.
+            Корректировка оценок в зачётной/экзаменационной ведомости и рубежных контролях выполняется после подтверждения заведующим отделением с записью в журнал аудита. Электронный журнал не блокируется.
           </p>
         </div>
 
@@ -553,65 +529,52 @@ export default function UnlockRequestsPage() {
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Вид оценки
+                            Вид ведомости / оценки
                           </label>
                           <select
                             value={gradeType}
                             onChange={(e) =>
                               setGradeType(
-                                e.target.value as 'CURRENT' | 'PK1' | 'PK2' | 'EXAM'
+                                e.target.value as 'CREDIT_STATEMENT' | 'EXAM' | 'PK1' | 'PK2'
                               )
                             }
                             className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm font-medium"
                           >
-                            <option value="CURRENT">Текущая оценка (по дате занятия)</option>
+                            <option value="CREDIT_STATEMENT">Зачётная ведомость (ОН / РО)</option>
+                            <option value="EXAM">Экзаменационная ведомость</option>
                             <option value="PK1">РК1 (Рубежный контроль 1)</option>
                             <option value="PK2">РК2 (Рубежный контроль 2)</option>
-                            <option value="EXAM">Экзамен</option>
                           </select>
                         </div>
 
-                        {gradeType === 'CURRENT' && (
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Дата занятия {studyPeriodLabel ? `(${studyPeriodLabel})` : ''}
-                            </label>
-                            <select
-                              value={selectedSlot}
-                              onChange={(e) => setSelectedSlot(Number(e.target.value))}
-                              className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm font-medium"
-                            >
-                              {lessonDates.map((slot) => {
-                                const cell = activeStudent?.grades.find(
-                                  (g) =>
-                                    g.gradeType === 'CURRENT' &&
-                                    g.weekNumber === slot.slotIndex
-                                );
-                                const cellDesc = cell
-                                  ? `${formatGradeValue(cell.score, cell.attendance)}${cell.lockStatus?.locked ? ' 🔒' : ''}`
-                                  : 'нет оценки';
-                                return (
-                                  <option key={slot.slotIndex} value={slot.slotIndex}>
-                                    {slot.label} ({slot.weekdayShort}) — {cellDesc}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          </div>
-                        )}
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Новый балл (0–100)
+                          </label>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={newScore}
+                            onChange={(e) => setNewScore(e.target.value)}
+                            placeholder="Например: 85"
+                            required
+                          />
+                        </div>
                       </div>
 
                       {/* Current cell status summary */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="text-slate-600">
-                          Текущее значение в журнале:{' '}
+                          Текущая оценка:{' '}
                           <strong className="text-slate-900">
                             {existingGradeForSelection
                               ? formatGradeValue(
                                   existingGradeForSelection.score,
                                   existingGradeForSelection.attendance
                                 )
-                              : 'нет оценки (пустая ячейка)'}
+                              : 'подтянется из ведомости при отправке'}
                           </strong>
                         </span>
                         {existingGradeForSelection?.lockStatus?.locked && (
@@ -619,54 +582,6 @@ export default function UnlockRequestsPage() {
                             <Lock className="h-3 w-3" />
                             Заблокировано
                           </span>
-                        )}
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Новое значение (посещаемость)
-                          </label>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {(
-                              [
-                                ['PRESENT', 'Балл'],
-                                ['NU', 'н/у'],
-                                ['NP', 'н/п'],
-                              ] as const
-                            ).map(([val, lbl]) => (
-                              <button
-                                key={val}
-                                type="button"
-                                onClick={() => setNewAttendance(val)}
-                                className={`h-10 rounded-lg border text-xs font-bold transition ${
-                                  newAttendance === val
-                                    ? 'border-etec-600 bg-etec-600 text-white'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {newAttendance === 'PRESENT' && (
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Новый балл (0–100)
-                            </label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={1}
-                              value={newScore}
-                              onChange={(e) => setNewScore(e.target.value)}
-                              placeholder="Например: 85"
-                              required
-                            />
-                          </div>
                         )}
                       </div>
 
@@ -733,18 +648,8 @@ export default function UnlockRequestsPage() {
         <div className="space-y-3">
           {requests.length === 0 ? (
             <Card>
-              <CardContent className="py-12 text-center space-y-3">
+              <CardContent className="py-12 text-center">
                 <p className="text-sm text-slate-500">Заявок пока нет.</p>
-                {canCreate && (
-                  <Button
-                    onClick={openCreateModal}
-                    variant="outline"
-                    className="border-etec-300 text-etec-700 hover:bg-etec-50"
-                  >
-                    <Plus className="h-4 w-4 mr-1.5" />
-                    Подать заявку на разблокировку
-                  </Button>
-                )}
               </CardContent>
             </Card>
           ) : (
@@ -782,9 +687,10 @@ export default function UnlockRequestsPage() {
                     </p>
                     <p className="text-xs text-slate-600">
                       Преподаватель: <strong>{r.teacher.fullName}</strong> ·{' '}
-                      {r.grade.gradeType === 'CURRENT'
-                        ? `Занятие ${r.lessonDateLabel || `#${r.grade.weekNumber}`}`
-                        : labelGradeType(r.grade.gradeType)}{' '}
+                      {r.lessonDateLabel ||
+                        (r.grade.gradeType === 'CURRENT'
+                          ? `Занятие #${r.grade.weekNumber}`
+                          : labelGradeType(r.grade.gradeType))}{' '}
                       · Изменение:{' '}
                       <span className="font-bold text-slate-800">
                         {formatGradeValue(r.oldScore, r.oldAttendance)} →{' '}

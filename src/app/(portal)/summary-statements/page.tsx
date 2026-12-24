@@ -27,6 +27,8 @@ interface SummaryMatrixData {
     subjectCode: string;
     subjectName: string;
     hoursTotal: number;
+    isExam?: boolean;
+    controlFormLabel?: string;
   }>;
   students: Array<{
     index: number;
@@ -248,17 +250,31 @@ export default function SummaryStatementsPage() {
                   <th className="p-2.5 text-left sticky top-0 left-0 bg-slate-100 z-30 min-w-[210px] border-b border-r border-slate-300 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.1)]">
                     ФИО обучающегося
                   </th>
-                  {summary.subjects.map((sub) => (
+                  {summary.subjects.map((sub) => {
+                    const isExamSubj = Boolean(sub.isExam) || sub.controlFormLabel === 'Э';
+                    return (
                     <th
                       key={sub.streamId}
                       className="p-2 text-center sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 min-w-[110px] max-w-[160px] font-semibold"
-                      title={cleanSubjectDisplayName(sub.subjectName)}
+                      title={`${cleanSubjectDisplayName(sub.subjectName)} (${sub.hoursTotal}ч${isExamSubj ? ' • Экзамен' : ''})`}
                     >
                       <span className="line-clamp-2 leading-tight">
                         {cleanSubjectDisplayName(sub.subjectName)}
                       </span>
+                      <div className="mt-1 flex items-center justify-center gap-1.5 text-[10px] text-slate-500 font-normal">
+                        <span>{sub.hoursTotal}ч</span>
+                        {isExamSubj && (
+                          <span
+                            title="Экзамен"
+                            className="inline-flex h-4 min-w-[18px] items-center justify-center rounded bg-yellow-300 px-1 text-[10px] font-black text-slate-900 border border-yellow-400"
+                          >
+                            Э
+                          </span>
+                        )}
+                      </div>
                     </th>
-                  ))}
+                    );
+                  })}
                   <th className="p-2.5 text-center sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 whitespace-nowrap">Средний</th>
                   <th className="p-2.5 text-left sticky top-0 z-20 bg-slate-50 border-b border-slate-200 whitespace-nowrap">Статус стипендии</th>
                 </tr>

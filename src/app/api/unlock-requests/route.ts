@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { recalculateStudentGpa } from '@/lib/gpa-service';
+import { round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName, labelGradeType } from '@/lib/labels';
 import { notifyRoleGroup, notifyStaffUser } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
@@ -11,6 +12,7 @@ import {
 } from '@/lib/study-graph';
 
 const ALLOWED_ROLES = ['TEACHER', 'CURATOR', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'];
+const CREDIT_STATEMENT_WEEK_MARKER = 99;
 
 function formatCellValue(score: number | null, attendance: string | null): string {
   if (attendance === 'NU') return 'н/у';
@@ -70,11 +72,15 @@ export async function GET() {
     getGroupStudyGraph(prisma),
   ]);
 
-  // Precompute per-stream lesson date plans so cards show real calendar dates (e.g. 10.12 (Чт))
+  // Precompute per-stream lesson date plans so cards show readable labels
   const streamPlanCache = new Map<string, ReturnType<typeof generateLessonDatesForStream>>();
   const enrichedRequests = requests.map((r) => {
     let lessonDateLabel: string | null = null;
-    if (r.grade.gradeType === 'CURRENT') {
+    if (r.grade.weekNumber === CREDIT_STATEMENT_WEEK_MARKER) {
+      lessonDateLabel = 'Зачётная ведомость (ОН / РО)';
+    } else if (r.grade.gradeType === 'EXAM') {
+      lessonDateLabel = 'Экзаменационная ведомость';
+    } else if (r.grade.gradeType === 'CURRENT') {
       let plan = streamPlanCache.get(r.grade.streamId);
       if (!plan) {
         plan = generateLessonDatesForStream({
@@ -111,8 +117,8 @@ const createUnlockByGradeSchema = z.object({
 const createUnlockByTargetSchema = z.object({
   streamId: z.string().min(1),
   studentId: z.string().min(1),
-  gradeType: z.enum(['CURRENT', 'PK1', 'PK2', 'EXAM']).default('CURRENT'),
-  weekNumber: z.number().int().min(1).max(60).optional(),
+  gradeType: z.enum(['CREDIT_STATEMENT', 'EXAM', 'PK1', 'PK2']).default('CREDIT_STATEMENT'),
+  weekNumber: z.number().int().min(1).max(99).optional(),
   newScore: z.number().min(0).max(100).nullable(),
   newAttendance: z.enum(['PRESENT', 'NU', 'NP']).default('PRESENT'),
   reason: z.string().trim().min(5),
@@ -198,14 +204,38 @@ export async function POST(req: Request) {
         );
       }
 
-      const resolvedWeekNumber =
-        parsed.gradeType === 'PK1'
-          ? 7
-          : parsed.gradeType === 'PK2'
-          ? 15
-          : parsed.gradeType === 'EXAM'
-          ? 16
-          : parsed.weekNumber ?? 1;
+      const isCreditStatement = parsed.gradeType === 'CREDIT_STATEMENT';
+      const dbGradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM' =
+        parsed.gradeType === 'CREDIT_STATEMENT' ? 'CURRENT' : parsed.gradeType;
+      const resolvedWeekNumber = isCreditStatement
+        ? CREDIT_STATEMENT_WEEK_MARKER
+        : parsed.gradeType === 'PK1'
+        ? 7
+        : parsed.gradeType === 'PK2'
+        ? 15
+        : parsed.gradeType === 'EXAM'
+        ? 16
+        : parsed.weekNumber ?? 1;
+
+      // Lookup current statement score if unlocking a Credit or Exam statement
+      let currentStatementScore: number | null = null;
+      if (isCreditStatement || parsed.gradeType === 'EXAM') {
+        const stmtRow = await prisma.gradeStatementRow.findFirst({
+          where: {
+            studentId: student.id,
+            statement: {
+              streamId: stream.id,
+              type: isCreditStatement ? 'CREDIT' : 'EXAM',
+            },
+          },
+          select: { finalScore: true, creditScore: true, roAvg: true, examTotalScore: true },
+        });
+        if (stmtRow) {
+          currentStatementScore = isCreditStatement
+            ? stmtRow.finalScore ?? stmtRow.creditScore ?? stmtRow.roAvg
+            : stmtRow.finalScore ?? stmtRow.examTotalScore;
+        }
+      }
 
       grade = await prisma.grade.upsert({
         where: {
@@ -213,16 +243,19 @@ export async function POST(req: Request) {
             studentId: student.id,
             streamId: stream.id,
             weekNumber: resolvedWeekNumber,
-            gradeType: parsed.gradeType,
+            gradeType: dbGradeType,
           },
         },
-        update: {},
+        update:
+          currentStatementScore !== null
+            ? { score: currentStatementScore }
+            : {},
         create: {
           studentId: student.id,
           streamId: stream.id,
           weekNumber: resolvedWeekNumber,
-          gradeType: parsed.gradeType,
-          score: null,
+          gradeType: dbGradeType,
+          score: currentStatementScore,
           attendance: 'PRESENT',
           isLocked: true,
           lockedAt: new Date(),
@@ -346,6 +379,59 @@ export async function PATCH(req: Request) {
           },
         });
 
+        // Also sync directly to the corresponding Credit or Exam Statement row!
+        const isCreditStmtUnlock =
+          existing.grade.weekNumber === CREDIT_STATEMENT_WEEK_MARKER;
+        const isExamStmtUnlock = existing.grade.gradeType === 'EXAM';
+
+        if ((isCreditStmtUnlock || isExamStmtUnlock) && existing.newScore !== null) {
+          const stmt = await tx.gradeStatement.findFirst({
+            where: {
+              streamId: existing.grade.streamId,
+              type: isCreditStmtUnlock ? 'CREDIT' : 'EXAM',
+            },
+            include: {
+              rows: { where: { studentId: existing.grade.studentId } },
+            },
+          });
+          const targetRow = stmt?.rows[0];
+          if (targetRow) {
+            const newScore = round2(existing.newScore);
+            const meta = scoreToGradeMeta(newScore);
+            if (isCreditStmtUnlock) {
+              await tx.gradeStatementRow.update({
+                where: { id: targetRow.id },
+                data: {
+                  creditScore: newScore,
+                  finalScore: newScore,
+                  letter: meta.letter,
+                  gpa: meta.gpa,
+                  traditional: meta.traditionalRu,
+                },
+              });
+            } else {
+              const rd = targetRow.admissionRating;
+              const finalScore =
+                rd !== null
+                  ? rd < 50
+                    ? round2(rd * 0.6)
+                    : round2(rd * 0.6 + newScore * 0.4)
+                  : newScore;
+              const examMeta = scoreToGradeMeta(finalScore);
+              await tx.gradeStatementRow.update({
+                where: { id: targetRow.id },
+                data: {
+                  examTotalScore: newScore,
+                  finalScore,
+                  letter: examMeta.letter,
+                  gpa: examMeta.gpa,
+                  traditional: examMeta.traditionalRu,
+                },
+              });
+            }
+          }
+        }
+
         await tx.auditLog.create({
           data: {
             entityType: 'GRADE',
@@ -376,10 +462,14 @@ export async function PATCH(req: Request) {
       userId: existing.teacherId,
       title:
         parsed.decision === 'APPROVED'
-          ? 'Заявка на изменение оценки одобрена'
-          : 'Заявка на изменение оценки отклонена',
+          ? 'Заявка на разблокировку оценки одобрена'
+          : 'Заявка на разблокировку оценки отклонена',
       body: `${existing.grade.student.user.fullName} • ${cleanSubjectDisplayName(existing.grade.stream.subject.nameRu)} (${existing.documentRef})`,
-      link: `/journal?streamId=${existing.grade.streamId}`,
+      link:
+        existing.grade.weekNumber === CREDIT_STATEMENT_WEEK_MARKER ||
+        existing.grade.gradeType === 'EXAM'
+          ? '/statements'
+          : `/journal?streamId=${existing.grade.streamId}`,
       type: 'UNLOCK_DECISION',
     });
 

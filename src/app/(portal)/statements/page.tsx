@@ -157,6 +157,7 @@ interface SummaryData {
     subjectCode: string;
     subjectName: string;
     hoursTotal: number;
+    isExam?: boolean;
     controlFormLabel: string;
   }>;
   students: Array<{
@@ -330,18 +331,29 @@ function SummaryMatrixView({
                 <th className="sticky top-0 left-[44px] z-30 bg-slate-100 border-b border-r border-slate-300 p-2.5 text-left min-w-[200px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)]">
                   Білім алушының Т.А.Ә.
                 </th>
-                {summary.subjects.map((sub) => (
+                {summary.subjects.map((sub) => {
+                  const isExamSubj = Boolean(sub.isExam) || sub.controlFormLabel === 'Э';
+                  return (
                   <th
                     key={sub.streamId}
-                    title={`${sub.subjectName} (${sub.hoursTotal}ч • ${sub.controlFormLabel})`}
+                    title={`${sub.subjectName} (${sub.hoursTotal}ч${isExamSubj ? ' • Экзамен' : ''})`}
                     className="sticky top-0 z-20 bg-slate-50 border-b border-r border-slate-200 p-2 text-center min-w-[110px] max-w-[165px]"
                   >
                     <p className="font-bold line-clamp-2 leading-snug">{sub.subjectName}</p>
-                    <p className="text-[10px] text-slate-400 font-normal mt-0.5">
-                      {sub.hoursTotal}ч • {sub.controlFormLabel}
-                    </p>
+                    <div className="mt-1 flex items-center justify-center gap-1.5 text-[10px] text-slate-500 font-normal">
+                      <span>{sub.hoursTotal}ч</span>
+                      {isExamSubj && (
+                        <span
+                          title="Экзамен"
+                          className="inline-flex h-4 min-w-[18px] items-center justify-center rounded bg-yellow-300 px-1 text-[10px] font-black text-slate-900 border border-yellow-400"
+                        >
+                          Э
+                        </span>
+                      )}
+                    </div>
                   </th>
-                ))}
+                  );
+                })}
                 <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;5&quot;</th>
                 <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;4&quot;</th>
                 <th className="sticky top-0 z-20 border-b border-r border-slate-200 p-2 text-center bg-[#FBE3D6]">&quot;3&quot;</th>

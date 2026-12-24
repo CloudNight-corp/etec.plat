@@ -745,6 +745,7 @@ export interface GroupSummarySubjectCol {
   subjectName: string;
   hoursTotal: number;
   controlFormLabel: string;
+  isExam?: boolean;
   academicYear?: string;
   semester?: number;
 }
@@ -846,7 +847,8 @@ export async function generateGroupSummaryXlsx(
     ws.getCell(8, c1).value = subj ? subj.hoursTotal : '';
 
     ws.mergeCells(9, c1, 9, c2);
-    ws.getCell(9, c1).value = subj ? subj.controlFormLabel : '';
+    const isExamSubj = Boolean(subj?.isExam) || subj?.controlFormLabel === 'Э';
+    ws.getCell(9, c1).value = subj ? (isExamSubj ? 'Э' : '') : '';
   }
 
   ws.getCell(7, startStatsCol).value = '"5"';
@@ -876,6 +878,15 @@ export async function generateGroupSummaryXlsx(
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFBE3D6' } };
       } else if (r === 7 && c >= startStatsCol + 3 && c <= startStatsCol + 5) {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCEAF7' } };
+      } else if (r === 9 && c >= firstSubjCol && c <= lastSubjCol) {
+        const subjIdx = Math.floor((c - firstSubjCol) / 2);
+        const subj = input.subjects[subjIdx];
+        const isExamSubj = Boolean(subj?.isExam) || subj?.controlFormLabel === 'Э';
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: isExamSubj ? 'FFFDE047' : 'FFFFFFFF' },
+        };
       } else {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
       }

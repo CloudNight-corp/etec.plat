@@ -263,6 +263,9 @@ export async function GET(req: Request) {
 
   for (const s of group.streams) {
     const cleanName = cleanSubjectDisplayName(s.subject.nameRu);
+    // Exclude elective (Факультатив) subjects from Summary Statement per ETEC regulation
+    if (/факультатив/i.test(cleanName)) continue;
+
     const isPe = isPeSubject(cleanName);
     const resolved = rupCatalog
       ? resolveOutcomesForStatement({
@@ -296,9 +299,6 @@ export async function GET(req: Request) {
     if (existing) {
       existing.streams.push(s);
       existing.rawNames.push(cleanName);
-      if (s.subject.hoursTotal > existing.hoursTotal) {
-        existing.hoursTotal = s.subject.hoursTotal;
-      }
       if (!existing.resolved?.module && resolved?.module) {
         existing.resolved = resolved;
       }
@@ -320,6 +320,20 @@ export async function GET(req: Request) {
 
   const mergedBuckets = Array.from(bucketMap.values());
 
+  // Compute exact RUP study hours excluding exam/attestation hours (e.g. 128 - 8 = 120, 80 - 8 = 72)
+  function computeRupStudyHours(streams: GroupStream[]): number {
+    const tarificationStreams = streams.filter((s) => !s.code.startsWith('SCH-'));
+    const source = tarificationStreams.length > 0 ? tarificationStreams : streams;
+    let best = 0;
+    for (const s of source) {
+      const att = s.subject.hoursAttestation ?? 0;
+      const tot = s.subject.hoursTotal ?? 0;
+      const net = att > 0 && att <= 16 && tot > att ? tot - att : tot;
+      if (net > best) best = net;
+    }
+    return best || streams[0]?.subject.hoursTotal || 0;
+  }
+
   const subjects = mergedBuckets.map((b) => {
     const hasExamStmt = b.streams.some((s) =>
       s.statements.some((sm) => sm.type === 'EXAM')
@@ -327,8 +341,17 @@ export async function GET(req: Request) {
     const hasCreditStmt = b.streams.some((s) =>
       s.statements.some((sm) => sm.type === 'CREDIT')
     );
-    const hasExamControl = b.streams.some((s) => s.subject.controlForm === 'EXAM');
+    const tarificationStreams = b.streams.filter((s) => !s.code.startsWith('SCH-'));
+    const hasExamAttestation = tarificationStreams.some(
+      (s) => s.subject.hoursAttestation > 0 && s.subject.hoursAttestation <= 16
+    );
+    const hasExamControl =
+      tarificationStreams.length > 0
+        ? tarificationStreams.some((s) => s.subject.controlForm === 'EXAM')
+        : !b.isPe && b.streams.some((s) => s.subject.controlForm === 'EXAM');
     const hasDiffCredit = b.streams.some((s) => s.subject.controlForm === 'DIFF_CREDIT');
+    const isExam = hasExamStmt || hasExamAttestation || hasExamControl;
+    const studyHours = computeRupStudyHours(b.streams);
 
     const langTitle = pickSubjectNameForGroupLang({
       rawNames: b.rawNames,
@@ -337,18 +360,12 @@ export async function GET(req: Request) {
       isPe: b.isPe,
     });
 
-    const controlFormLabel = hasExamStmt
-      ? preferKk
-        ? 'Емтихан'
-        : 'Экзамен'
+    const controlFormLabel = isExam
+      ? 'Э'
       : hasCreditStmt
       ? preferKk
         ? 'Сынақ'
         : 'Зачёт'
-      : hasExamControl
-      ? preferKk
-        ? 'Емтихан'
-        : 'Экзамен'
       : hasDiffCredit
       ? preferKk
         ? 'Диф. сынақ'
@@ -364,9 +381,10 @@ export async function GET(req: Request) {
         period === 'SEM1' || period === 'SEM2'
           ? langTitle
           : `${langTitle} (${b.academicYear}, ${b.semester} сем.)`,
-      hoursTotal: b.hoursTotal,
+      hoursTotal: studyHours,
       academicYear: b.academicYear,
       semester: b.semester,
+      isExam,
       controlFormLabel,
     };
   });
