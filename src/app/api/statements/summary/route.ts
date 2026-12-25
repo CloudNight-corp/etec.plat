@@ -54,7 +54,7 @@ function isKazakhText(text: string): boolean {
 }
 
 function isPeSubject(text: string): boolean {
-  return /(?:физ\.?\s*культ|физическ\w*\s+(?:культ|качеств)|дене\s+шынықт|дене\s+қасиет)/i.test(text);
+  return /(?:физ\.?\s*культ|физическ[а-яё]*\s+(?:культ|качеств)|дене\s+шынықт|дене\s+қасиет)/i.test(text);
 }
 
 function splitBilingualHalf(raw: string, preferKk: boolean): string {

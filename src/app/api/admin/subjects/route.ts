@@ -135,7 +135,7 @@ function buildAutoPlanConfig(params: {
 
   const rupSem = courseAndTermToRupSemester(sampleCourse, sampleTerm);
   const selectedRoCodes = resolved.activeOutcomes.map((o) => o.code);
-  const isPe = /(?:физ\.?\s*культ|физическ\w*\s+культ|дене\s+шынықт)/i.test(subject.nameRu);
+  const isPe = /(?:физ\.?\s*культ|физическ[а-яё]*\s+культ|дене\s+шынықт)/i.test(subject.nameRu);
   const totalHours = isPe
     ? getOfficialPeSemesterHours({
         baseGrade: plan.baseGrade,
