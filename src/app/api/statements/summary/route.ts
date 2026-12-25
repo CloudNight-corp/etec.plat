@@ -302,11 +302,11 @@ export async function GET(req: Request) {
     } else if (
       resolved?.module &&
       resolved.module.kind === 'BASIC' &&
-      (resolved.module.num === 1 || resolved.module.num === 2)
+      resolved.module.num === 2
     ) {
-      // Single-discipline basic modules (ООМ 1 / БМ 1 = PE, ООМ 2 / БМ 2 = ICT)
+      // Single-discipline basic module (ООМ 2 / БМ 2 = ICT); OOM-1 is PE-only and handled by isPe above!
       bucketKey = `MOD:${s.academicYear}:${s.semester}:${resolved.module.id}`;
-    } else if (resolved?.module && resolved.activeOutcomes.length > 0) {
+    } else if (resolved?.module && resolved.activeOutcomes.length > 0 && !(resolved.module.kind === 'BASIC' && resolved.module.num === 1)) {
       const roKey = resolved.activeOutcomes.map((o) => o.code).join(',');
       bucketKey = `RO:${s.academicYear}:${s.semester}:${resolved.module.id}:${roKey}`;
     } else {
@@ -396,7 +396,7 @@ export async function GET(req: Request) {
         ? tarificationStreams.some((s) => s.subject.controlForm === 'EXAM')
         : !b.isPe && b.streams.some((s) => s.subject.controlForm === 'EXAM');
     const hasDiffCredit = b.streams.some((s) => s.subject.controlForm === 'DIFF_CREDIT');
-    const isExam = hasExamStmt || hasExamAttestation || hasExamControl;
+    const isExam = b.isPe ? false : hasExamStmt || hasExamAttestation || hasExamControl;
     const studyHours = computeRupStudyHours(b);
 
     const langTitle = pickSubjectNameForGroupLang({
