@@ -59,6 +59,7 @@ interface GradeSummary {
 interface StaffStream {
   id: string;
   code: string;
+  subgroup?: number;
   semester: number;
   academicYear: string;
   pk1Closed: boolean;
@@ -977,18 +978,38 @@ export function JournalClient({
                 <div className="flex flex-wrap gap-1.5">
                   {activeSubjectGroups.map((st) => {
                     const isSelected = activeStream?.id === st.id;
+                    const sameGroupCount = activeSubjectGroups.filter(
+                      (x) => x.group.name === st.group.name
+                    ).length;
+                    const teacherSurname = (st.teacher?.fullName || '').split(/\s+/)[0] || '';
                     return (
                       <button
                         key={st.id}
                         type="button"
                         onClick={() => setStreamId(st.id)}
-                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition inline-flex items-center gap-1.5 ${
                           isSelected
                             ? 'border-[#EA580C] bg-[#FFF5F0] text-[#C2410C] ring-1 ring-[#EA580C]/40'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        {st.group.name}
+                        <span>{st.group.name}</span>
+                        {st.subgroup && st.subgroup > 0 ? (
+                          <span
+                            className={`rounded px-1 py-0.2 text-[10px] font-bold ${
+                              isSelected
+                                ? 'bg-[#EA580C]/15 text-[#C2410C]'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {st.subgroup} подгр.
+                          </span>
+                        ) : null}
+                        {sameGroupCount > 1 && teacherSurname ? (
+                          <span className="text-[10px] font-normal opacity-75">
+                            ({teacherSurname})
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}

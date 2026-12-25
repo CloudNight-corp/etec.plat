@@ -109,7 +109,7 @@ export async function GET(req: Request) {
   }
 
   // Staff view (TEACHER, DEPT_HEAD, CURATOR, ADMIN)
-  const whereStream: Record<string, unknown> = {};
+  const whereStream: Record<string, unknown> = { isArchived: false };
   if (academicYear !== 'ALL') whereStream.academicYear = academicYear;
   if (semester) whereStream.semester = semester;
 
