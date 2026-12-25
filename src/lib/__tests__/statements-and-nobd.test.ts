@@ -25,7 +25,7 @@ describe('evaluateStudentSummary (scholarship & debt rules)', () => {
     expect(res.tier).toBe('ENHANCED');
     expect(res.count5).toBe(4);
     expect(res.qualityPercent).toBe(100);
-    expect(res.excelBgArgb).toBe('FFDCFCE7');
+    expect(res.excelBgArgb).toBe('FFDCF7E6');
   });
 
   it('assigns STANDARD scholarship (white) when grant student has 4s and 5s without 3s', () => {
@@ -51,7 +51,7 @@ describe('evaluateStudentSummary (scholarship & debt rules)', () => {
     });
     expect(res.tier).toBe('LOST');
     expect(res.count3).toBe(1);
-    expect(res.excelBgArgb).toBe('FFD7B899');
+    expect(res.excelBgArgb).toBe('FFFFF0B8');
   });
 
   it('flags PAID_DEBT when paid student owes more than 100,000 KZT', () => {
@@ -63,7 +63,7 @@ describe('evaluateStudentSummary (scholarship & debt rules)', () => {
     });
     expect(res.tier).toBe('PAID_DEBT');
     expect(res.debtAlert).toBe(true);
-    expect(res.excelBgArgb).toBe('FFFEE2E2');
+    expect(res.excelBgArgb).toBe('FFFFDCDC');
   });
 });
 

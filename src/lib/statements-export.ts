@@ -92,10 +92,8 @@ export function evaluateStudentSummary(params: {
   if (params.fundingType === 'PAID') {
     return {
       tier: debtAlert ? 'PAID_DEBT' : 'PAID_OK',
-      labelRu: debtAlert
-        ? `Платное (долг ${params.tuitionDebt.toLocaleString('ru-RU')} ₸)`
-        : 'Платное (без долга)',
-      excelBgArgb: debtAlert ? 'FFFEE2E2' : 'FFF8FAFC',
+      labelRu: debtAlert ? 'Платное, долг' : 'Платное',
+      excelBgArgb: debtAlert ? 'FFFFDCDC' : 'FFECEFF4',
       count5,
       count4,
       count3,
@@ -110,7 +108,7 @@ export function evaluateStudentSummary(params: {
   if (total === 0) {
     return {
       tier: 'PENDING',
-      labelRu: 'Грант (нет оценок)',
+      labelRu: 'Обычная',
       excelBgArgb: 'FFFFFFFF',
       count5,
       count4,
@@ -126,8 +124,8 @@ export function evaluateStudentSummary(params: {
   if (count3 > 0 || count2 > 0) {
     return {
       tier: 'LOST',
-      labelRu: 'Лишение стипендии',
-      excelBgArgb: 'FFD7B899',
+      labelRu: 'Лишение',
+      excelBgArgb: 'FFFFF0B8',
       count5,
       count4,
       count3,
@@ -142,8 +140,8 @@ export function evaluateStudentSummary(params: {
   if (count5 === total && count5 > 0) {
     return {
       tier: 'ENHANCED',
-      labelRu: 'Повышенная стипендия (все «5»)',
-      excelBgArgb: 'FFDCFCE7',
+      labelRu: 'Повышенная',
+      excelBgArgb: 'FFDCF7E6',
       count5,
       count4,
       count3,
@@ -157,7 +155,7 @@ export function evaluateStudentSummary(params: {
 
   return {
     tier: 'STANDARD',
-    labelRu: 'Обычная стипендия',
+    labelRu: 'Обычная',
     excelBgArgb: 'FFFFFFFF',
     count5,
     count4,
@@ -895,14 +893,60 @@ export async function generateGroupSummaryXlsx(
   ws.getCell(8, 2).alignment = { horizontal: 'right', vertical: 'middle' };
   ws.getCell(9, 2).alignment = { horizontal: 'right', vertical: 'middle' };
 
-  // Data rows starting at Row 10 (min 25 numbered rows matching template R10..R34)
-  const totalStudentSlots = Math.max(25, input.students.length);
+  // Data rows starting at Row 10:
+  // Two blocks: Budget (STATE_GRANT, A-Z, 1..N) -> optional Divider ("Платное отделение" / "Без стипендии") -> Paid (PAID, A-Z, 1..M)
+  const budgetStudents = input.students
+    .filter((s) => s.fundingType !== 'PAID')
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+  const paidStudents = input.students
+    .filter((s) => s.fundingType === 'PAID')
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+
+  type ExportSlot =
+    | { kind: 'STUDENT'; st: GroupSummaryStudentRow; num: number }
+    | { kind: 'DIVIDER' }
+    | { kind: 'EMPTY'; num: number };
+
+  const exportSlots: ExportSlot[] = [];
+  budgetStudents.forEach((st, i) => exportSlots.push({ kind: 'STUDENT', st, num: i + 1 }));
+  if (paidStudents.length > 0) {
+    exportSlots.push({ kind: 'DIVIDER' });
+    paidStudents.forEach((st, i) => exportSlots.push({ kind: 'STUDENT', st, num: i + 1 }));
+  }
+  const minStudentSlots = Math.max(25, budgetStudents.length + paidStudents.length);
+  let padNum = (paidStudents.length > 0 ? paidStudents.length : budgetStudents.length) + 1;
+  while (
+    exportSlots.filter((x) => x.kind !== 'DIVIDER').length < minStudentSlots
+  ) {
+    exportSlots.push({ kind: 'EMPTY', num: padNum++ });
+  }
+
   let rowNum = 10;
-  for (let idx = 0; idx < totalStudentSlots; idx++) {
-    const st = input.students[idx];
+  for (const slot of exportSlots) {
     const row = ws.getRow(rowNum);
-    row.height = 19;
-    row.getCell(1).value = idx + 1;
+    row.height = slot.kind === 'DIVIDER' ? 22 : 19;
+
+    if (slot.kind === 'DIVIDER') {
+      row.getCell(2).value = 'Платное отделение';
+      row.getCell(scholarshipCol).value = 'Без стипендии';
+      for (let c = 1; c <= lastCol; c++) {
+        const cell = row.getCell(c);
+        cell.border = {
+          top: { style: 'medium', color: { argb: 'FF1B2A41' } },
+          left: { style: 'thin' },
+          bottom: { style: 'thin' },
+          right: { style: 'thin' },
+        };
+        cell.font = { name: 'Times New Roman', size: 9.5, bold: true, color: { argb: 'FF1B2A41' } };
+        cell.alignment = { horizontal: c === 2 || c === scholarshipCol ? 'left' : 'center', vertical: 'middle' };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD3DAE5' } };
+      }
+      rowNum++;
+      continue;
+    }
+
+    row.getCell(1).value = slot.num;
+    const st = slot.kind === 'STUDENT' ? slot.st : null;
 
     if (st) {
       row.getCell(2).value = st.fullName;
@@ -938,7 +982,18 @@ export async function generateGroupSummaryXlsx(
         horizontal: c === 2 || c === scholarshipCol ? 'left' : 'center',
         vertical: 'middle',
       };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+      // Highlight grades <= 3 in orange (#FFC999 / text #6B2503)
+      let cellBg = bgArgb;
+      if (st && c >= firstSubjCol && c <= lastSubjCol) {
+        const sIdx = Math.floor((c - firstSubjCol) / 2);
+        const subj = input.subjects[sIdx];
+        const val = subj ? st.scoresByStream[subj.streamId] : null;
+        if (val && val.trad5 !== null && val.trad5 <= 3) {
+          cellBg = 'FFFFC999';
+          cell.font = { name: 'Times New Roman', size: 9, bold: true, color: { argb: 'FF6B2503' } };
+        }
+      }
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cellBg } };
     }
     rowNum++;
   }

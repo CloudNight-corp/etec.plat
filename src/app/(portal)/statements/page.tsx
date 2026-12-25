@@ -40,6 +40,10 @@ import {
   type TeacherOption,
 } from '@/components/statement-editor-modals';
 import { StatementRoPanel } from '@/components/statement-ro-panel';
+import {
+  SummaryStatementView,
+  type SummaryStatementPayload,
+} from '@/components/summary-statement-view';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -478,11 +482,12 @@ export default function StatementsPage() {
   const [editOralEnd, setEditOralEnd] = React.useState('');
   const [saving, setSaving] = React.useState(false);
 
-  // Summary generator state (on-demand!)
+  // Summary generator state (default: current semester SEM1 per spec)
   const [sumGroupId, setSumGroupId] = React.useState('');
-  const [sumPeriod, setSumPeriod] = React.useState<SummaryPeriod>('YEAR_1');
-  const [summary, setSummary] = React.useState<SummaryData | null>(null);
+  const [sumPeriod, setSumPeriod] = React.useState<SummaryPeriod>('SEM1');
+  const [summary, setSummary] = React.useState<SummaryStatementPayload | null>(null);
   const [generatingSummary, setGeneratingSummary] = React.useState(false);
+  const [autoRepeatRo, setAutoRepeatRo] = React.useState(false);
 
   // Student access request state & Registrar queue
   const [studentGroup, setStudentGroup] = React.useState<{
@@ -865,6 +870,23 @@ export default function StatementsPage() {
             field === 'ro3' ||
             field === 'ro4' ||
             field === 'ro5';
+
+          // Optional auto-repeat: typing into ro1 automatically fills remaining active RO columns
+          if (field === 'ro1' && autoRepeatRo && num !== null) {
+            const activeCount = selectedOutcomes?.activeOutcomes?.length || 0;
+            const roFields: Array<'ro1' | 'ro2' | 'ro3' | 'ro4' | 'ro5'> = [
+              'ro1',
+              'ro2',
+              'ro3',
+              'ro4',
+              'ro5',
+            ];
+            const fillCount = activeCount > 1 ? Math.min(5, activeCount) : 2;
+            for (let k = 1; k < fillCount; k++) {
+              next[roFields[k]] = num;
+            }
+          }
+
           const ros = [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5].filter(
             (v): v is number => v !== null && v !== undefined
           );
@@ -1198,7 +1220,7 @@ export default function StatementsPage() {
         </Card>
 
         {summary && studentGroup && (
-          <SummaryMatrixView
+          <SummaryStatementView
             summary={summary}
             downloadUrl={`/api/statements/summary?groupId=${encodeURIComponent(
               studentGroup.id
@@ -2418,15 +2440,33 @@ export default function StatementsPage() {
 
               {/* RUP Module & Learning Outcomes (РО / ОН) Linking Bar for Credit Statements */}
               {selectedStmt.type === 'CREDIT' && (
-                <StatementRoPanel
-                  statementId={selectedStmt.id}
-                  resolved={selectedOutcomes}
-                  canEdit={Boolean(canEditRows)}
-                  onUpdated={async (msg) => {
-                    setNotice(msg);
-                    await openStatement(selectedStmt.id, { keepNotice: true });
-                  }}
-                />
+                <>
+                  <StatementRoPanel
+                    statementId={selectedStmt.id}
+                    resolved={selectedOutcomes}
+                    canEdit={Boolean(canEditRows)}
+                    onUpdated={async (msg) => {
+                      setNotice(msg);
+                      await openStatement(selectedStmt.id, { keepNotice: true });
+                    }}
+                  />
+                  {canEditRows && (
+                    <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#182840]">
+                        <input
+                          type="checkbox"
+                          checked={autoRepeatRo}
+                          onChange={(e) => setAutoRepeatRo(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 accent-[#EA580C]"
+                        />
+                        <span>Авто-повтор оценки: при вводе в первый РО автоматически заполнять остальные РО</span>
+                      </label>
+                      <span className="text-[11px] text-slate-400">
+                        Стрелки и скролл в ячейках отключены для защиты от случайного изменения оценки
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
 
               <div className="p-0 overflow-x-auto">
@@ -2531,7 +2571,8 @@ export default function StatementsPage() {
                                 onChange={(e) =>
                                   updateCell(r.id, 'admissionRating', e.target.value)
                                 }
-                                className="h-8 w-20 mx-auto text-center text-xs"
+                                onWheel={(e) => e.currentTarget.blur()}
+                                className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 placeholder="РД"
                               />
                             ) : r.admissionRating !== null ? (
@@ -2557,7 +2598,8 @@ export default function StatementsPage() {
                               value={r.writtenScore ?? ''}
                               disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'writtenScore', e.target.value)}
-                              className="h-8 w-20 mx-auto text-center text-xs"
+                              onWheel={(e) => e.currentTarget.blur()}
+                              className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
                           </td>
                           <td className="p-2.5 text-center">
@@ -2568,7 +2610,8 @@ export default function StatementsPage() {
                               value={r.oralScore ?? ''}
                               disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'oralScore', e.target.value)}
-                              className="h-8 w-20 mx-auto text-center text-xs"
+                              onWheel={(e) => e.currentTarget.blur()}
+                              className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
                           </td>
                           <td className="p-2.5 text-center font-extrabold text-etec-700">
@@ -2722,7 +2765,8 @@ export default function StatementsPage() {
                                   value={r[field] ?? ''}
                                   disabled={!rowEditable}
                                   onChange={(e) => updateCell(r.id, field, e.target.value)}
-                                  className={`h-8 w-14 mx-auto text-center text-xs px-1 ${
+                                  onWheel={(e) => e.currentTarget.blur()}
+                                  className={`h-8 w-14 mx-auto text-center text-xs px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
                                     isInactive ? 'opacity-50' : ''
                                   }`}
                                 />
@@ -2740,7 +2784,8 @@ export default function StatementsPage() {
                               value={r.creditScore ?? ''}
                               disabled={!rowEditable}
                               onChange={(e) => updateCell(r.id, 'creditScore', e.target.value)}
-                              className="h-8 w-16 mx-auto text-center text-xs px-1"
+                              onWheel={(e) => e.currentTarget.blur()}
+                              className="h-8 w-16 mx-auto text-center text-xs px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
                           </td>
                           <td className="p-2 text-center font-extrabold text-etec-700">
@@ -2953,11 +2998,22 @@ export default function StatementsPage() {
               </CardContent>
             </Card>
           ) : (
-            <SummaryMatrixView
+            <SummaryStatementView
               summary={summary}
               downloadUrl={`/api/statements/summary?groupId=${encodeURIComponent(
                 summary.group.id
               )}&period=${encodeURIComponent(summary.period)}&format=xlsx`}
+              groups={groups}
+              selectedGroupId={sumGroupId}
+              onChangeGroup={(nextG) => {
+                setSumGroupId(nextG);
+                void generateSummary(nextG, sumPeriod);
+              }}
+              selectedPeriod={sumPeriod}
+              onChangePeriod={(nextP) => {
+                setSumPeriod(nextP);
+                void generateSummary(sumGroupId || summary.group.id, nextP);
+              }}
             />
           )}
         </TabsContent>

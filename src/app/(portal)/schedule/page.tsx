@@ -20,6 +20,10 @@ import {
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 import { CourseGroupPicker } from '@/components/course-group-picker';
+import {
+  DispatcherScheduleStudio,
+  type StudioCollegeSlot,
+} from '@/components/dispatcher-schedule-studio';
 import { TimeSlotsEditor } from '@/components/time-slots-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,9 +70,11 @@ interface ScheduleCardItem {
 interface StreamOption {
   id: string;
   code: string;
-  subject: { nameRu: string };
+  subgroup?: number;
+  semester?: number;
+  subject: { id?: string; nameRu: string; hoursTotal?: number };
   group: { id: string; name: string };
-  teacher: { fullName: string };
+  teacher: { id?: string; fullName: string };
 }
 
 const DAYS = [
@@ -200,7 +206,9 @@ export default function SchedulePage() {
   const [canManage, setCanManage] = React.useState(false);
   const [canEditBell, setCanEditBell] = React.useState(false);
   const [schedules, setSchedules] = React.useState<ScheduleCardItem[]>([]);
-  const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
+  const [allCollegeSlots, setAllCollegeSlots] = React.useState<StudioCollegeSlot[]>([]);
+  const [studioMode, setStudioMode] = React.useState(true);
+  const [groups, setGroups] = React.useState<Array<{ id: string; name: string; course?: number; specialtyName?: string }>>([]);
   const [curatedGroups, setCuratedGroups] = React.useState<Array<{ id: string; name: string; course?: number }>>([]);
   const [streams, setStreams] = React.useState<StreamOption[]>([]);
   const [teachers, setTeachers] = React.useState<Array<{ id: string; fullName: string }>>([]);
@@ -311,6 +319,7 @@ export default function SchedulePage() {
     if (schRes.ok) {
       const data = await schRes.json();
       setSchedules(data.schedules || []);
+      setAllCollegeSlots(data.allCollegeSlots || []);
       setGroups(data.groups || []);
       setCuratedGroups(data.curatedGroups || []);
       setStreams(data.streams || []);
@@ -503,6 +512,43 @@ export default function SchedulePage() {
 
   const showGroupCoursePicker = ['DIRECTOR', 'DISPATCHER', 'DEPT_HEAD', 'ADMIN'].includes(role);
 
+  if (canManage && studioMode && viewMode === 'CLASSES') {
+    return (
+      <>
+        <DispatcherScheduleStudio
+          groups={groups}
+          streams={streams}
+          allCollegeSlots={allCollegeSlots}
+          timeSlots={timeSlots}
+          onReload={load}
+          onOpenBellSchedule={canEditBell ? () => setTimeSlotsModalOpen(true) : undefined}
+          onSwitchToClassic={() => setStudioMode(false)}
+          onSwitchToExams={() => setViewMode('EXAMS')}
+          examsCount={exams.length}
+        />
+
+        <Dialog open={timeSlotsModalOpen} onOpenChange={setTimeSlotsModalOpen}>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Clock className="h-4.5 w-4.5 text-[#EA580C]" />
+                Сетка звонков (90 мин и сокращённые дни)
+              </DialogTitle>
+            </DialogHeader>
+            <TimeSlotsEditor
+              compact
+              onSaved={(updated, ovr) => {
+                setTimeSlots(updated);
+                setDayOverrides(ovr);
+                void load();
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -538,6 +584,20 @@ export default function SchedulePage() {
             </button>
           </div>
 
+          {canManage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setViewMode('CLASSES');
+                setStudioMode(true);
+              }}
+              className="h-9 rounded-lg border-[#C9511B]/40 bg-[#FDF2EA] text-xs font-bold text-[#C9511B]"
+            >
+              Студия диспетчера
+            </Button>
+          )}
           {canEditBell && (
             <Button
               type="button"

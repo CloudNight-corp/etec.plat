@@ -389,7 +389,23 @@ export async function GET(req: Request) {
     };
   });
 
-  const students = group.students.map((st, idx) => {
+  // Sort strictly into two blocks: Budget (STATE_GRANT) first A-Z (1..N), then Paid (PAID) A-Z (1..M)
+  const orderedGroupStudents = [
+    ...group.students
+      .filter((s) => s.fundingType !== 'PAID')
+      .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ru')),
+    ...group.students
+      .filter((s) => s.fundingType === 'PAID')
+      .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ru')),
+  ];
+
+  let budgetCounter = 0;
+  let paidCounter = 0;
+
+  const students = orderedGroupStudents.map((st) => {
+    const isPaid = st.fundingType === 'PAID';
+    const blockIndex = isPaid ? ++paidCounter : ++budgetCounter;
+    const isDistance = /дистанц/i.test(st.studyForm || '');
     const scoresByStream: Record<
       string,
       { score: number | null; letter: string | null; trad5: number | null }
@@ -456,16 +472,25 @@ export async function GET(req: Request) {
     });
 
     return {
-      index: idx + 1,
+      index: blockIndex,
       studentId: st.id,
       fullName: st.user.fullName,
       fundingType: st.fundingType,
       fundingSource: st.fundingSource,
       tuitionDebt: st.tuitionDebt,
+      isDistance,
       scoresByStream,
       evaluation,
     };
   });
+
+  // Mark which subjects have at least 1 score (used to hide empty subjects by default on UI)
+  const subjectsWithActivity = subjects.map((sub) => ({
+    ...sub,
+    hasAnyScore: students.some(
+      (st) => st.scoresByStream[sub.streamId]?.score !== null && st.scoresByStream[sub.streamId]?.score !== undefined
+    ),
+  }));
 
   if (format === 'xlsx') {
     const buffer = await generateGroupSummaryXlsx({
@@ -474,7 +499,7 @@ export async function GET(req: Request) {
       course: group.course,
       semester,
       periodLabel,
-      subjects,
+      subjects: subjectsWithActivity,
       students,
     });
     return new NextResponse(new Uint8Array(buffer), {
@@ -489,12 +514,19 @@ export async function GET(req: Request) {
     });
   }
 
+  const budgetStudents = students.filter((s) => s.fundingType !== 'PAID');
+  const paidStudents = students.filter((s) => s.fundingType === 'PAID');
+
   const stats = {
     totalStudents: students.length,
-    enhancedCount: students.filter((s) => s.evaluation.tier === 'ENHANCED').length,
-    standardCount: students.filter((s) => s.evaluation.tier === 'STANDARD').length,
-    lostCount: students.filter((s) => s.evaluation.tier === 'LOST').length,
-    paidDebtCount: students.filter((s) => s.evaluation.tier === 'PAID_DEBT').length,
+    budgetCount: budgetStudents.length,
+    paidCount: paidStudents.length,
+    enhancedCount: budgetStudents.filter((s) => s.evaluation.tier === 'ENHANCED').length,
+    standardCount: budgetStudents.filter(
+      (s) => s.evaluation.tier === 'STANDARD' || s.evaluation.tier === 'PENDING'
+    ).length,
+    lostCount: budgetStudents.filter((s) => s.evaluation.tier === 'LOST').length,
+    paidDebtCount: paidStudents.filter((s) => s.evaluation.tier === 'PAID_DEBT').length,
     debtThreshold,
   };
 
@@ -504,7 +536,7 @@ export async function GET(req: Request) {
     periodLabel,
     group: { id: group.id, name: group.name, course: group.course },
     semester,
-    subjects,
+    subjects: subjectsWithActivity,
     students,
     stats,
   });

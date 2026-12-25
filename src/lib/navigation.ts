@@ -152,7 +152,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: () => 'Вычитка',
     description: 'Фактическая вычитка часов преподавателей по расписанию (день, неделя, месяц)',
     icon: 'Clock',
-    roles: ['DISPATCHER', 'ADMIN'],
+    roles: ['DISPATCHER', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
 
   // Statements & Finance

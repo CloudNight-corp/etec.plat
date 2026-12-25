@@ -21,17 +21,22 @@ const DAY_NAMES: Record<number, string> = {
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['DISPATCHER', 'ADMIN'].includes(user.role)) {
+  if (!['DISPATCHER', 'TEACHER', 'CURATOR', 'ADMIN'].includes(user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  const isTeacherOnly = user.role === 'TEACHER' || user.role === 'CURATOR';
+
   const [teachers, schedules] = await Promise.all([
     prisma.user.findMany({
-      where: { role: 'TEACHER', isActive: true },
+      where: isTeacherOnly
+        ? { id: user.id }
+        : { role: 'TEACHER', isActive: true },
       select: { id: true, fullName: true },
       orderBy: { fullName: 'asc' },
     }),
     prisma.schedule.findMany({
+      where: isTeacherOnly ? { stream: { teacherId: user.id } } : undefined,
       include: {
         stream: {
           include: {
@@ -127,6 +132,7 @@ export async function GET() {
 
   return NextResponse.json({
     hoursPerPair: HOURS_PER_PAIR,
+    isTeacherView: isTeacherOnly,
     summary: {
       activeTeachersCount,
       totalWeeklyHours,

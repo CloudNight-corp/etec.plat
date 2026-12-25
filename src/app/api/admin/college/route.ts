@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
-import { ControlForm, UserRole } from '@prisma/client';
+import { ControlForm, OrderType, StudentStatus, UserRole } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import { getConfiguredTimeSlots } from '@/lib/time-slots';
 
 const TRANSLIT_MAP: Record<string, string> = {
   а: 'a', ә: 'a', б: 'b', в: 'v', г: 'g', ғ: 'g', д: 'd', е: 'e', ё: 'e',
@@ -30,6 +31,71 @@ function suggestLoginFromFullName(fullName: string): string {
   return `${last || 'teacher'}.${firstInitial || 't'}`;
 }
 
+interface HrMeta {
+  position?: string;
+  category?: string;
+  hrStatus?: 'WORKING' | 'VACATION' | 'FIRED';
+  lastLoginAt?: string;
+  hrOrderNo?: string;
+  hrEffectiveDate?: string;
+}
+
+function extractHrMeta(widgetConfigJson: unknown, isActive: boolean, role: UserRole): HrMeta {
+  const obj =
+    widgetConfigJson && typeof widgetConfigJson === 'object' && !Array.isArray(widgetConfigJson)
+      ? (widgetConfigJson as Record<string, unknown>)
+      : {};
+  const raw =
+    obj.hrMeta && typeof obj.hrMeta === 'object' && !Array.isArray(obj.hrMeta)
+      ? (obj.hrMeta as Record<string, unknown>)
+      : {};
+  const defaultPos =
+    role === 'DIRECTOR'
+      ? 'Директор'
+      : role === 'DEPT_HEAD'
+      ? 'Зав. отделением'
+      : role === 'REGISTRAR'
+      ? 'Офис-регистратор'
+      : role === 'DISPATCHER'
+      ? 'Диспетчер'
+      : 'Преподаватель';
+  const hrStatus =
+    raw.hrStatus === 'VACATION' || raw.hrStatus === 'FIRED' || raw.hrStatus === 'WORKING'
+      ? raw.hrStatus
+      : isActive
+      ? 'WORKING'
+      : 'FIRED';
+  return {
+    position: typeof raw.position === 'string' && raw.position ? raw.position : defaultPos,
+    category: typeof raw.category === 'string' && raw.category ? raw.category : 'Педагог',
+    hrStatus,
+    lastLoginAt: typeof obj.lastLoginAt === 'string' ? obj.lastLoginAt : undefined,
+    hrOrderNo: typeof raw.hrOrderNo === 'string' ? raw.hrOrderNo : undefined,
+    hrEffectiveDate: typeof raw.hrEffectiveDate === 'string' ? raw.hrEffectiveDate : undefined,
+  };
+}
+
+function mergeWidgetConfig(existing: unknown, patch: Record<string, unknown>): Record<string, unknown> {
+  const base =
+    existing && typeof existing === 'object' && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  return { ...base, ...patch };
+}
+
+const DEFAULT_ROLE_MATRIX: Record<string, Record<string, boolean>> = {
+  hire_fire_staff: { DIRECTOR: true, DEPT_HEAD: false, REGISTRAR: false, DISPATCHER: false, TEACHER: false },
+  transfer_hours: { DIRECTOR: false, DEPT_HEAD: true, REGISTRAR: false, DISPATCHER: true, TEACHER: false },
+  reset_passwords: { DIRECTOR: false, DEPT_HEAD: false, REGISTRAR: true, DISPATCHER: false, TEACHER: false },
+  student_orders: { DIRECTOR: false, DEPT_HEAD: false, REGISTRAR: true, DISPATCHER: false, TEACHER: false },
+  edit_schedule: { DIRECTOR: false, DEPT_HEAD: false, REGISTRAR: false, DISPATCHER: true, TEACHER: false },
+  grade_students: { DIRECTOR: false, DEPT_HEAD: false, REGISTRAR: false, DISPATCHER: false, TEACHER: true },
+  unlock_grades: { DIRECTOR: false, DEPT_HEAD: true, REGISTRAR: false, DISPATCHER: false, TEACHER: false },
+  approve_statements: { DIRECTOR: false, DEPT_HEAD: true, REGISTRAR: false, DISPATCHER: false, TEACHER: false },
+  delete_statements: { DIRECTOR: false, DEPT_HEAD: false, REGISTRAR: false, DISPATCHER: false, TEACHER: false },
+  view_finance: { DIRECTOR: true, DEPT_HEAD: true, REGISTRAR: true, DISPATCHER: false, TEACHER: false },
+};
+
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -37,10 +103,23 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const [teachers, groups, subjectsRaw, streamsRaw] = await Promise.all([
+  const [
+    staffRaw,
+    groupsRaw,
+    specialties,
+    departments,
+    subjectsRaw,
+    streamsRaw,
+    studentsRaw,
+    allUsersRaw,
+    auditLogs,
+    settingsRaw,
+    timeSlots,
+    allSchedules,
+  ] = await Promise.all([
     prisma.user.findMany({
       where: {
-        role: { in: ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'DISPATCHER', 'REGISTRAR'] },
+        role: { in: ['TEACHER', 'CURATOR', 'DEPT_HEAD', 'DISPATCHER', 'REGISTRAR', 'DIRECTOR'] },
       },
       select: {
         id: true,
@@ -48,9 +127,20 @@ export async function GET() {
         login: true,
         email: true,
         phone: true,
+        iin: true,
         role: true,
         isActive: true,
+        widgetConfigJson: true,
         curatedGroups: { select: { id: true, name: true } },
+        teachingStreams: {
+          select: {
+            id: true,
+            semester: true,
+            academicYear: true,
+            subject: { select: { hoursTotal: true, nameRu: true } },
+            group: { select: { id: true, name: true } },
+          },
+        },
         _count: { select: { teachingStreams: true } },
       },
       orderBy: { fullName: 'asc' },
@@ -58,14 +148,21 @@ export async function GET() {
     prisma.group.findMany({
       include: {
         specialty: { select: { id: true, code: true, nameRu: true, departmentId: true } },
+        curator: { select: { id: true, fullName: true } },
         _count: { select: { students: { where: { status: 'ACTIVE' } } } },
       },
       orderBy: { name: 'asc' },
     }),
+    prisma.specialty.findMany({
+      select: { id: true, code: true, nameRu: true, departmentId: true },
+      orderBy: { nameRu: 'asc' },
+    }),
+    prisma.department.findMany({
+      select: { id: true, code: true, nameRu: true, nameKk: true },
+      orderBy: { nameRu: 'asc' },
+    }),
     prisma.subject.findMany({
-      include: {
-        _count: { select: { streams: true } },
-      },
+      include: { _count: { select: { streams: true } } },
       orderBy: { nameRu: 'asc' },
     }),
     prisma.stream.findMany({
@@ -73,11 +170,88 @@ export async function GET() {
         subject: { select: { id: true, code: true, nameRu: true, nameKk: true, hoursTotal: true, controlForm: true } },
         group: { select: { id: true, name: true, course: true, language: true } },
         teacher: { select: { id: true, fullName: true, login: true } },
+        schedules: { select: { dayOfWeek: true, pairNumber: true } },
         _count: { select: { statements: true, grades: true, schedules: true } },
       },
       orderBy: [{ group: { name: 'asc' } }, { subject: { nameRu: 'asc' } }],
     }),
+    prisma.student.findMany({
+      include: {
+        user: { select: { id: true, fullName: true, iin: true, login: true, isActive: true } },
+        group: { select: { id: true, name: true } },
+      },
+      orderBy: [{ status: 'asc' }, { user: { fullName: 'asc' } }],
+    }),
+    prisma.user.findMany({
+      select: {
+        id: true,
+        iin: true,
+        login: true,
+        email: true,
+        role: true,
+        fullName: true,
+        isActive: true,
+        updatedAt: true,
+        widgetConfigJson: true,
+        studentProfile: { select: { group: { select: { name: true } } } },
+      },
+      orderBy: [{ role: 'asc' }, { fullName: 'asc' }],
+    }),
+    prisma.auditLog.findMany({
+      include: {
+        actor: { select: { fullName: true } },
+        approver: { select: { fullName: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    }),
+    prisma.systemSetting.findMany({ orderBy: { key: 'asc' } }),
+    getConfiguredTimeSlots(prisma),
+    prisma.schedule.findMany({
+      select: { dayOfWeek: true, pairNumber: true, stream: { select: { teacherId: true } } },
+    }),
   ]);
+
+  const settingsMap: Record<string, string> = {};
+  for (const s of settingsRaw) settingsMap[s.key] = s.value;
+
+  const hoursPerRate = Math.max(1, Number(settingsMap.hours_per_rate || 720));
+
+  // Teacher schedule occupancy map for conflict checks when transferring hours
+  const teacherSlotsMap = new Map<string, string[]>();
+  for (const sc of allSchedules) {
+    const tid = sc.stream.teacherId;
+    const key = `${sc.dayOfWeek}:${sc.pairNumber}`;
+    if (!teacherSlotsMap.has(tid)) teacherSlotsMap.set(tid, []);
+    const arr = teacherSlotsMap.get(tid)!;
+    if (!arr.includes(key)) arr.push(key);
+  }
+
+  const teachers = staffRaw.map((t) => {
+    const hr = extractHrMeta(t.widgetConfigJson, t.isActive, t.role);
+    const annualHours = t.teachingStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 0), 0);
+    const rate = Math.round((annualHours / hoursPerRate) * 100) / 100;
+    return {
+      id: t.id,
+      fullName: t.fullName,
+      login: t.login,
+      email: t.email,
+      phone: t.phone,
+      iin: t.iin,
+      role: t.role,
+      isActive: t.isActive,
+      position: hr.position || 'Преподаватель',
+      category: hr.category || 'Педагог',
+      hrStatus: hr.hrStatus || (t.isActive ? 'WORKING' : 'FIRED'),
+      hrOrderNo: hr.hrOrderNo || '',
+      hrEffectiveDate: hr.hrEffectiveDate || '',
+      annualHours,
+      rate,
+      curatedGroups: t.curatedGroups,
+      scheduleSlots: teacherSlotsMap.get(t.id) || [],
+      _count: t._count,
+    };
+  });
 
   const subjects = subjectsRaw.map((s) => ({
     ...s,
@@ -92,33 +266,143 @@ export async function GET() {
     },
   }));
 
+  let rolePermissions = DEFAULT_ROLE_MATRIX;
+  try {
+    if (settingsMap.role_permissions_matrix_json) {
+      rolePermissions = {
+        ...DEFAULT_ROLE_MATRIX,
+        ...(JSON.parse(settingsMap.role_permissions_matrix_json) as Record<
+          string,
+          Record<string, boolean>
+        >),
+      };
+    }
+  } catch {
+    // fallback default
+  }
+
+  let supportTickets: Array<{
+    id: string;
+    number: number;
+    category: string;
+    description: string;
+    allowSupportLogin: boolean;
+    status: string;
+    createdAt: string;
+    createdBy: string;
+  }> = [];
+  try {
+    if (settingsMap.support_tickets_json) {
+      supportTickets = JSON.parse(settingsMap.support_tickets_json);
+    }
+  } catch {
+    supportTickets = [];
+  }
+
   return NextResponse.json({
+    hoursPerRate,
     teachers,
-    groups: groups.map((g) => ({
+    groups: groupsRaw.map((g) => ({
       id: g.id,
       name: g.name,
       course: g.course,
       language: g.language,
+      specialtyId: g.specialtyId,
+      specialtyName: g.specialty.nameRu,
+      curatorId: g.curatorId,
+      curatorName: g.curator?.fullName || null,
       activeStudents: g._count.students,
       isCommercial: /^[КK]/i.test(g.name.trim()),
       allowPeSubgroups: g._count.students >= 20,
       departmentId: g.specialty.departmentId,
     })),
+    specialties,
+    departments,
     subjects,
     streams,
+    students: studentsRaw.map((s) => ({
+      id: s.id,
+      userId: s.user.id,
+      fullName: s.user.fullName,
+      iin: s.user.iin,
+      login: s.user.login,
+      groupId: s.group.id,
+      groupName: s.group.name,
+      course: s.course,
+      fundingType: s.fundingType,
+      status: s.status,
+      tuitionDebt: s.tuitionDebt,
+    })),
+    accounts: allUsersRaw.map((u) => {
+      const hr = extractHrMeta(u.widgetConfigJson, u.isActive, u.role);
+      return {
+        id: u.id,
+        fullName: u.fullName,
+        login: u.login,
+        iin: u.iin,
+        email: u.email,
+        role: u.role,
+        groupName: u.studentProfile?.group?.name || null,
+        isActive: u.isActive,
+        lastLoginAt: hr.lastLoginAt || null,
+      };
+    }),
+    auditLogs: auditLogs.map((a) => ({
+      id: a.id,
+      entityType: a.entityType,
+      entityId: a.entityId,
+      action: a.action,
+      reason: a.reason,
+      documentRef: a.documentRef,
+      oldValueJson: a.oldValueJson,
+      newValueJson: a.newValueJson,
+      createdAt: a.createdAt.toISOString(),
+      actorName: a.actor.fullName,
+      approverName: a.approver?.fullName || null,
+    })),
+    settings: settingsMap,
+    rolePermissions,
+    supportTickets,
+    timeSlots,
   });
 }
 
 const collegeActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('ADD_TEACHER'),
-    fullName: z.string().trim().min(3, 'Введите ФИО преподавателя'),
+    fullName: z.string().trim().min(3, 'Введите ФИО сотрудника'),
     login: z.string().trim().optional(),
     email: z.string().trim().optional(),
     phone: z.string().trim().optional(),
     iin: z.string().trim().optional(),
-    role: z.enum(['TEACHER', 'DEPT_HEAD', 'DISPATCHER', 'REGISTRAR']).default('TEACHER'),
+    position: z.string().trim().optional(),
+    category: z.string().trim().optional(),
+    role: z.enum(['TEACHER', 'DEPT_HEAD', 'DISPATCHER', 'REGISTRAR', 'DIRECTOR']).default('TEACHER'),
     password: z.string().min(6).default('Etec2026!'),
+  }),
+  z.object({
+    action: z.literal('UPDATE_EMPLOYEE_HR'),
+    userId: z.string().min(1),
+    position: z.string().trim().min(2),
+    category: z.string().trim().min(2),
+    orderNo: z.string().trim().optional(),
+    effectiveDate: z.string().trim().optional(),
+  }),
+  z.object({
+    action: z.literal('SET_EMPLOYEE_STATUS'),
+    userId: z.string().min(1),
+    hrStatus: z.enum(['WORKING', 'VACATION', 'FIRED']),
+    orderNo: z.string().trim().optional(),
+    effectiveDate: z.string().trim().optional(),
+    curatorReassignments: z.array(z.object({ groupId: z.string(), newCuratorId: z.string().nullable() })).optional(),
+  }),
+  z.object({
+    action: z.literal('TRANSFER_HOURS'),
+    fromTeacherId: z.string().min(1),
+    toTeacherId: z.string().min(1),
+    streamIds: z.array(z.string().min(1)).min(1, 'Выберите хотя бы один предмет'),
+    orderNo: z.string().trim().optional(),
+    effectiveDate: z.string().trim().optional(),
   }),
   z.object({
     action: z.literal('ASSIGN_STREAM'),
@@ -170,6 +454,54 @@ const collegeActionSchema = z.discriminatedUnion('action', [
     subjectId: z.string().min(1),
     force: z.boolean().default(false),
   }),
+  z.object({
+    action: z.literal('STUDENT_BULK_ORDER'),
+    studentIds: z.array(z.string().min(1)).min(1, 'Отметьте хотя бы одного студента'),
+    orderAction: z.enum(['GROUP_TRANSFER', 'COURSE_TRANSFER', 'ACADEMIC_LEAVE', 'EXPULSION', 'REINSTATEMENT']),
+    targetGroupId: z.string().optional(),
+    orderNo: z.string().trim().min(1, 'Укажите номер приказа'),
+    orderDate: z.string().trim().optional(),
+  }),
+  z.object({
+    action: z.literal('UPDATE_GROUP_CURATOR'),
+    groupId: z.string().min(1),
+    curatorId: z.string().nullable(),
+  }),
+  z.object({
+    action: z.literal('PROMOTE_OR_GRADUATE_GROUP'),
+    groupId: z.string().min(1),
+    mode: z.enum(['PROMOTE', 'GRADUATE']),
+  }),
+  z.object({
+    action: z.literal('CREATE_GROUP'),
+    name: z.string().trim().min(3, 'Введите код группы (например МПО 9-26-1)'),
+    specialtyId: z.string().optional(),
+    course: z.number().int().min(1).max(4).default(1),
+  }),
+  z.object({
+    action: z.literal('BULK_ACCOUNTS'),
+    userIds: z.array(z.string().min(1)).min(1, 'Выберите хотя бы одну учётную запись'),
+    accountAction: z.enum(['RESET_PASSWORD', 'LOGOUT_ALL', 'OPEN_ACCESS', 'CLOSE_ACCESS']),
+    newPassword: z.string().min(6).default('Etec2026!'),
+  }),
+  z.object({
+    action: z.literal('SAVE_ROLE_PERMISSIONS'),
+    matrix: z.record(z.string(), z.record(z.string(), z.boolean())),
+  }),
+  z.object({
+    action: z.literal('SAVE_COLLEGE_SETTINGS'),
+    settings: z.record(z.string(), z.string()),
+  }),
+  z.object({
+    action: z.literal('ADD_DEPARTMENT'),
+    nameRu: z.string().trim().min(3, 'Введите название отделения'),
+  }),
+  z.object({
+    action: z.literal('CREATE_SUPPORT_TICKET'),
+    category: z.string().trim().min(2),
+    description: z.string().trim().min(3, 'Опишите проблему'),
+    allowSupportLogin: z.boolean().default(false),
+  }),
 ]);
 
 export async function POST(req: Request) {
@@ -183,7 +515,7 @@ export async function POST(req: Request) {
     const parsed = collegeActionSchema.parse(await req.json());
 
     if (parsed.action === 'ADD_TEACHER') {
-      let baseLogin = (parsed.login || '').trim().toLowerCase() || suggestLoginFromFullName(parsed.fullName);
+      const baseLogin = (parsed.login || '').trim().toLowerCase() || suggestLoginFromFullName(parsed.fullName);
       let candidateLogin = baseLogin;
       let suffix = 1;
       while (await prisma.user.findUnique({ where: { login: candidateLogin }, select: { id: true } })) {
@@ -220,9 +552,26 @@ export async function POST(req: Request) {
           role: parsed.role as UserRole,
           passwordHash,
           isActive: true,
-          widgetConfigJson: { mustChangePassword: true },
+          widgetConfigJson: {
+            mustChangePassword: true,
+            hrMeta: {
+              position: parsed.position || 'Преподаватель',
+              category: parsed.category || 'Педагог',
+              hrStatus: 'WORKING',
+            },
+          },
         },
         select: { id: true, fullName: true, login: true, email: true, role: true },
+      });
+
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'EMPLOYEE',
+          entityId: created.id,
+          action: `Принят сотрудник: ${created.fullName} (${parsed.position || 'Преподаватель'})`,
+          actorId: user.id,
+          reason: `Логин: ${created.login}`,
+        },
       });
 
       return NextResponse.json(
@@ -230,10 +579,131 @@ export async function POST(req: Request) {
           ok: true,
           teacher: created,
           initialPassword: parsed.password,
-          message: `Преподаватель ${created.fullName} добавлен. Логин: ${created.login}, стартовый пароль: ${parsed.password}.`,
+          message: `Сотрудник ${created.fullName} принят. Логин: ${created.login}, стартовый пароль: ${parsed.password}.`,
         },
         { status: 201 }
       );
+    }
+
+    if (parsed.action === 'UPDATE_EMPLOYEE_HR') {
+      const emp = await prisma.user.findUnique({
+        where: { id: parsed.userId },
+        select: { id: true, fullName: true, isActive: true, role: true, widgetConfigJson: true },
+      });
+      if (!emp) return NextResponse.json({ error: 'Сотрудник не найден' }, { status: 404 });
+      const prev = extractHrMeta(emp.widgetConfigJson, emp.isActive, emp.role);
+      const nextCfg = mergeWidgetConfig(emp.widgetConfigJson, {
+        hrMeta: {
+          ...prev,
+          position: parsed.position,
+          category: parsed.category,
+          hrOrderNo: parsed.orderNo || prev.hrOrderNo,
+          hrEffectiveDate: parsed.effectiveDate || prev.hrEffectiveDate,
+        },
+      });
+      await prisma.user.update({ where: { id: emp.id }, data: { widgetConfigJson: nextCfg as object } });
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'EMPLOYEE',
+          entityId: emp.id,
+          action: `${emp.fullName} • Категория: ${prev.category} → ${parsed.category}, должность: ${parsed.position}`,
+          actorId: user.id,
+          documentRef: parsed.orderNo || null,
+          reason: parsed.effectiveDate ? `Действует с ${parsed.effectiveDate}` : null,
+        },
+      });
+      return NextResponse.json({ ok: true, message: `Должность и категория для ${emp.fullName} обновлены.` });
+    }
+
+    if (parsed.action === 'SET_EMPLOYEE_STATUS') {
+      const emp = await prisma.user.findUnique({
+        where: { id: parsed.userId },
+        select: { id: true, fullName: true, isActive: true, role: true, widgetConfigJson: true },
+      });
+      if (!emp) return NextResponse.json({ error: 'Сотрудник не найден' }, { status: 404 });
+      const prev = extractHrMeta(emp.widgetConfigJson, emp.isActive, emp.role);
+      const statusLabels = { WORKING: 'Работает', VACATION: 'В отпуске', FIRED: 'Уволен' };
+      const nextActive = parsed.hrStatus !== 'FIRED';
+
+      await prisma.$transaction(async (tx) => {
+        if (parsed.curatorReassignments?.length) {
+          for (const cr of parsed.curatorReassignments) {
+            await tx.group.update({
+              where: { id: cr.groupId },
+              data: { curatorId: cr.newCuratorId || null },
+            });
+          }
+        }
+        const nextCfg = mergeWidgetConfig(emp.widgetConfigJson, {
+          hrMeta: {
+            ...prev,
+            hrStatus: parsed.hrStatus,
+            hrOrderNo: parsed.orderNo || prev.hrOrderNo,
+            hrEffectiveDate: parsed.effectiveDate || prev.hrEffectiveDate,
+          },
+        });
+        await tx.user.update({
+          where: { id: emp.id },
+          data: { isActive: nextActive, widgetConfigJson: nextCfg as object },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'EMPLOYEE',
+            entityId: emp.id,
+            action: `${emp.fullName} • Статус: ${statusLabels[prev.hrStatus || 'WORKING']} → ${statusLabels[parsed.hrStatus]}`,
+            actorId: user.id,
+            documentRef: parsed.orderNo || null,
+            reason: parsed.effectiveDate ? `Дата: ${parsed.effectiveDate}` : null,
+          },
+        });
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Статус сотрудника ${emp.fullName}: ${statusLabels[parsed.hrStatus]}.`,
+      });
+    }
+
+    if (parsed.action === 'TRANSFER_HOURS') {
+      if (parsed.fromTeacherId === parsed.toTeacherId) {
+        return NextResponse.json({ error: 'Выберите другого преподавателя для передачи часов' }, { status: 400 });
+      }
+      const [fromT, toT, targetStreams] = await Promise.all([
+        prisma.user.findUnique({ where: { id: parsed.fromTeacherId }, select: { id: true, fullName: true } }),
+        prisma.user.findUnique({ where: { id: parsed.toTeacherId }, select: { id: true, fullName: true } }),
+        prisma.stream.findMany({
+          where: { id: { in: parsed.streamIds } },
+          include: { subject: { select: { nameRu: true, hoursTotal: true } }, group: { select: { name: true } } },
+        }),
+      ]);
+      if (!fromT || !toT) return NextResponse.json({ error: 'Преподаватель не найден' }, { status: 404 });
+
+      const totalHours = targetStreams.reduce((a, s) => a + (s.subject.hoursTotal || 0), 0);
+      await prisma.$transaction(async (tx) => {
+        await tx.stream.updateMany({
+          where: { id: { in: parsed.streamIds } },
+          data: { teacherId: toT.id },
+        });
+        const subjPreview = targetStreams
+          .slice(0, 3)
+          .map((s) => `«${cleanSubjectDisplayName(s.subject.nameRu)}» (${s.group.name})`)
+          .join(', ');
+        await tx.auditLog.create({
+          data: {
+            entityType: 'STREAM_TRANSFER',
+            entityId: toT.id,
+            action: `${toT.fullName} получил ${targetStreams.length} предм. (${totalHours} ч): ${subjPreview} от ${fromT.fullName}`,
+            actorId: user.id,
+            documentRef: parsed.orderNo || null,
+            reason: parsed.effectiveDate ? `С даты ${parsed.effectiveDate}` : null,
+          },
+        });
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Передано ${targetStreams.length} предм. (${totalHours} ч) от ${fromT.fullName} → ${toT.fullName}.`,
+      });
     }
 
     if (parsed.action === 'ASSIGN_STREAM') {
@@ -287,7 +757,6 @@ export async function POST(req: Request) {
         targetSubjectName = existingSubj.nameRu;
       }
 
-      // Enforce PE subgroup rule automatically (groups < 20 students cannot split)
       const allowSubgroups = group._count.students >= 20;
       const effectiveSubgroup = allowSubgroups ? parsed.subgroup : 0;
 
@@ -305,16 +774,20 @@ export async function POST(req: Request) {
         },
       });
 
-      const subNote =
-        parsed.subgroup > 0 && effectiveSubgroup === 0
-          ? ' (подгруппа сброшена на всю группу по правилу: коммерческая или < 20 студ.)'
-          : '';
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'STREAM',
+          entityId: stream.id,
+          action: `Назначен предмет «${targetSubjectName}» (${group.name}) → ${teacher.fullName}`,
+          actorId: user.id,
+        },
+      });
 
       return NextResponse.json(
         {
           ok: true,
           streamId: stream.id,
-          message: `Предмет «${targetSubjectName}» назначен преподавателю ${teacher.fullName} для группы ${group.name}${subNote}.`,
+          message: `Предмет «${targetSubjectName}» назначен преподавателю ${teacher.fullName} для группы ${group.name}.`,
         },
         { status: 201 }
       );
@@ -323,7 +796,7 @@ export async function POST(req: Request) {
     if (parsed.action === 'UPDATE_STREAM') {
       const stream = await prisma.stream.findUnique({
         where: { id: parsed.streamId },
-        include: { subject: true },
+        include: { subject: true, group: true },
       });
       if (!stream) return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
 
@@ -356,10 +829,7 @@ export async function POST(req: Request) {
                 controlForm: stream.subject.controlForm,
               },
             });
-            await tx.stream.update({
-              where: { id: stream.id },
-              data: { subjectId: cloned.id },
-            });
+            await tx.stream.update({ where: { id: stream.id }, data: { subjectId: cloned.id } });
           }
         }
 
@@ -372,6 +842,15 @@ export async function POST(req: Request) {
         if (Object.keys(updates).length > 0) {
           await tx.stream.update({ where: { id: stream.id }, data: updates });
         }
+
+        await tx.auditLog.create({
+          data: {
+            entityType: 'STREAM',
+            entityId: stream.id,
+            action: `Обновлён поток «${parsed.subjectNameRu || stream.subject.nameRu}» (${stream.group.name})`,
+            actorId: user.id,
+          },
+        });
       });
 
       return NextResponse.json({ ok: true, message: 'Поток и предмет успешно обновлены.' });
@@ -391,7 +870,7 @@ export async function POST(req: Request) {
       if (!parsed.force && (stream._count.statements > 0 || stream._count.grades > 0)) {
         return NextResponse.json(
           {
-            error: `У потока «${stream.subject.nameRu}» (${stream.group.name}) уже есть ведомостей: ${stream._count.statements}, оценок в журнале: ${stream._count.grades}. Подтвердите принудительное удаление.`,
+            error: `У потока «${stream.subject.nameRu}» (${stream.group.name}) уже есть ведомостей: ${stream._count.statements}, оценок: ${stream._count.grades}. Подтвердите принудительное удаление.`,
             requiresForce: true,
           },
           { status: 409 }
@@ -399,6 +878,14 @@ export async function POST(req: Request) {
       }
 
       await prisma.stream.delete({ where: { id: stream.id } });
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'STREAM',
+          entityId: stream.id,
+          action: `Удалён поток «${stream.subject.nameRu}» (${stream.group.name})`,
+          actorId: user.id,
+        },
+      });
       return NextResponse.json({
         ok: true,
         message: `Поток «${stream.subject.nameRu}» (${stream.group.name}) удалён.`,
@@ -436,11 +923,7 @@ export async function POST(req: Request) {
           ...(parsed.controlForm ? { controlForm: parsed.controlForm as ControlForm } : {}),
         },
       });
-      return NextResponse.json({
-        ok: true,
-        subject: updated,
-        message: `Предмет обновлён: «${updated.nameRu}».`,
-      });
+      return NextResponse.json({ ok: true, subject: updated, message: `Предмет обновлён: «${updated.nameRu}».` });
     }
 
     if (parsed.action === 'DELETE_SUBJECT') {
@@ -452,7 +935,7 @@ export async function POST(req: Request) {
       if (!parsed.force && subj._count.streams > 0) {
         return NextResponse.json(
           {
-            error: `Предмет «${subj.nameRu}» используется в ${subj._count.streams} учебных потоках. Сначала уберите его у преподавателей или подтвердите принудительное удаление.`,
+            error: `Предмет «${subj.nameRu}» используется в ${subj._count.streams} потоках. Подтвердите принудительное удаление.`,
             requiresForce: true,
           },
           { status: 409 }
@@ -463,19 +946,329 @@ export async function POST(req: Request) {
         await tx.rupItem.deleteMany({ where: { subjectId: subj.id } });
         await tx.subject.delete({ where: { id: subj.id } });
       });
+      return NextResponse.json({ ok: true, message: `Предмет «${subj.nameRu}» удалён.` });
+    }
+
+    if (parsed.action === 'STUDENT_BULK_ORDER') {
+      const students = await prisma.student.findMany({
+        where: { id: { in: parsed.studentIds } },
+        include: { user: { select: { fullName: true } }, group: { select: { id: true, name: true } } },
+      });
+      if (students.length === 0) {
+        return NextResponse.json({ error: 'Студенты не найдены' }, { status: 404 });
+      }
+      if (parsed.orderAction === 'GROUP_TRANSFER' && !parsed.targetGroupId) {
+        return NextResponse.json({ error: 'Выберите новую группу для перевода' }, { status: 400 });
+      }
+      const targetGroup = parsed.targetGroupId
+        ? await prisma.group.findUnique({ where: { id: parsed.targetGroupId } })
+        : null;
+
+      const uniqueOrderNo = `${parsed.orderNo}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const orderDate = parsed.orderDate ? new Date(parsed.orderDate) : new Date();
+
+      await prisma.$transaction(async (tx) => {
+        const existingOrd = await tx.order.findUnique({ where: { number: parsed.orderNo } });
+        const order = await tx.order.create({
+          data: {
+            number: existingOrd ? uniqueOrderNo : parsed.orderNo,
+            date: orderDate,
+            type: parsed.orderAction as OrderType,
+            reason: `Массовый приказ администратора (${students.length} студ.)`,
+            createdBy: user.id,
+          },
+        });
+
+        for (const st of students) {
+          const dataPatch: Record<string, unknown> = {};
+          let toStatus: StudentStatus | null = null;
+          let toCourse: number | null = null;
+          let toGroupId: string | null = null;
+
+          if (parsed.orderAction === 'GROUP_TRANSFER' && targetGroup) {
+            dataPatch.groupId = targetGroup.id;
+            dataPatch.specialtyId = targetGroup.specialtyId;
+            dataPatch.course = targetGroup.course;
+            toGroupId = targetGroup.id;
+            toCourse = targetGroup.course;
+          } else if (parsed.orderAction === 'COURSE_TRANSFER') {
+            toCourse = Math.min(4, st.course + 1);
+            dataPatch.course = toCourse;
+          } else if (parsed.orderAction === 'ACADEMIC_LEAVE') {
+            toStatus = 'ACADEMIC_LEAVE';
+            dataPatch.status = toStatus;
+          } else if (parsed.orderAction === 'EXPULSION') {
+            toStatus = 'EXPELLED';
+            dataPatch.status = toStatus;
+          } else if (parsed.orderAction === 'REINSTATEMENT') {
+            toStatus = 'ACTIVE';
+            dataPatch.status = toStatus;
+          }
+
+          await tx.student.update({ where: { id: st.id }, data: dataPatch });
+          await tx.orderItem.create({
+            data: {
+              orderId: order.id,
+              studentId: st.id,
+              fromGroupId: st.groupId,
+              toGroupId,
+              fromCourse: st.course,
+              toCourse,
+              fromStatus: st.status,
+              toStatus,
+            },
+          });
+        }
+
+        const actionLabel =
+          parsed.orderAction === 'GROUP_TRANSFER'
+            ? `Перевод в группу ${targetGroup?.name || ''}`
+            : parsed.orderAction === 'COURSE_TRANSFER'
+            ? 'Перевод на следующий курс'
+            : parsed.orderAction === 'ACADEMIC_LEAVE'
+            ? 'Академ. отпуск'
+            : parsed.orderAction === 'EXPULSION'
+            ? 'Отчисление'
+            : 'Восстановление';
+
+        await tx.auditLog.create({
+          data: {
+            entityType: 'STUDENT_ORDER',
+            entityId: order.id,
+            action: `${actionLabel} (${students.map((s) => s.user.fullName).slice(0, 3).join(', ')}${students.length > 3 ? ` и ещё ${students.length - 3}` : ''})`,
+            actorId: user.id,
+            documentRef: parsed.orderNo,
+          },
+        });
+      });
+
       return NextResponse.json({
         ok: true,
-        message: `Предмет «${subj.nameRu}» удалён из справочника.`,
+        message: `Приказ № ${parsed.orderNo} проведён для ${students.length} студ.`,
       });
+    }
+
+    if (parsed.action === 'UPDATE_GROUP_CURATOR') {
+      const grp = await prisma.group.findUnique({ where: { id: parsed.groupId }, select: { id: true, name: true } });
+      if (!grp) return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
+      const cur = parsed.curatorId
+        ? await prisma.user.findUnique({ where: { id: parsed.curatorId }, select: { id: true, fullName: true } })
+        : null;
+      await prisma.group.update({
+        where: { id: grp.id },
+        data: { curatorId: cur?.id || null },
+      });
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'GROUP',
+          entityId: grp.id,
+          action: `Группа ${grp.name} • Куратор: ${cur?.fullName || 'Не назначен'}`,
+          actorId: user.id,
+        },
+      });
+      return NextResponse.json({ ok: true, message: `Куратор группы ${grp.name} обновлён.` });
+    }
+
+    if (parsed.action === 'PROMOTE_OR_GRADUATE_GROUP') {
+      const grp = await prisma.group.findUnique({
+        where: { id: parsed.groupId },
+        select: { id: true, name: true, course: true },
+      });
+      if (!grp) return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
+
+      if (parsed.mode === 'GRADUATE') {
+        await prisma.$transaction(async (tx) => {
+          await tx.student.updateMany({
+            where: { groupId: grp.id, status: 'ACTIVE' },
+            data: { status: 'GRADUATED' },
+          });
+          await tx.auditLog.create({
+            data: {
+              entityType: 'GROUP',
+              entityId: grp.id,
+              action: `Выпуск группы ${grp.name} (переведена в выпускники)`,
+              actorId: user.id,
+            },
+          });
+        });
+        return NextResponse.json({ ok: true, message: `Группа ${grp.name} выпущена.` });
+      }
+
+      const nextCourse = Math.min(4, grp.course + 1);
+      await prisma.$transaction(async (tx) => {
+        await tx.group.update({ where: { id: grp.id }, data: { course: nextCourse } });
+        await tx.student.updateMany({
+          where: { groupId: grp.id, status: 'ACTIVE' },
+          data: { course: nextCourse },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'GROUP',
+            entityId: grp.id,
+            action: `Группа ${grp.name} переведена: ${grp.course} курс → ${nextCourse} курс`,
+            actorId: user.id,
+          },
+        });
+      });
+      return NextResponse.json({ ok: true, message: `Группа ${grp.name} переведена на ${nextCourse} курс.` });
+    }
+
+    if (parsed.action === 'CREATE_GROUP') {
+      const spec = parsed.specialtyId
+        ? await prisma.specialty.findUnique({ where: { id: parsed.specialtyId } })
+        : await prisma.specialty.findFirst();
+      if (!spec) return NextResponse.json({ error: 'Специальность не найдена' }, { status: 404 });
+      const lang = /-1\s*$/.test(parsed.name.trim()) ? 'kk' : 'ru';
+      const created = await prisma.group.create({
+        data: {
+          name: parsed.name.trim(),
+          specialtyId: spec.id,
+          course: parsed.course,
+          admissionYear: new Date().getFullYear(),
+          language: lang,
+        },
+      });
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'GROUP',
+          entityId: created.id,
+          action: `Создана новая группа ${created.name} (${spec.nameRu})`,
+          actorId: user.id,
+        },
+      });
+      return NextResponse.json({ ok: true, group: created, message: `Группа ${created.name} создана.` }, { status: 201 });
+    }
+
+    if (parsed.action === 'BULK_ACCOUNTS') {
+      const targets = await prisma.user.findMany({
+        where: { id: { in: parsed.userIds } },
+        select: { id: true, fullName: true, login: true, widgetConfigJson: true },
+      });
+      if (parsed.accountAction === 'RESET_PASSWORD') {
+        const hash = await hashPassword(parsed.newPassword);
+        for (const t of targets) {
+          const nextCfg = mergeWidgetConfig(t.widgetConfigJson, { mustChangePassword: true });
+          await prisma.user.update({
+            where: { id: t.id },
+            data: { passwordHash: hash, pinHash: null, isActive: true, widgetConfigJson: nextCfg as object },
+          });
+        }
+      } else if (parsed.accountAction === 'OPEN_ACCESS') {
+        await prisma.user.updateMany({ where: { id: { in: parsed.userIds } }, data: { isActive: true } });
+      } else if (parsed.accountAction === 'CLOSE_ACCESS') {
+        await prisma.user.updateMany({ where: { id: { in: parsed.userIds } }, data: { isActive: false } });
+      } else if (parsed.accountAction === 'LOGOUT_ALL') {
+        const stamp = new Date().toISOString();
+        for (const t of targets) {
+          const nextCfg = mergeWidgetConfig(t.widgetConfigJson, { forcedLogoutAt: stamp });
+          await prisma.user.update({ where: { id: t.id }, data: { widgetConfigJson: nextCfg as object } });
+        }
+      }
+      const actionMap = {
+        RESET_PASSWORD: `Сброс пароля (${parsed.newPassword})`,
+        LOGOUT_ALL: 'Выход на всех устройствах',
+        OPEN_ACCESS: 'Открытие доступа',
+        CLOSE_ACCESS: 'Закрытие доступа',
+      };
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'ACCOUNTS',
+          entityId: targets[0]?.id || user.id,
+          action: `${actionMap[parsed.accountAction]} для ${targets.length} учётн. записей`,
+          actorId: user.id,
+        },
+      });
+      return NextResponse.json({
+        ok: true,
+        message: `${actionMap[parsed.accountAction]} выполнено для ${targets.length} пользователей.`,
+      });
+    }
+
+    if (parsed.action === 'SAVE_ROLE_PERMISSIONS') {
+      await prisma.systemSetting.upsert({
+        where: { key: 'role_permissions_matrix_json' },
+        update: { value: JSON.stringify(parsed.matrix) },
+        create: {
+          key: 'role_permissions_matrix_json',
+          value: JSON.stringify(parsed.matrix),
+          description: 'Матрица ролей и доступов колледжа',
+        },
+      });
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'SETTINGS',
+          entityId: 'role_permissions',
+          action: 'Обновлена матрица ролей и доступов',
+          actorId: user.id,
+        },
+      });
+      return NextResponse.json({ ok: true, message: 'Права ролей сохранены.' });
+    }
+
+    if (parsed.action === 'SAVE_COLLEGE_SETTINGS') {
+      for (const [key, value] of Object.entries(parsed.settings)) {
+        await prisma.systemSetting.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value },
+        });
+      }
+      await prisma.auditLog.create({
+        data: {
+          entityType: 'SETTINGS',
+          entityId: 'college_settings',
+          action: `Обновлены настройки колледжа (${Object.keys(parsed.settings).join(', ')})`,
+          actorId: user.id,
+        },
+      });
+      return NextResponse.json({ ok: true, message: 'Настройки колледжа сохранены.' });
+    }
+
+    if (parsed.action === 'ADD_DEPARTMENT') {
+      const code = `DEPT-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const dep = await prisma.department.create({
+        data: {
+          code,
+          nameRu: parsed.nameRu,
+          nameKk: parsed.nameRu,
+          nameEn: parsed.nameRu,
+        },
+      });
+      return NextResponse.json({ ok: true, department: dep, message: `Отделение «${dep.nameRu}» добавлено.` }, { status: 201 });
+    }
+
+    if (parsed.action === 'CREATE_SUPPORT_TICKET') {
+      const row = await prisma.systemSetting.findUnique({ where: { key: 'support_tickets_json' } });
+      let list: Array<Record<string, unknown>> = [];
+      try {
+        if (row?.value) list = JSON.parse(row.value);
+      } catch {
+        list = [];
+      }
+      const nextNum = list.length > 0 ? Number(list[0].number || list.length) + 1 : 13;
+      const ticket = {
+        id: crypto.randomBytes(4).toString('hex'),
+        number: nextNum,
+        category: parsed.category,
+        description: parsed.description,
+        allowSupportLogin: parsed.allowSupportLogin,
+        status: 'В работе',
+        createdAt: new Date().toISOString(),
+        createdBy: user.fullName,
+      };
+      list.unshift(ticket);
+      await prisma.systemSetting.upsert({
+        where: { key: 'support_tickets_json' },
+        update: { value: JSON.stringify(list) },
+        create: { key: 'support_tickets_json', value: JSON.stringify(list) },
+      });
+      return NextResponse.json({ ok: true, ticket, message: `Заявка № ${nextNum} отправлена в техподдержку.` }, { status: 201 });
     }
 
     return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
   } catch (err) {
     if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: err.issues[0]?.message || 'Проверьте заполненные поля' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: err.issues[0]?.message || 'Проверьте заполненные поля' }, { status: 400 });
     }
     console.error('[Admin College POST]', err);
     return NextResponse.json({ error: 'Ошибка управления колледжем' }, { status: 400 });

@@ -28,6 +28,7 @@ interface AuditTeacherRow {
 
 interface AuditResponse {
   hoursPerPair: number;
+  isTeacherView?: boolean;
   summary: {
     activeTeachersCount: number;
     totalWeeklyHours: number;
@@ -67,7 +68,14 @@ export default function WorkloadAuditPage() {
   React.useEffect(() => {
     void (async () => {
       const res = await fetch('/api/workload-audit', { cache: 'no-store' });
-      if (res.ok) setData(await res.json());
+      if (res.ok) {
+        const payload: AuditResponse = await res.json();
+        setData(payload);
+        if (payload.isTeacherView && payload.teachers[0]) {
+          setOnlyWithHours(false);
+          setExpanded({ [payload.teachers[0].teacherId]: true });
+        }
+      }
     })();
   }, []);
 
@@ -121,7 +129,7 @@ export default function WorkloadAuditPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
             <Clock className="h-6 w-6 text-[#EA580C]" />
-            Вычитка преподавателей
+            {data?.isTeacherView ? 'Моя вычитка часов' : 'Вычитка преподавателей'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
             Фактические часы по расписанию (1 пара = 2 ак. ч.): разбивка по дням, итог за неделю/месяц и выгрузка ведомости по Приказу №130 (Приложение 7) для каждого педагога. Замены на учёт часов не влияют.

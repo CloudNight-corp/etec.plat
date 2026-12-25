@@ -142,11 +142,24 @@ export async function GET(req: Request) {
       }),
       ['DISPATCHER', 'ADMIN'].includes(user.role)
         ? prisma.schedule.findMany({
-            include: { stream: true },
+            include: {
+              stream: {
+                include: {
+                  subject: { select: { nameRu: true } },
+                  group: { select: { id: true, name: true } },
+                  teacher: { select: { id: true, fullName: true } },
+                },
+              },
+            },
           })
         : Promise.resolve([]),
       prisma.group.findMany({
-        select: { id: true, name: true, course: true },
+        select: {
+          id: true,
+          name: true,
+          course: true,
+          specialty: { select: { nameRu: true } },
+        },
         orderBy: { name: 'asc' },
       }),
       ['DISPATCHER', 'ADMIN'].includes(user.role)
@@ -241,7 +254,28 @@ export async function GET(req: Request) {
     inactiveGroups,
     showAll: showAllParam,
     totalTemplateSchedules: schedules.length,
-    groups,
+    groups: groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      course: g.course,
+      specialtyName: g.specialty?.nameRu || '',
+    })),
+    allCollegeSlots: allCollegeSchedules.map((sc) => ({
+      id: sc.id,
+      streamId: sc.streamId,
+      dayOfWeek: sc.dayOfWeek,
+      pairNumber: sc.pairNumber,
+      startTime: sc.startTime,
+      endTime: sc.endTime,
+      room: sc.room,
+      building: sc.building,
+      classType: sc.classType,
+      teacherId: sc.substituteTeacherId || sc.stream.teacherId,
+      teacherName: sc.stream.teacher.fullName,
+      groupId: sc.stream.groupId,
+      groupName: sc.stream.group.name,
+      subjectName: cleanSubjectDisplayName(sc.stream.subject.nameRu),
+    })),
     curatedGroups,
     streams: streams.map((st) => ({
       ...st,
