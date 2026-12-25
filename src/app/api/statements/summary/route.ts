@@ -8,7 +8,8 @@ import {
   resolveOutcomesForStatement,
   type ResolvedStatementOutcomes,
 } from '@/lib/rup-outcomes';
-import { getRupOutcomesCatalog } from '@/lib/rup-outcomes-db';
+import { getAllStreamRoBindings, getRupOutcomesCatalog } from '@/lib/rup-outcomes-db';
+import { isStatusPublished } from '@/lib/statement-visibility';
 import {
   computeSubjectCardTotals,
   courseAndTermToRupSemester,
@@ -50,11 +51,20 @@ function parseRequestMeta(comment: string | null): { period?: string; groupId?: 
 }
 
 function isKazakhText(text: string): boolean {
+  // Strip leading module/RO prefixes first — Russian groups often have "КМ 7 Программирование C#"
+  // where "КМ" is a module code, NOT a Kazakh discipline name!
+  const body = text
+    .trim()
+    .replace(/^(?:(?:жмм|оом|бм|км|пм)\s*0?\d+\.?\s*[,;:\-–·]*\s*)+/i, '')
+    .replace(/^(?:(?:о\.?\s*н\.?|р\.?\s*о\.?)\s*\d+(?:\.\d+)?\.?\s*[,;:\-–·/]*\s*)+/i, '')
+    .trim();
+  if (!body) {
+    return /^(?:жмм|он)\s+\d/i.test(text.trim());
+  }
   return (
-    /[әіңғүұқөһ]/i.test(text) ||
-    /^(?:жмм|км|он)\s+\d/i.test(text.trim()) ||
-    /\b(?:мен|және|негіздері|басқару|жүйелері|қорғау|оқыту|тәжірибе|сызу|дене\s+шынықтыру|кәсіпкерлік|экономикасы|тану|машиналары|трансформаторлар|технологиялар|қауіпсіздік|өндірісті|ұйымдастыру|құру|пайдалану|жөндеу)\b/i.test(
-      text
+    /[әіңғүұқөһ]/i.test(body) ||
+    /\b(?:мен|және|негіздері|басқару|жүйелері|қорғау|оқыту|тәжірибе|сызу|дене\s+шынықтыру|кәсіпкерлік|экономикасы|тану|машиналары|трансформаторлар|технологиялар|қауіпсіздік|өндірісті|ұйымдастыру|құру|пайдалану|жөндеу|бағдарламалау|құрылымы|қызметі|талдау|есептеу)\b/i.test(
+      body
     )
   );
 }
@@ -229,7 +239,7 @@ export async function GET(req: Request) {
       : {}),
   };
 
-  const [group, thresholdSetting, rupCatalog, subjectCardsSetting] = await Promise.all([
+  const [group, thresholdSetting, rupCatalog, subjectCardsSetting, roBindings] = await Promise.all([
     prisma.group.findUnique({
       where: { id: groupId },
       include: {
@@ -243,6 +253,7 @@ export async function GET(req: Request) {
           where: streamWhere,
           include: {
             subject: true,
+            teacher: { select: { id: true, fullName: true } },
             grades: true,
             statements: { include: { rows: true } },
           },
@@ -257,6 +268,7 @@ export async function GET(req: Request) {
     prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
     getRupOutcomesCatalog(),
     prisma.systemSetting.findUnique({ where: { key: 'subject_catalog_configs_json' } }),
+    getAllStreamRoBindings(),
   ]);
 
   if (!group) {
@@ -312,6 +324,12 @@ export async function GET(req: Request) {
     if (/факультатив/i.test(cleanName)) continue;
 
     const isPe = isPeSubject(cleanName);
+    const streamStmtBinding =
+      s.statements
+        .map((sm) => roBindings[`stmt:${sm.id}`])
+        .find((b) => Boolean(b)) ||
+      roBindings[`stream:${s.id}`] ||
+      null;
     let resolved = rupCatalog
       ? resolveOutcomesForStatement({
           catalog: rupCatalog,
@@ -319,6 +337,7 @@ export async function GET(req: Request) {
           specialtyCode: group.specialty?.code,
           admissionYear: group.admissionYear,
           subjectName: cleanName,
+          manualBinding: streamStmtBinding,
         })
       : null;
     // Never bind non-PE subjects (e.g. "ОН 1.1. Сызу негіздері") to ООМ 1 (PE)
@@ -328,7 +347,7 @@ export async function GET(req: Request) {
 
     const hasFilledOfficialStmt = s.statements.some(
       (sm) =>
-        (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') &&
+        isStatusPublished(sm.status) &&
         sm.rows.some((r) => r.finalScore !== null)
     );
 
@@ -390,6 +409,27 @@ export async function GET(req: Request) {
 
   const mergedBuckets = Array.from(bucketMap.values());
 
+  // Sort columns cleanly: Basic modules (ООМ/ЖММ) first -> Professional (ПМ/КМ) -> by module/RO number -> alphabetically
+  mergedBuckets.sort((a, b) => {
+    if (a.academicYear !== b.academicYear) return a.academicYear.localeCompare(b.academicYear);
+    if (a.semester !== b.semester) return a.semester - b.semester;
+    const rankKind = (bk: MergedSubjectBucket) => {
+      if (bk.isPe) return 0;
+      if (bk.resolved?.module?.kind === 'BASIC') return 1;
+      if (bk.resolved?.module?.kind === 'PRO') return 2;
+      return 3;
+    };
+    const ka = rankKind(a);
+    const kb = rankKind(b);
+    if (ka !== kb) return ka - kb;
+    const ma = a.resolved?.module?.num ?? 999;
+    const mb = b.resolved?.module?.num ?? 999;
+    if (ma !== mb) return ma - mb;
+    const nameA = a.rawNames[0] || '';
+    const nameB = b.rawNames[0] || '';
+    return compareKzRu(nameA, nameB);
+  });
+
   // Compute exact RUP study hours excluding exam/attestation hours.
   // Priority: 1) Admin Subject Card per-semester hours, 2) Official RUP PE semester hours (48h in sem 3, not 120h!),
   // 3) Subject net hoursTotal excluding attestation (8h).
@@ -439,12 +479,24 @@ export async function GET(req: Request) {
   }
 
   const subjects = mergedBuckets.map((b) => {
-    const hasExamStmt = b.streams.some((s) =>
-      s.statements.some((sm) => sm.type === 'EXAM')
-    );
-    const hasCreditStmt = b.streams.some((s) =>
-      s.statements.some((sm) => sm.type === 'CREDIT')
-    );
+    const allBucketStmts = b.streams.flatMap((s) => s.statements);
+    const publishedBucketStmts = allBucketStmts.filter((sm) => isStatusPublished(sm.status));
+    const approvedBucketStmts = allBucketStmts.filter((sm) => sm.status === 'APPROVED');
+    const draftBucketStmts = allBucketStmts.filter((sm) => sm.status === 'DRAFT');
+
+    const submissionStatus: 'APPROVED' | 'SUBMITTED' | 'DRAFT' | 'NOT_CREATED' =
+      approvedBucketStmts.length > 0
+        ? 'APPROVED'
+        : publishedBucketStmts.length > 0
+        ? 'SUBMITTED'
+        : draftBucketStmts.length > 0
+        ? 'DRAFT'
+        : 'NOT_CREATED';
+
+    const hasExamStmt = publishedBucketStmts.some((sm) => sm.type === 'EXAM') ||
+      allBucketStmts.some((sm) => sm.type === 'EXAM');
+    const hasCreditStmt = publishedBucketStmts.some((sm) => sm.type === 'CREDIT') ||
+      allBucketStmts.some((sm) => sm.type === 'CREDIT');
     const tarificationStreams = b.streams.filter((s) => !s.code.startsWith('SCH-'));
     const hasExamAttestation = tarificationStreams.some(
       (s) => s.subject.hoursAttestation > 0 && s.subject.hoursAttestation <= 16
@@ -479,6 +531,17 @@ export async function GET(req: Request) {
       : 'Практика';
 
     const courseworkStream = b.streams.find((s) => s.courseworkEnabled);
+    const moduleCode = b.resolved?.module
+      ? formatModuleCodeForLang(b.resolved.module, preferKk)
+      : null;
+    const roLabel =
+      b.resolved?.activeOutcomes && b.resolved.activeOutcomes.length > 0
+        ? b.resolved.activeOutcomes
+            .map((o) =>
+              preferKk ? o.codeKk || o.code.replace(/^РО\b/i, 'ОН') : o.code.replace(/^ОН\b/i, 'РО')
+            )
+            .join(', ')
+        : null;
 
     return {
       streamId: b.primaryStreamId,
@@ -492,6 +555,11 @@ export async function GET(req: Request) {
       semester: b.semester,
       isExam,
       controlFormLabel,
+      submissionStatus,
+      statementNumbers: publishedBucketStmts.map((sm) => sm.number),
+      teacherName: b.streams[0]?.teacher?.fullName || null,
+      moduleCode,
+      roLabel,
       courseworkEnabled: Boolean(courseworkStream),
       courseworkHours: courseworkStream?.courseworkHours ?? null,
     };
@@ -546,8 +614,11 @@ export async function GET(req: Request) {
       let bestJournal: { score: number; letter: string | null } | null = null;
 
       for (const stream of bucket.streams) {
-        const examStmt = stream.statements.find((sm) => sm.type === 'EXAM');
-        const creditStmt = stream.statements.find((sm) => sm.type === 'CREDIT');
+        // Б-33 «Видимость по статусу»: ONLY SUBMITTED and APPROVED statements enter Summary!
+        // DRAFT statements belong strictly to their author teacher and NEVER affect Summary/GPA/Scholarship.
+        const publishedStmts = stream.statements.filter((sm) => isStatusPublished(sm.status));
+        const examStmt = publishedStmts.find((sm) => sm.type === 'EXAM');
+        const creditStmt = publishedStmts.find((sm) => sm.type === 'CREDIT');
 
         const examRow = examStmt?.rows.find(
           (r) => r.studentId === st.id && r.finalScore !== null
@@ -577,7 +648,9 @@ export async function GET(req: Request) {
           }
         }
 
-        if (!bestExam && !bestCredit) {
+        // Only fall back to journal grades if this stream has NO draft statement (so drafts never leak via journal)
+        const hasDraftStmt = stream.statements.some((sm) => sm.status === 'DRAFT');
+        if (!bestExam && !bestCredit && !hasDraftStmt && publishedStmts.length === 0) {
           const stGrades = stream.grades.filter((g) => g.studentId === st.id);
           if (stGrades.length > 0) {
             const calc = calculateStreamSummary(stGrades, stream.subject.controlForm);
@@ -624,13 +697,64 @@ export async function GET(req: Request) {
     };
   });
 
-  // Mark which subjects have at least 1 score (used to hide empty subjects by default on UI)
+  // Mark which subjects have at least 1 published score
   const subjectsWithActivity = subjects.map((sub) => ({
     ...sub,
     hasAnyScore: students.some(
       (st) => st.scoresByStream[sub.streamId]?.score !== null && st.scoresByStream[sub.streamId]?.score !== undefined
     ),
   }));
+
+  // Б-35 Сверка «ничего не потеряно»: verify EVERY SUBMITTED/APPROVED statement of this group is represented in subjects
+  const representedStatementNumbers = new Set(
+    subjectsWithActivity.flatMap((s) => s.statementNumbers || [])
+  );
+  const allPublishedStatements = group.streams.flatMap((stream) =>
+    stream.statements
+      .filter((sm) => isStatusPublished(sm.status))
+      .map((sm) => ({
+        id: sm.id,
+        number: sm.number,
+        status: sm.status,
+        type: sm.type,
+        subjectName: cleanSubjectDisplayName(
+          preferKk
+            ? stream.customTitleKk || stream.subject.nameKk || stream.subject.nameRu
+            : stream.customTitleRu || stream.subject.nameRu
+        ),
+      }))
+  );
+  const missingPublishedStatements = allPublishedStatements.filter(
+    (sm) => !representedStatementNumbers.has(sm.number)
+  );
+
+  const approvedSubjectsCount = subjectsWithActivity.filter(
+    (s) => s.submissionStatus === 'APPROVED'
+  ).length;
+  const submittedSubjectsCount = subjectsWithActivity.filter(
+    (s) => s.submissionStatus === 'APPROVED' || s.submissionStatus === 'SUBMITTED'
+  ).length;
+  const draftSubjectsCount = subjectsWithActivity.filter(
+    (s) => s.submissionStatus === 'DRAFT'
+  ).length;
+  const notCreatedSubjectsCount = subjectsWithActivity.filter(
+    (s) => s.submissionStatus === 'NOT_CREATED'
+  ).length;
+  const isPreliminary =
+    subjectsWithActivity.length > 0 && approvedSubjectsCount < subjectsWithActivity.length;
+
+  const reconciliation = {
+    totalSubjects: subjectsWithActivity.length,
+    submittedCount: submittedSubjectsCount,
+    approvedCount: approvedSubjectsCount,
+    draftCount: draftSubjectsCount,
+    notCreatedCount: notCreatedSubjectsCount,
+    isPreliminary,
+    publishedStatementsTotal: allPublishedStatements.length,
+    publishedStatementsInSummary:
+      allPublishedStatements.length - missingPublishedStatements.length,
+    missingPublishedStatements,
+  };
 
   if (format === 'xlsx') {
     const buffer = await generateGroupSummaryXlsx({
@@ -639,6 +763,10 @@ export async function GET(req: Request) {
       course: group.course,
       semester,
       periodLabel,
+      isPreliminary,
+      reconciliationSummary: isPreliminary
+        ? `Предварительная сводная: сдано ${submittedSubjectsCount}, утверждено ${approvedSubjectsCount} из ${subjectsWithActivity.length} предметов`
+        : undefined,
       subjects: subjectsWithActivity,
       students,
     });
@@ -679,5 +807,6 @@ export async function GET(req: Request) {
     subjects: subjectsWithActivity,
     students,
     stats,
+    reconciliation,
   });
 }

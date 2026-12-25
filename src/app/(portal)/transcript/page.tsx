@@ -16,6 +16,7 @@ import {
   labelFundingType,
 } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import { isStatusPublished } from '@/lib/statement-visibility';
 import { isPeSubjectName } from '@/lib/subgroups';
 import { pickLocalized, pickLocalizedQualification } from '@/lib/utils';
 
@@ -79,6 +80,7 @@ export default async function TranscriptPage({
           subject: true,
           grades: { where: { studentId: student.id } },
           statements: {
+            where: { status: { in: ['SUBMITTED', 'APPROVED'] } },
             include: { rows: { where: { studentId: student.id } } },
           },
         },
@@ -111,8 +113,9 @@ export default async function TranscriptPage({
       ? `PE:${s.academicYear}:${s.semester}`
       : `${s.academicYear}:${s.semester}:${cleanName.toLowerCase().replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ').trim()}`;
 
-    const examRow = s.statements.find((sm) => sm.type === 'EXAM')?.rows[0] ?? null;
-    const creditRow = s.statements.find((sm) => sm.type === 'CREDIT')?.rows[0] ?? null;
+    const publishedStmts = s.statements.filter((sm) => isStatusPublished(sm.status));
+    const examRow = publishedStmts.find((sm) => sm.type === 'EXAM')?.rows[0] ?? null;
+    const creditRow = publishedStmts.find((sm) => sm.type === 'CREDIT')?.rows[0] ?? null;
     const bestStmtRow =
       examRow && examRow.finalScore !== null
         ? examRow

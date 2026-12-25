@@ -26,6 +26,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  SearchableSelect,
+  SUBJECT_GROUP_ORDER,
+  categorizeSubjectName,
+} from '@/components/ui/searchable-select';
 import { Dictionary } from '@/lib/i18n';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { AppLocale, pickLocalized } from '@/lib/utils';
@@ -863,17 +868,22 @@ export function JournalClient({
                     })}
                   </div>
                 ) : (
-                  <select
+                  <SearchableSelect
                     value={activeSubjectName}
-                    onChange={(e) => handleSelectSubject(e.target.value)}
-                    className="h-9 w-full max-w-lg rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-[#182840]"
-                  >
-                    {subjectBuckets.map((b) => (
-                      <option key={b.subjectName} value={b.subjectName}>
-                        {b.subjectName} ({b.streams.length} гр.)
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleSelectSubject}
+                    options={subjectBuckets.map((b) => ({
+                      value: b.subjectName,
+                      label: b.subjectName,
+                      group: categorizeSubjectName(b.subjectName),
+                      badge: `${b.streams.length} гр.`,
+                      keywords: b.streams.map((s) => `${s.group.name} ${s.teacher.fullName}`).join(' '),
+                    }))}
+                    groupOrder={SUBJECT_GROUP_ORDER}
+                    placeholder="Выберите предмет..."
+                    searchPlaceholder="Поиск предмета, модуля, группы или преподавателя..."
+                    className="w-full max-w-xl"
+                    buttonClassName="h-9 text-xs"
+                  />
                 )}
               </div>
 

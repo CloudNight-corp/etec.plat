@@ -797,6 +797,7 @@ export interface GroupSummarySubjectCol {
   hoursTotal: number;
   controlFormLabel: string;
   isExam?: boolean;
+  submissionStatus?: 'APPROVED' | 'SUBMITTED' | 'DRAFT' | 'NOT_CREATED';
   academicYear?: string;
   semester?: number;
 }
@@ -821,6 +822,8 @@ export interface GroupSummaryExportInput {
   course: number;
   semester: number;
   periodLabel?: string;
+  isPreliminary?: boolean;
+  reconciliationSummary?: string;
   subjects: GroupSummarySubjectCol[];
   students: GroupSummaryStudentRow[];
 }
@@ -848,8 +851,15 @@ export async function generateGroupSummaryXlsx(
 
   // Row 1: Title
   ws.mergeCells(1, 1, 1, lastCol);
-  ws.getCell(1, 1).value = 'СВОДНАЯ ВЕДОМОСТЬ';
-  ws.getCell(1, 1).font = { name: 'Times New Roman', bold: true, size: 14 };
+  ws.getCell(1, 1).value = input.isPreliminary
+    ? 'СВОДНАЯ ВЕДОМОСТЬ (ПРЕДВАРИТЕЛЬНАЯ)'
+    : 'СВОДНАЯ ВЕДОМОСТЬ';
+  ws.getCell(1, 1).font = {
+    name: 'Times New Roman',
+    bold: true,
+    size: 14,
+    color: input.isPreliminary ? { argb: 'FF9A3412' } : { argb: 'FF000000' },
+  };
   ws.getCell(1, 1).alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(1).height = 24;
 
@@ -857,6 +867,18 @@ export async function generateGroupSummaryXlsx(
   ws.mergeCells(2, 1, 2, 7);
   ws.getCell(2, 1).value = `Оқу жылы/ Учебный год: ${input.academicYear}`;
   ws.getCell(2, 1).font = { name: 'Times New Roman', bold: true, size: 10 };
+  if (input.reconciliationSummary) {
+    ws.mergeCells(2, 8, 2, lastCol);
+    ws.getCell(2, 8).value = input.reconciliationSummary;
+    ws.getCell(2, 8).font = {
+      name: 'Times New Roman',
+      bold: true,
+      italic: true,
+      size: 9.5,
+      color: { argb: 'FF9A3412' },
+    };
+    ws.getCell(2, 8).alignment = { horizontal: 'right', vertical: 'middle' };
+  }
 
   ws.mergeCells(3, 1, 3, 5);
   ws.getCell(3, 1).value = `Топ/ Группа: ${input.groupName}`;
@@ -1009,8 +1031,19 @@ export async function generateGroupSummaryXlsx(
         const c2 = c1 + 1;
         if (subj) {
           const val = st.scoresByStream[subj.streamId];
-          row.getCell(c1).value = val && val.score !== null ? Math.round(val.score) : '';
-          row.getCell(c2).value = val && val.trad5 !== null ? val.trad5 : '';
+          if (val && val.score !== null) {
+            row.getCell(c1).value = Math.round(val.score);
+            row.getCell(c2).value = val.trad5 !== null ? val.trad5 : '';
+          } else if (subj.submissionStatus === 'DRAFT') {
+            row.getCell(c1).value = 'Не сдана';
+            row.getCell(c2).value = '';
+          } else if (subj.submissionStatus === 'NOT_CREATED') {
+            row.getCell(c1).value = 'Не созд.';
+            row.getCell(c2).value = '';
+          } else {
+            row.getCell(c1).value = '';
+            row.getCell(c2).value = '';
+          }
         }
       }
       row.getCell(startStatsCol).value = st.evaluation.count5;

@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import * as React from 'react';
+import { AdminRenameSubjects } from '@/components/admin-rename-subjects';
 import { AdminSubjectCatalog } from '@/components/admin-subject-catalog';
 import { StatementFixPanel } from '@/components/statement-fix-panel';
 import { SubgroupSplitManager } from '@/components/subgroup-split-manager';
@@ -48,6 +49,7 @@ import { Input } from '@/components/ui/input';
 type AdminSection =
   | 'STAFF'
   | 'SUBJECT_CATALOG'
+  | 'RENAME_SUBJECTS'
   | 'SUBJECTS'
   | 'SUBGROUPS'
   | 'STATEMENT_FIX'
@@ -610,6 +612,7 @@ export function AdminPortalWorkspace() {
   }> = [
     { key: 'STAFF', group: 'КАДРЫ И УЧЁБА', label: 'Сотрудники', icon: Users, badge: workingCount },
     { key: 'SUBJECT_CATALOG', group: 'КАДРЫ И УЧЁБА', label: 'Справочник предметов', icon: BookOpen, badge: data?.subjects.length },
+    { key: 'RENAME_SUBJECTS', group: 'КАДРЫ И УЧЁБА', label: 'Названия в группах (Б-36)', icon: Pencil },
     {
       key: 'SUBJECTS',
       group: 'КАДРЫ И УЧЁБА',
@@ -1744,6 +1747,9 @@ export function AdminPortalWorkspace() {
 
           {/* SECTION 2B: ДЕЛЕНИЕ НА ПОДГРУППЫ (Б-28) */}
           {section === 'SUBGROUPS' && <SubgroupSplitManager canEditProp={true} />}
+
+          {/* SECTION 2B2: БЕЗОПАСНОЕ ПЕРЕИМЕНОВАНИЕ ПРЕДМЕТОВ (Б-36) */}
+          {section === 'RENAME_SUBJECTS' && <AdminRenameSubjects />}
 
           {/* SECTION 2C: ДУБЛИ И ПРАВКА ВЕДОМОСТЕЙ (Б-29 / Б-30) */}
           {section === 'STATEMENT_FIX' && <StatementFixPanel />}

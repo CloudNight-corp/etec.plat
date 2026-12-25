@@ -10,6 +10,10 @@ import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
 import {
+  canUserViewStatement,
+  isStatusPublished,
+} from '@/lib/statement-visibility';
+import {
   getAllowedActiveStudentsForStream,
   isStudentAllowedInStream,
 } from '@/lib/subgroups-db';
@@ -139,6 +143,21 @@ export async function GET(req: Request) {
     if (!statement) {
       return NextResponse.json({ error: 'Ведомость не найдена' }, { status: 404 });
     }
+
+    // Б-33 «Видимость по статусу»: server-enforced guard against viewing someone else's DRAFT by direct URL!
+    const vis = canUserViewStatement({
+      userId: user.id,
+      userRole: user.role,
+      statementStatus: statement.status,
+      streamTeacherId: statement.stream.teacherId,
+      isManualRegistrarDraft: statement.stream.code.startsWith('MAN-'),
+    });
+    if (!vis.allowed) {
+      return NextResponse.json(
+        { error: vis.reason || 'Ведомость ещё не сдана преподавателем' },
+        { status: 403 }
+      );
+    }
     const deadline =
       statement.type === 'CREDIT'
         ? statement.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
@@ -192,6 +211,7 @@ export async function GET(req: Request) {
         ...statement,
         courseworkApplies,
         missingCourseworkCount,
+        isSupportDraftView: vis.isSupportDraftView,
         stream: {
           ...statement.stream,
           subject: {
@@ -235,16 +255,15 @@ export async function GET(req: Request) {
     ? { teacherId: user.id, isArchived: false }
     : { isArchived: false };
 
-  // Draft Privacy Rule:
+  // Б-33 «Видимость по статусу»:
   // - Teachers see all their own statements (DRAFT, SUBMITTED, APPROVED).
-  // - Director sees APPROVED.
-  // - Dept Head & Registrar see SUBMITTED + APPROVED from teachers, plus only their own/manual DRAFTs
-  //   (unfinished teacher drafts remain private until teacher clicks "Сдать ведомость").
-  // - Admin sees everything.
+  // - Director sees SUBMITTED + APPROVED.
+  // - Dept Head & Registrar see SUBMITTED + APPROVED + only their own/manual MAN-* drafts.
+  // - Admin sees SUBMITTED + APPROVED + can inspect drafts for support (marked as draft).
   const statementWhere = isTeacher
     ? { stream: { teacherId: user.id } }
     : isDirector
-    ? { status: 'APPROVED' as StatementStatus }
+    ? { status: { in: ['SUBMITTED', 'APPROVED'] as StatementStatus[] } }
     : user.role === 'ADMIN'
     ? {}
     : {
@@ -255,7 +274,7 @@ export async function GET(req: Request) {
         ],
       };
 
-  const [statementsRaw, streamsRaw, groups, teachers, allEditRequests] = await Promise.all([
+  const [statementsRaw, streamsRaw, groups, teachers, allEditRequests, allStreamStatuses] = await Promise.all([
     prisma.gradeStatement.findMany({
       where: statementWhere,
       include: {
@@ -306,6 +325,12 @@ export async function GET(req: Request) {
         })
       : Promise.resolve([]),
     getStatementEditRequests(),
+    // Lightweight status-only check for Б-33 «Не сданы» block (NO scores, NO draft content!)
+    !isTeacher
+      ? prisma.gradeStatement.findMany({
+          select: { streamId: true, status: true, type: true },
+        })
+      : Promise.resolve([]),
   ]);
 
   const statements = statementsRaw.map((st) => ({
@@ -352,12 +377,58 @@ export async function GET(req: Request) {
     ? allEditRequests
     : allEditRequests.filter((r) => r.teacherId === user.id);
 
+  // Б-33 «Не сданы»: list of streams that do NOT yet have a SUBMITTED/APPROVED statement.
+  // Strictly exposes ONLY subject, group, teacher, deadline, and status ('DRAFT' | 'NOT_CREATED') — NEVER draft scores or links!
+  const publishedStreamIds = new Set(
+    allStreamStatuses
+      .filter((s) => s.status === 'SUBMITTED' || s.status === 'APPROVED')
+      .map((s) => s.streamId)
+  );
+  const draftStreamIds = new Set(
+    allStreamStatuses.filter((s) => s.status === 'DRAFT').map((s) => s.streamId)
+  );
+  const unsubmittedStreams = !isTeacher
+    ? streams
+        .filter((s) => !publishedStreamIds.has(s.id) && !/факультатив/i.test(s.subject.nameRu))
+        .map((s) => ({
+          streamId: s.id,
+          groupId: s.group.id,
+          groupName: s.group.name,
+          subjectName: cleanSubjectDisplayName(
+            s.group.language === 'kk'
+              ? s.customTitleKk || s.subject.nameKk || s.subject.nameRu
+              : s.customTitleRu || s.subject.nameRu
+          ),
+          teacherId: s.teacher.id,
+          teacherName: s.teacher.fullName,
+          academicYear: s.academicYear,
+          semester: s.semester,
+          deadline: s.pk2Deadline?.toISOString() || policy.deadlines.creditDefault,
+          draftState: (draftStreamIds.has(s.id) ? 'DRAFT' : 'NOT_CREATED') as
+            | 'DRAFT'
+            | 'NOT_CREATED',
+        }))
+    : [];
+
+  // Teacher draft summary («Не сдано: N» + fully filled drafts alert)
+  const teacherDrafts = isTeacher
+    ? enrichedStatements.filter((s) => s.status === 'DRAFT')
+    : [];
+  const teacherDraftSummary = {
+    draftCount: teacherDrafts.length,
+    fullyFilledCount: teacherDrafts.filter(
+      (s) => s._count.rows > 0 && s.filledRowsCount >= s._count.rows
+    ).length,
+  };
+
   return NextResponse.json({
     role: user.role,
     userId: user.id,
     canUseManualEditor: isEditor,
     statements: enrichedStatements,
     editRequests: visibleEditRequests,
+    unsubmittedStreams,
+    teacherDraftSummary,
     streams: streams.map((s) => ({
       ...s,
       creditDeadline: s.pk2Deadline?.toISOString() || policy.deadlines.creditDefault,
@@ -658,6 +729,7 @@ const patchStatementSchema = z.object({
       'DECIDE_EDIT_REQUEST',
       'COMPLETE_INDIVIDUAL_EDIT',
       'OPEN_COURSEWORK_GRADING',
+      'REMIND_UNSUBMITTED',
     ])
     .default('SAVE_ROWS'),
   // For REQUEST_EDIT / DECIDE_EDIT_REQUEST
@@ -882,6 +954,54 @@ export async function PATCH(req: Request) {
       });
 
       return NextResponse.json({ ok: true, request: target });
+    }
+
+    if (parsed.action === 'REMIND_UNSUBMITTED') {
+      if (!['DEPT_HEAD', 'REGISTRAR', 'DIRECTOR', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json(
+          { error: 'Напоминать преподавателям о сдаче ведомости могут только руководство и Офис-регистратор' },
+          { status: 403 }
+        );
+      }
+      if (!parsed.streamId) {
+        return NextResponse.json({ error: 'streamId обязателен' }, { status: 400 });
+      }
+      const targetStream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: {
+          subject: true,
+          group: true,
+          teacher: { select: { id: true, fullName: true } },
+        },
+      });
+      if (!targetStream) {
+        return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
+      }
+      const subjLabel = cleanSubjectDisplayName(
+        targetStream.group.language === 'kk'
+          ? targetStream.customTitleKk || targetStream.subject.nameKk || targetStream.subject.nameRu
+          : targetStream.customTitleRu || targetStream.subject.nameRu
+      );
+      await prisma.$transaction(async (tx) => {
+        await tx.notification.create({
+          data: {
+            userId: targetStream.teacherId,
+            type: 'STATEMENT_REMINDER',
+            title: `Напоминание: сдайте ведомость (${targetStream.group.name})`,
+            body: `${user.fullName} напоминает о сдаче ведомости по предмету «${subjLabel}» (группа ${targetStream.group.name}). Проверьте оценки и нажмите «Сдать ведомость».`,
+            link: '/statements',
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'STATEMENT_REMINDER',
+            entityId: targetStream.id,
+            action: `Отправлено напоминание преподавателю ${targetStream.teacher.fullName}: ${targetStream.group.name} — ${subjLabel}`,
+            actorId: user.id,
+          },
+        });
+      });
+      return NextResponse.json({ ok: true, teacherName: targetStream.teacher.fullName });
     }
 
     if (!parsed.statementId) {

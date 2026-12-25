@@ -6,6 +6,11 @@ import { getCurrentUser } from '@/lib/auth';
 import { cacheDel } from '@/lib/cache';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import {
+  normalizeAliasKey,
+  SAFE_RENAME_ALIASES_KEY,
+  type SafeRenameAliasRecord,
+} from '@/lib/safe-rename';
 import { normalizeTimeSlots, TIME_SLOTS_SETTING_KEY } from '@/lib/time-slots';
 import { GROUP_STUDY_GRAPH_KEY } from '@/lib/study-graph';
 
@@ -236,7 +241,7 @@ export async function POST(req: Request) {
     const unmatchedTeachers = new Set<string>();
 
     if (payload.items.length > 0) {
-      const [dbGroups, dbTeachers, dbSubjects, dbStreams] = await Promise.all([
+      const [dbGroups, dbTeachers, dbSubjects, dbStreams, renameAliasesSetting] = await Promise.all([
         prisma.group.findMany({ select: { id: true, name: true, curatorId: true } }),
         prisma.user.findMany({
           where: { role: { in: ['TEACHER', 'DEPT_HEAD', 'DIRECTOR'] }, isActive: true },
@@ -244,7 +249,7 @@ export async function POST(req: Request) {
         }),
         prisma.subject.findMany({ select: { id: true, code: true, nameRu: true } }),
         prisma.stream.findMany({
-          where: { academicYear: payload.academicYear },
+          where: { academicYear: payload.academicYear, isArchived: false },
           select: {
             id: true,
             code: true,
@@ -253,10 +258,22 @@ export async function POST(req: Request) {
             teacherId: true,
             subgroup: true,
             semester: true,
+            customTitleRu: true,
             subject: { select: { nameRu: true } },
           },
         }),
+        prisma.systemSetting.findUnique({ where: { key: SAFE_RENAME_ALIASES_KEY } }),
       ]);
+
+      let renameAliases: Record<string, SafeRenameAliasRecord> = {};
+      try {
+        if (renameAliasesSetting?.value) {
+          renameAliases = JSON.parse(renameAliasesSetting.value);
+        }
+      } catch {
+        renameAliases = {};
+      }
+      const subjectById = new Map(dbSubjects.map((s) => [s.id, { id: s.id, nameRu: s.nameRu }]));
 
       const groupByKey = new Map<string, { id: string; name: string; curatorId: string | null }>();
       for (const g of dbGroups) {
@@ -280,6 +297,13 @@ export async function POST(req: Request) {
         const k = normSubjectKey(s.nameRu);
         if (k && !subjectByKey.has(k)) subjectByKey.set(k, { id: s.id, nameRu: s.nameRu });
       }
+      // Б-36: Also map historical pre-rename aliases to the same subjectId so old imports never duplicate or revert!
+      for (const [aliasKey, rec] of Object.entries(renameAliases)) {
+        const targetSubj = subjectById.get(rec.subjectId);
+        if (targetSubj && !subjectByKey.has(aliasKey)) {
+          subjectByKey.set(aliasKey, targetSubj);
+        }
+      }
 
       // Stream lookup: exact (groupId|subjectId|teacherId|subgroup) and fallback by (groupId|teacherId|subjectKey)
       const streamByExact = new Map<string, string>();
@@ -290,7 +314,11 @@ export async function POST(req: Request) {
         streamByExact.set(exactKey, st.id);
         const gtKey = `${st.groupId}|${st.teacherId}`;
         const list = streamsByGroupTeacher.get(gtKey) || [];
-        list.push({ id: st.id, subjKey: normSubjectKey(st.subject.nameRu), subgroup: st.subgroup });
+        list.push({
+          id: st.id,
+          subjKey: normSubjectKey(st.customTitleRu || st.subject.nameRu),
+          subgroup: st.subgroup,
+        });
         streamsByGroupTeacher.set(gtKey, list);
       }
 
@@ -383,7 +411,12 @@ export async function POST(req: Request) {
         }
 
         if (!streamId) {
-          let subj = subjectByKey.get(subjKey);
+          const aliasHit =
+            renameAliases[normalizeAliasKey(item.subjectName)] ||
+            renameAliases[normalizeAliasKey(cleanSubj)];
+          let subj =
+            (aliasHit ? subjectById.get(aliasHit.subjectId) : undefined) ||
+            subjectByKey.get(subjKey);
           if (!subj) {
             const code = `SCH-${Date.now().toString(36).toUpperCase()}-${createdSubjects + 1}`;
             const createdSubj = await prisma.subject.create({

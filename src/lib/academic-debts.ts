@@ -1,6 +1,7 @@
 import { calculateStreamSummary } from './grading';
 import { compareKzRu } from './kz-sort';
 import { prisma } from './prisma';
+import { isStatusPublished } from './statement-visibility';
 
 export type AcademicDebtType =
   | 'FAILED_EXAM'
@@ -81,7 +82,11 @@ export async function getAcademicDebtsReport(filters?: {
       },
     }),
     prisma.gradeStatement.findMany({
-      where: filters?.groupId ? { stream: { groupId: filters.groupId } } : undefined,
+      where: {
+        // Б-33 «Видимость по статусу»: DRAFT statements never generate academic debts
+        status: { in: ['SUBMITTED', 'APPROVED'] },
+        ...(filters?.groupId ? { stream: { groupId: filters.groupId } } : {}),
+      },
       include: {
         stream: {
           include: {
@@ -202,6 +207,7 @@ export async function getAcademicDebtsReport(filters?: {
   const studentMap = new Map(students.map((s) => [s.id, s]));
 
   for (const stmt of statements) {
+    if (!isStatusPublished(stmt.status)) continue;
     for (const row of stmt.rows) {
       const st = studentMap.get(row.studentId);
       if (!st) continue;

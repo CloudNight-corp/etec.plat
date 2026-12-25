@@ -1,9 +1,10 @@
 'use client';
 
-import { ArrowLeft, Download, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Search, X } from 'lucide-react';
 import * as React from 'react';
-import { compareKzRu } from '@/lib/kz-sort';
 import { createPortal } from 'react-dom';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 
 export type SummaryPeriod = 'SEM1' | 'SEM2' | 'YEAR_1' | 'YEARS_3' | 'YEARS_4' | 'ALL';
@@ -16,6 +17,29 @@ export interface SummaryStatementSubject {
   isExam?: boolean;
   hasAnyScore?: boolean;
   controlFormLabel: string;
+  submissionStatus?: 'APPROVED' | 'SUBMITTED' | 'DRAFT' | 'NOT_CREATED';
+  statementNumbers?: string[];
+  teacherName?: string | null;
+  moduleCode?: string | null;
+  roLabel?: string | null;
+}
+
+export interface SummaryReconciliation {
+  totalSubjects: number;
+  submittedCount: number;
+  approvedCount: number;
+  draftCount: number;
+  notCreatedCount: number;
+  isPreliminary: boolean;
+  publishedStatementsTotal: number;
+  publishedStatementsInSummary: number;
+  missingPublishedStatements: Array<{
+    id: string;
+    number: string;
+    status: string;
+    type: string;
+    subjectName: string;
+  }>;
 }
 
 export interface SummaryStatementStudent {
@@ -61,6 +85,7 @@ export interface SummaryStatementPayload {
     paidDebtCount: number;
     debtThreshold: number;
   };
+  reconciliation?: SummaryReconciliation;
 }
 
 function shortFio(fullName: string): string {
@@ -105,6 +130,10 @@ export function SummaryStatementView({
   const [search, setSearch] = React.useState('');
   const [showEmptySubjects, setShowEmptySubjects] = React.useState(false);
   const [activeStudent, setActiveStudent] = React.useState<SummaryStatementStudent | null>(null);
+  const [confirmPreliminaryDownload, setConfirmPreliminaryDownload] = React.useState(false);
+
+  const reconciliation = summary.reconciliation;
+  const isPreliminary = Boolean(reconciliation?.isPreliminary);
 
   React.useEffect(() => {
     if (!activeStudent) return;
@@ -171,38 +200,105 @@ export function SummaryStatementView({
       {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-[#1B2A41] leading-tight">
-            Сводная ведомость, {summary.group.name}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-[#1B2A41] leading-tight">
+              Сводная ведомость, {summary.group.name}
+            </h2>
+            {isPreliminary && (
+              <span className="inline-flex items-center rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-900">
+                Предварительная
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {summary.group.course} курс, {summary.academicYear} учебный год • {summary.periodLabel}
           </p>
         </div>
-        <a
-          href={downloadUrl}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
-        >
-          <Download className="h-4 w-4" />
-          Скачать .xlsx
-        </a>
+        {isPreliminary ? (
+          <button
+            type="button"
+            onClick={() => setConfirmPreliminaryDownload(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
+          >
+            <Download className="h-4 w-4" />
+            Скачать .xlsx (предвар.)
+          </button>
+        ) : (
+          <a
+            href={downloadUrl}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
+          >
+            <Download className="h-4 w-4" />
+            Скачать .xlsx
+          </a>
+        )}
       </div>
+
+      {/* Б-35 Reconciliation & Б-33 Preliminary Banners */}
+      {reconciliation && (
+        <div className="space-y-2">
+          {reconciliation.missingPublishedStatements.length > 0 ? (
+            <div className="rounded-xl border-2 border-red-400 bg-red-50 px-4 py-3 text-xs text-red-900 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-extrabold">
+                  Сверка (Б-35): не попали в сводную {reconciliation.missingPublishedStatements.length} сданных/утверждённых ведомостей!
+                </p>
+                <p className="text-red-800">
+                  {reconciliation.missingPublishedStatements
+                    .map((m) => `№ ${m.number} (${m.subjectName})`)
+                    .join('; ')}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-bold">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                Утверждено {reconciliation.approvedCount} из {reconciliation.totalSubjects} предметов. Все сданные ведомости ({reconciliation.publishedStatementsInSummary}/{reconciliation.publishedStatementsTotal}) есть в сводной.
+              </span>
+              {reconciliation.draftCount > 0 || reconciliation.notCreatedCount > 0 ? (
+                <span className="text-[11px] font-semibold text-amber-800">
+                  В черновике: {reconciliation.draftCount} · Не создано: {reconciliation.notCreatedCount}
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          {isPreliminary && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+              <p className="leading-snug">
+                <strong>
+                  Сдано {reconciliation.submittedCount}, утверждено {reconciliation.approvedCount} из {reconciliation.totalSubjects} предметов. Сводная предварительная.
+                </strong>{' '}
+                Черновики преподавателей не включены в расчёт среднего балла, GPA и стипендии.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filters Bar */}
       <div className="flex flex-wrap items-center gap-2.5">
         {groups && onChangeGroup && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-[200px]">
             <span className="text-xs font-medium text-slate-500">Группа</span>
-            <select
+            <SearchableSelect
               value={selectedGroupId || summary.group.id}
-              onChange={(e) => onChangeGroup(e.target.value)}
-              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#1B2A41]"
-            >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onChangeGroup(val)}
+              options={groups.map((g) => ({
+                value: g.id,
+                label: g.name,
+                group: g.course ? `${g.course} курс` : 'Группы',
+                badge: g.course ? `${g.course} к.` : undefined,
+              }))}
+              groupOrder={['1 курс', '2 курс', '3 курс', '4 курс', 'Группы']}
+              placeholder="Выберите группу..."
+              searchPlaceholder="Поиск группы (МПО, КПО, МОПУАТО)..."
+              className="w-52"
+              buttonClassName="h-9 text-xs font-bold"
+            />
           </div>
         )}
 
@@ -348,27 +444,39 @@ export function SummaryStatementView({
                       ФИО
                     </th>
                     <th
-                      className="sticky top-0 z-20 border-b border-r border-slate-600/40 px-2.5 py-3 text-center font-bold text-white min-w-[68px]"
+                      className="sticky top-0 z-20 border-b border-r border-slate-600/40 px-2.5 py-3 text-center font-bold text-white min-w-[74px]"
                       style={{ backgroundColor: '#1B2A41' }}
                     >
-                      Ср. балл
+                      <div>Ср. балл</div>
+                      {isPreliminary && (
+                        <div className="text-[9px] font-semibold text-amber-300">предвар.</div>
+                      )}
                     </th>
                     <th
-                      className="sticky top-0 z-20 border-b border-r border-slate-600/40 px-3 py-3 text-left font-bold text-white min-w-[120px]"
+                      className="sticky top-0 z-20 border-b border-r border-slate-600/40 px-3 py-3 text-left font-bold text-white min-w-[126px]"
                       style={{ backgroundColor: '#1B2A41' }}
                     >
-                      Стипендия
+                      <div>Стипендия</div>
+                      {isPreliminary && (
+                        <div className="text-[9px] font-semibold text-amber-300">предварительно</div>
+                      )}
                     </th>
                     {visibleSubjects.map((sub) => {
                       const clean = cleanSubjectDisplayName(sub.subjectName);
                       const isExam = Boolean(sub.isExam) || sub.controlFormLabel === 'Э';
+                      const roMeta = [sub.moduleCode, sub.roLabel].filter(Boolean).join(' · ');
                       return (
                         <th
                           key={sub.streamId}
-                          title={`${clean} (${sub.hoursTotal}ч${isExam ? ' • Экзамен' : ` • ${sub.controlFormLabel}`})`}
+                          title={`${roMeta ? `${roMeta} — ` : ''}${clean} (${sub.hoursTotal}ч${isExam ? ' • Экзамен' : ` • ${sub.controlFormLabel}`})${sub.teacherName ? ` • ${sub.teacherName}` : ''}`}
                           className="sticky top-0 z-20 border-b border-r border-slate-600/40 px-2.5 py-2.5 text-center font-bold text-white min-w-[115px] max-w-[165px]"
                           style={{ backgroundColor: '#1B2A41' }}
                         >
+                          {roMeta && (
+                            <p className="truncate text-[9px] font-bold text-amber-300 mb-0.5">
+                              {roMeta}
+                            </p>
+                          )}
                           <p className="line-clamp-3 leading-tight text-[11px] font-bold text-white">
                             {clean}
                           </p>
@@ -487,6 +595,14 @@ export function SummaryStatementView({
                                     <span className="text-slate-500">({sc.trad5})</span>
                                   </span>
                                 )
+                              ) : sub.submissionStatus === 'DRAFT' ? (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/80 rounded px-1.5 py-0.5 whitespace-nowrap">
+                                  Не сдана
+                                </span>
+                              ) : sub.submissionStatus === 'NOT_CREATED' ? (
+                                <span className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                                  Не создана
+                                </span>
                               ) : (
                                 <span className="text-slate-400">—</span>
                               )}
@@ -609,6 +725,14 @@ export function SummaryStatementView({
                                     <span className="text-slate-500">({sc.trad5})</span>
                                   </span>
                                 )
+                              ) : sub.submissionStatus === 'DRAFT' ? (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/80 rounded px-1.5 py-0.5 whitespace-nowrap">
+                                  Не сдана
+                                </span>
+                              ) : sub.submissionStatus === 'NOT_CREATED' ? (
+                                <span className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                                  Не создана
+                                </span>
                               ) : (
                                 <span className="text-slate-400">—</span>
                               )}
@@ -823,6 +947,54 @@ export function SummaryStatementView({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {/* Preliminary Excel Download Confirmation Modal */}
+      {confirmPreliminaryDownload &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+            onClick={() => setConfirmPreliminaryDownload(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-6 w-6 shrink-0 text-amber-600 mt-0.5" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-[#1B2A41]">
+                    Скачать предварительную сводную?
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    По группе <strong>{summary.group.name}</strong> сейчас сдано{' '}
+                    <strong>{reconciliation?.submittedCount ?? 0}</strong>, утверждено{' '}
+                    <strong>{reconciliation?.approvedCount ?? 0}</strong> из{' '}
+                    <strong>{reconciliation?.totalSubjects ?? summary.subjects.length}</strong>{' '}
+                    предметов. В Excel будет указана отметка «ПРЕДВАРИТЕЛЬНАЯ», а по не сданным предметам — «Не сдана».
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmPreliminaryDownload(false)}
+                  className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Отмена
+                </button>
+                <a
+                  href={downloadUrl}
+                  onClick={() => setConfirmPreliminaryDownload(false)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Скачать .xlsx
+                </a>
               </div>
             </div>
           </div>,

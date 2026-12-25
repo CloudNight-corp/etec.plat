@@ -10,10 +10,11 @@ import {
   sha256Hex,
   type SignedDocumentPayload,
 } from '@/lib/document-signing';
-import { calculateCumulativeGpa, calculateStreamSummary } from '@/lib/grading';
+import { calculateCumulativeGpa, calculateStreamSummary, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { generateTranscriptPdf } from '@/lib/reports';
+import { isStatusPublished } from '@/lib/statement-visibility';
 import { AppLocale, pickLocalized, pickLocalizedQualification } from '@/lib/utils';
 
 export async function GET(req: Request) {
@@ -77,17 +78,43 @@ export async function GET(req: Request) {
   const streams = await prisma.stream.findMany({
     where: {
       groupId: student.groupId,
+      isArchived: false,
       OR: [{ subgroup: 0 }, { subgroup: student.subgroup }],
     },
     include: {
       subject: true,
       grades: { where: { studentId: student.id } },
+      statements: {
+        where: { status: { in: ['SUBMITTED', 'APPROVED'] } },
+        include: { rows: { where: { studentId: student.id } } },
+      },
     },
     orderBy: [{ academicYear: 'asc' }, { semester: 'asc' }],
   });
 
   const rows = streams.map((s) => {
-    const sum = calculateStreamSummary(s.grades, s.subject.controlForm);
+    let sum = calculateStreamSummary(s.grades, s.subject.controlForm);
+    const pubStmts = s.statements.filter((sm) => isStatusPublished(sm.status));
+    const examRow = pubStmts.find((sm) => sm.type === 'EXAM')?.rows[0] ?? null;
+    const creditRow = pubStmts.find((sm) => sm.type === 'CREDIT')?.rows[0] ?? null;
+    const bestStmt =
+      examRow && examRow.finalScore !== null
+        ? examRow
+        : creditRow && creditRow.finalScore !== null
+        ? creditRow
+        : null;
+    if (bestStmt && bestStmt.finalScore !== null) {
+      const meta = scoreToGradeMeta(bestStmt.finalScore);
+      sum = {
+        ...sum,
+        finalScore: bestStmt.finalScore,
+        letter: bestStmt.letter ?? meta.letter,
+        gpa: bestStmt.gpa ?? meta.gpa,
+        traditionalRu: meta.traditionalRu,
+        traditionalKk: meta.traditionalKk,
+        traditionalEn: meta.traditionalEn,
+      };
+    }
     const traditional =
       locale === 'kk'
         ? sum.traditionalKk
@@ -95,10 +122,15 @@ export async function GET(req: Request) {
         ? sum.traditionalEn
         : sum.traditionalRu;
 
+    const rawName =
+      student.group.language === 'kk'
+        ? s.customTitleKk || s.subject.nameKk || s.subject.nameRu
+        : s.customTitleRu || pickLocalized(s.subject, locale);
+
     return {
       semester: s.semester,
       subjectCode: s.subject.code,
-      subjectName: cleanSubjectDisplayName(pickLocalized(s.subject, locale)),
+      subjectName: cleanSubjectDisplayName(rawName),
       credits: s.subject.credits,
       finalScore: sum.finalScore,
       letter: sum.letter,

@@ -55,6 +55,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { calculateStatementRowScores } from '@/lib/grading';
 import {
@@ -144,6 +145,7 @@ interface StatementDetail {
   updatedAt?: string;
   courseworkApplies?: boolean;
   missingCourseworkCount?: number;
+  isSupportDraftView?: boolean;
   examDate: string | null;
   writtenStart: string | null;
   writtenEnd: string | null;
@@ -253,6 +255,19 @@ interface StatementEditRequestItem {
   decidedAt?: string | null;
   decidedByName?: string | null;
   decisionNote?: string | null;
+}
+
+interface UnsubmittedStreamItem {
+  streamId: string;
+  groupId: string;
+  groupName: string;
+  subjectName: string;
+  teacherId: string;
+  teacherName: string;
+  academicYear: string;
+  semester: number;
+  deadline: string | null;
+  draftState: 'DRAFT' | 'NOT_CREATED';
 }
 
 type SortByOption = 'GROUP_ASC' | 'UPDATED_DESC' | 'SUBJECT_ASC' | 'STATUS';
@@ -441,9 +456,18 @@ export default function StatementsPage() {
   const [role, setRole] = React.useState('');
   const [currentUserId, setCurrentUserId] = React.useState('');
   const [loadingInit, setLoadingInit] = React.useState(true);
+  // Controlled active tab so switching group/period in Summary NEVER jumps back to "sheets" (Ошибка Г)
+  const [activeTab, setActiveTab] = React.useState('sheets');
 
   // Staff statements state
   const [statements, setStatements] = React.useState<StatementListItem[]>([]);
+  const [unsubmittedStreams, setUnsubmittedStreams] = React.useState<UnsubmittedStreamItem[]>([]);
+  const [showUnsubmitted, setShowUnsubmitted] = React.useState(false);
+  const [remindingStreamId, setRemindingStreamId] = React.useState<string | null>(null);
+  const [teacherDraftSummary, setTeacherDraftSummary] = React.useState<{
+    draftCount: number;
+    fullyFilledCount: number;
+  }>({ draftCount: 0, fullyFilledCount: 0 });
   const [editRequests, setEditRequests] = React.useState<StatementEditRequestItem[]>([]);
   const [streams, setStreams] = React.useState<StreamItem[]>([]);
   const [groups, setGroups] = React.useState<GroupOption[]>([]);
@@ -559,6 +583,8 @@ export default function StatementsPage() {
         if (res.ok) {
           const j = await res.json();
           setStatements(j.statements || []);
+          setUnsubmittedStreams(j.unsubmittedStreams || []);
+          setTeacherDraftSummary(j.teacherDraftSummary || { draftCount: 0, fullyFilledCount: 0 });
           setEditRequests(j.editRequests || []);
           if (j.userId) setCurrentUserId(j.userId);
           setStreams(j.streams || []);
@@ -587,6 +613,27 @@ export default function StatementsPage() {
   React.useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  async function sendUnsubmittedReminder(streamId: string) {
+    setRemindingStreamId(streamId);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/statements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'REMIND_UNSUBMITTED', streamId }),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        setError(j.error || 'Не удалось отправить напоминание');
+        return;
+      }
+      setNotice(`Напоминание отправлено преподавателю ${j.teacherName || ''}.`);
+    } finally {
+      setRemindingStreamId(null);
+    }
+  }
 
   async function generateSummary(targetGroupId: string, period: SummaryPeriod) {
     if (!targetGroupId) return;
@@ -1724,7 +1771,7 @@ export default function StatementsPage() {
         </div>
       )}
 
-      <Tabs defaultValue="sheets">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="sheets">
             1–2. Зачётные и Экзаменационные ({statements.length})
@@ -1870,23 +1917,27 @@ export default function StatementsPage() {
                   onSubmit={createOrSyncStatement}
                   className="flex flex-wrap items-center gap-3"
                 >
-                  <select
+                  <SearchableSelect
                     value={newStreamId}
-                    onChange={(e) => setNewStreamId(e.target.value)}
-                    className="h-10 flex-1 min-w-[240px] rounded-xl border border-input bg-white px-3 text-sm"
-                  >
-                    {streams
+                    onChange={setNewStreamId}
+                    options={streams
                       .filter((s) => !filterGroupId || s.group.id === filterGroupId)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          [{s.group.name}] {s.subject.nameRu}
-                          {s.subgroup && s.subgroup > 0 && !/подгр/i.test(s.subject.nameRu)
+                      .map((s) => ({
+                        value: s.id,
+                        label: `${s.subject.nameRu}${
+                          s.subgroup && s.subgroup > 0 && !/подгр/i.test(s.subject.nameRu)
                             ? ` (${s.subgroup} подгр.)`
-                            : ''}{' '}
-                          ({s.academicYear}, {s.semester} сем.)
-                        </option>
-                      ))}
-                  </select>
+                            : ''
+                        }`,
+                        group: `Группа ${s.group.name}`,
+                        badge: `${s.semester} сем.`,
+                        subtitle: `${s.group.name} • ${s.academicYear}`,
+                        keywords: `${s.group.name} ${s.code}`,
+                      }))}
+                    placeholder="Выберите поток (группа + предмет)..."
+                    searchPlaceholder="Поиск по группе, предмету, модулю..."
+                    className="flex-1 min-w-[260px]"
+                  />
                   <select
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as 'CREDIT' | 'EXAM')}
@@ -1903,6 +1954,108 @@ export default function StatementsPage() {
               </CardContent>
             </Card>
           )}
+
+          {/* Б-33 Teacher Draft Summary Alert */}
+          {(role === 'TEACHER' || role === 'CURATOR') && teacherDraftSummary.draftCount > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-extrabold">
+                    Не сдано ведомостей: {teacherDraftSummary.draftCount}
+                    {teacherDraftSummary.fullyFilledCount > 0
+                      ? ` (из них ${teacherDraftSummary.fullyFilledCount} полностью заполнены, но ещё не сданы!)`
+                      : ''}
+                  </p>
+                  <p className="text-amber-900 mt-0.5">
+                    Черновики видите только вы. Чтобы оценки попали в сводную и на проверку зав. отделением, откройте ведомость и нажмите «Сдать ведомость».
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Б-33 «Не сданы» block for Dept Head / Registrar / Director / Admin (NO scores, NO draft links!) */}
+          {unsubmittedStreams.length > 0 && ['DEPT_HEAD', 'REGISTRAR', 'DIRECTOR', 'ADMIN'].includes(role) && (() => {
+            const visibleUnsubmitted = unsubmittedStreams.filter(
+              (u) =>
+                (!filterGroupId || u.groupId === filterGroupId) &&
+                (filterYear === 'ALL' || u.academicYear === filterYear)
+            );
+            if (visibleUnsubmitted.length === 0) return null;
+            return (
+              <Card className="border-amber-200 bg-amber-50/40">
+                <CardHeader className="py-3 flex flex-row items-center justify-between gap-2">
+                  <CardTitle className="text-sm font-extrabold text-[#182840] flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    Не сданы ведомости ({visibleUnsubmitted.length})
+                    <span className="text-[11px] font-normal text-slate-500">
+                      — черновики преподавателей скрыты до сдачи
+                    </span>
+                  </CardTitle>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowUnsubmitted((v) => !v)}
+                    className="h-8 text-xs"
+                  >
+                    {showUnsubmitted ? 'Свернуть' : `Показать список (${visibleUnsubmitted.length})`}
+                  </Button>
+                </CardHeader>
+                {showUnsubmitted && (
+                  <CardContent className="p-0 border-t border-amber-200/70 max-h-80 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-amber-100/60 text-slate-700 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-bold">Группа</th>
+                          <th className="px-3 py-2 text-left font-bold">Предмет</th>
+                          <th className="px-3 py-2 text-left font-bold">Преподаватель</th>
+                          <th className="px-3 py-2 text-left font-bold">Дедлайн</th>
+                          <th className="px-3 py-2 text-left font-bold">Состояние</th>
+                          <th className="px-3 py-2 text-right font-bold">Действие</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-amber-100 bg-white">
+                        {visibleUnsubmitted.map((u) => (
+                          <tr key={u.streamId} className="hover:bg-amber-50/40">
+                            <td className="px-3 py-2 font-bold text-[#182840] whitespace-nowrap">
+                              {u.groupName}
+                            </td>
+                            <td className="px-3 py-2 text-slate-800">{u.subjectName}</td>
+                            <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
+                              {u.teacherName}
+                            </td>
+                            <td className="px-3 py-2 text-slate-500 whitespace-nowrap">
+                              {u.deadline ? new Date(u.deadline).toLocaleDateString('ru-RU') : '—'}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <Badge variant={u.draftState === 'DRAFT' ? 'warning' : 'outline'} className="text-[10px]">
+                                {u.draftState === 'DRAFT' ? 'В черновике' : 'Не создана'}
+                              </Badge>
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={remindingStreamId === u.streamId}
+                                onClick={() => void sendUnsubmittedReminder(u.streamId)}
+                                className="h-7 px-2.5 text-[11px]"
+                              >
+                                <Send className="h-3 w-3 mr-1" />
+                                {remindingStreamId === u.streamId ? 'Отправка...' : 'Напомнить'}
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </CardContent>
+                )}
+              </Card>
+            );
+          })()}
 
           {filteredStatements.length === 0 ? (
             <Card className="border-dashed border-slate-300 bg-slate-50/50">
@@ -2101,6 +2254,46 @@ export default function StatementsPage() {
                       <X className="h-4 w-4" />
                     </button>
                   </div>
+
+                  {/* Б-33 Draft Status Banners inside opened statement */}
+                  {selectedStmt.status === 'DRAFT' && (() => {
+                    const filledCount = editRows.filter((r) => r.finalScore !== null).length;
+                    const allFilled = editRows.length > 0 && filledCount >= editRows.length;
+                    if (selectedStmt.isSupportDraftView) {
+                      return (
+                        <div className="rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2.5 text-xs text-purple-900 flex items-center gap-2">
+                          <AlertTriangle className="h-4 w-4 text-purple-600 shrink-0" />
+                          <span>
+                            <strong>Режим поддержки (черновик преподавателя).</strong> Эта ведомость ещё не сдана преподавателем и не участвует в сводной, транскрипте и расчёте стипендии.
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-2">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
+                          <strong>Черновик.</strong> Оценки видите только вы — в сводную, транскрипт и на утверждение они попадут после нажатия <strong>«Сдать ведомость»</strong>.
+                        </div>
+                        {allFilled && (
+                          <div className="rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-extrabold inline-flex items-center gap-2">
+                              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                              Все оценки поставлены ({filledCount}/{editRows.length}), но ведомость не сдана!
+                            </span>
+                            <Button
+                              size="sm"
+                              disabled={saving}
+                              onClick={() => void submitAction('SUBMIT')}
+                              className="h-8 bg-[#EA580C] hover:bg-[#D95B16] text-white font-bold"
+                            >
+                              <Send className="h-3.5 w-3.5 mr-1" />
+                              Сдать ведомость
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Action Buttons Row matching approved mockup */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -3151,17 +3344,20 @@ export default function StatementsPage() {
             </CardHeader>
             <CardContent className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <select
+                <SearchableSelect
                   value={sumGroupId}
-                  onChange={(e) => setSumGroupId(e.target.value)}
-                  className="h-10 rounded-xl border border-input bg-white px-3 text-sm font-semibold"
-                >
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      Группа {g.name} ({g.course} курс)
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSumGroupId(val)}
+                  options={groups.map((g) => ({
+                    value: g.id,
+                    label: `Группа ${g.name}`,
+                    group: `${g.course} курс`,
+                    badge: `${g.course} к.`,
+                  }))}
+                  groupOrder={['1 курс', '2 курс', '3 курс', '4 курс']}
+                  placeholder="Выберите группу..."
+                  searchPlaceholder="Поиск группы..."
+                  className="w-60"
+                />
                 <select
                   value={sumPeriod}
                   onChange={(e) => setSumPeriod(e.target.value as SummaryPeriod)}
