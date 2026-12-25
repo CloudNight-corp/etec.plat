@@ -286,7 +286,7 @@ export async function GET(req: Request) {
     if (/факультатив/i.test(cleanName)) continue;
 
     const isPe = isPeSubject(cleanName);
-    const resolved = rupCatalog
+    let resolved = rupCatalog
       ? resolveOutcomesForStatement({
           catalog: rupCatalog,
           groupName: group.name,
@@ -295,6 +295,10 @@ export async function GET(req: Request) {
           subjectName: cleanName,
         })
       : null;
+    // Never bind non-PE subjects (e.g. "ОН 1.1. Сызу негіздері") to ООМ 1 (PE)
+    if (!isPe && resolved?.module?.kind === 'BASIC' && resolved.module.num === 1) {
+      resolved = null;
+    }
 
     let bucketKey: string;
     if (isPe) {
