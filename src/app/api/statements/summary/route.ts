@@ -326,6 +326,15 @@ export async function GET(req: Request) {
       resolved = null;
     }
 
+    const hasFilledOfficialStmt = s.statements.some(
+      (sm) =>
+        (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') &&
+        sm.rows.some((r) => r.finalScore !== null)
+    );
+
+    const langHalf = splitBilingualHalf(cleanName, preferKk);
+    const normDiscipline = normalizeTextKey(langHalf);
+
     let bucketKey: string;
     if (isPe) {
       bucketKey = `PE:${s.academicYear}:${s.semester}`;
@@ -336,12 +345,24 @@ export async function GET(req: Request) {
     ) {
       // Single-discipline basic module (ООМ 2 / БМ 2 = ICT); OOM-1 is PE-only and handled by isPe above!
       bucketKey = `MOD:${s.academicYear}:${s.semester}:${resolved.module.id}`;
-    } else if (resolved?.module && resolved.activeOutcomes.length > 0 && !(resolved.module.kind === 'BASIC' && resolved.module.num === 1)) {
-      const roKey = resolved.activeOutcomes.map((o) => o.code).join(',');
-      bucketKey = `RO:${s.academicYear}:${s.semester}:${resolved.module.id}:${roKey}`;
     } else {
-      const langHalf = splitBilingualHalf(cleanName, preferKk);
-      bucketKey = `RAW:${s.academicYear}:${s.semester}:${normalizeTextKey(langHalf) || s.id}`;
+      // Never collapse distinct disciplines that happen to belong to the same KM/PM module
+      // (e.g. "КМ 7 Алгоритмизация", "КМ 7 Программирование C#", "КМ 7 Рефакторинг" are 3 separate subjects!).
+      const baseKey = `RAW:${s.academicYear}:${s.semester}:${normDiscipline || s.id}`;
+      const existingSameKey = bucketMap.get(baseKey);
+      const existingHasOfficial = existingSameKey?.streams.some((es) =>
+        es.statements.some(
+          (sm) =>
+            (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') &&
+            sm.rows.some((r) => r.finalScore !== null)
+        )
+      );
+      // If two streams share a key AND both already have filled official statements (not PE/ICT),
+      // keep both visible instead of silently swallowing one!
+      bucketKey =
+        existingSameKey && existingHasOfficial && hasFilledOfficialStmt
+          ? `${baseKey}:${s.id}`
+          : baseKey;
     }
 
     const existing = bucketMap.get(bucketKey);
