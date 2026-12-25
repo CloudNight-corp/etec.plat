@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import * as React from 'react';
+import { AdminSubjectCatalog } from '@/components/admin-subject-catalog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -42,6 +43,7 @@ import { Input } from '@/components/ui/input';
 
 type AdminSection =
   | 'STAFF'
+  | 'SUBJECT_CATALOG'
   | 'SUBJECTS'
   | 'STUDENTS'
   | 'GROUPS'
@@ -584,11 +586,12 @@ export function AdminPortalWorkspace() {
     badge?: number;
   }> = [
     { key: 'STAFF', group: 'КАДРЫ И УЧЁБА', label: 'Сотрудники', icon: Users, badge: workingCount },
+    { key: 'SUBJECT_CATALOG', group: 'КАДРЫ И УЧЁБА', label: 'Справочник предметов', icon: BookOpen, badge: data?.subjects.length },
     {
       key: 'SUBJECTS',
       group: 'КАДРЫ И УЧЁБА',
-      label: 'Предметы и нагрузка',
-      icon: BookOpen,
+      label: 'Потоки и нагрузка',
+      icon: Layers,
       badge: unassignedStreamsCount > 0 ? unassignedStreamsCount : undefined,
     },
     { key: 'STUDENTS', group: 'КАДРЫ И УЧЁБА', label: 'Студенты', icon: UserCheck },
@@ -1504,6 +1507,11 @@ export function AdminPortalWorkspace() {
               </Card>
             </div>
           )}
+
+          {/* =================================================================
+              SECTION 1B: СПРАВОЧНИК ПРЕДМЕТОВ И КАРТОЧКА ПРЕДМЕТА
+          ================================================================== */}
+          {section === 'SUBJECT_CATALOG' && <AdminSubjectCatalog />}
 
           {/* =================================================================
               SECTION 2: ПРЕДМЕТЫ И НАГРУЗКА (Page 5)

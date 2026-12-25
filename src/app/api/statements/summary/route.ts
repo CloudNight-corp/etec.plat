@@ -10,6 +10,12 @@ import {
 } from '@/lib/rup-outcomes';
 import { getRupOutcomesCatalog } from '@/lib/rup-outcomes-db';
 import {
+  computeSubjectCardTotals,
+  courseAndTermToRupSemester,
+  getOfficialPeSemesterHours,
+  type StoredSubjectCatalogRecord,
+} from '@/lib/subject-catalog-types';
+import {
   evaluateStudentSummary,
   generateGroupSummaryXlsx,
   scoreToTraditionalNumeric,
@@ -200,7 +206,7 @@ export async function GET(req: Request) {
       ? { academicYear: requestedYear }
       : {}; // YEARS_3 / YEARS_4 / ALL include all available academic years for the group
 
-  const [group, thresholdSetting, rupCatalog] = await Promise.all([
+  const [group, thresholdSetting, rupCatalog, subjectCardsSetting] = await Promise.all([
     prisma.group.findUnique({
       where: { id: groupId },
       include: {
@@ -227,14 +233,26 @@ export async function GET(req: Request) {
     }),
     prisma.systemSetting.findUnique({ where: { key: 'debt_block_threshold_kzt' } }),
     getRupOutcomesCatalog(),
+    prisma.systemSetting.findUnique({ where: { key: 'subject_catalog_configs_json' } }),
   ]);
 
   if (!group) {
     return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
   }
 
-  // ETEC convention: "-1" groups are Kazakh division; "-2"/"-3" are Russian division
-  const preferKk = /-1\s*$/.test(group.name.trim()) || group.language === 'kk';
+  let subjectCardConfigs: Record<string, StoredSubjectCatalogRecord> = {};
+  try {
+    if (subjectCardsSetting?.value) {
+      subjectCardConfigs = JSON.parse(subjectCardsSetting.value);
+    }
+  } catch {
+    subjectCardConfigs = {};
+  }
+
+  // Prefer explicit group.language from DB (fallback to naming suffix only when missing)
+  const preferKk = group.language
+    ? group.language.toLowerCase() === 'kk'
+    : /-1\s*$/.test(group.name.trim());
 
   const debtThreshold = Number(thresholdSetting?.value || 100000);
   const years = Array.from(new Set(group.streams.map((s) => s.academicYear))).sort();
@@ -321,10 +339,37 @@ export async function GET(req: Request) {
 
   const mergedBuckets = Array.from(bucketMap.values());
 
-  // Compute exact RUP study hours excluding exam/attestation hours (e.g. 128 - 8 = 120, 80 - 8 = 72)
-  function computeRupStudyHours(streams: GroupStream[]): number {
-    const tarificationStreams = streams.filter((s) => !s.code.startsWith('SCH-'));
-    const source = tarificationStreams.length > 0 ? tarificationStreams : streams;
+  // Compute exact RUP study hours excluding exam/attestation hours.
+  // Priority: 1) Admin Subject Card per-semester hours, 2) Official RUP PE semester hours (48h in sem 3, not 120h!),
+  // 3) Subject net hoursTotal excluding attestation (8h).
+  function computeRupStudyHours(bucket: MergedSubjectBucket): number {
+    const rupSem = courseAndTermToRupSemester(group!.course, bucket.semester);
+    const planId = bucket.resolved?.plan?.id;
+
+    if (planId) {
+      for (const s of bucket.streams) {
+        const card = subjectCardConfigs[s.subjectId];
+        const planCfg = card?.byPlan?.[planId];
+        if (planCfg && planCfg.semesters.includes(rupSem)) {
+          const totals = computeSubjectCardTotals(planCfg);
+          if ((totals.bySem[rupSem] || 0) > 0) {
+            return totals.bySem[rupSem];
+          }
+        }
+      }
+    }
+
+    if (bucket.isPe) {
+      const baseGrade = bucket.resolved?.plan?.baseGrade ?? (/11-/.test(group!.name) ? 11 : 9);
+      return getOfficialPeSemesterHours({
+        baseGrade,
+        course: group!.course,
+        term: bucket.semester,
+      });
+    }
+
+    const tarificationStreams = bucket.streams.filter((s) => !s.code.startsWith('SCH-'));
+    const source = tarificationStreams.length > 0 ? tarificationStreams : bucket.streams;
     let best = 0;
     for (const s of source) {
       const att = s.subject.hoursAttestation ?? 0;
@@ -332,7 +377,7 @@ export async function GET(req: Request) {
       const net = att > 0 && att <= 16 && tot > att ? tot - att : tot;
       if (net > best) best = net;
     }
-    return best || streams[0]?.subject.hoursTotal || 0;
+    return best || bucket.streams[0]?.subject.hoursTotal || 0;
   }
 
   const subjects = mergedBuckets.map((b) => {
@@ -352,7 +397,7 @@ export async function GET(req: Request) {
         : !b.isPe && b.streams.some((s) => s.subject.controlForm === 'EXAM');
     const hasDiffCredit = b.streams.some((s) => s.subject.controlForm === 'DIFF_CREDIT');
     const isExam = hasExamStmt || hasExamAttestation || hasExamControl;
-    const studyHours = computeRupStudyHours(b.streams);
+    const studyHours = computeRupStudyHours(b);
 
     const langTitle = pickSubjectNameForGroupLang({
       rawNames: b.rawNames,
