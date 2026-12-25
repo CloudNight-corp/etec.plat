@@ -39,6 +39,13 @@ import {
   shiftAcademicYear,
   type TeacherOption,
 } from '@/components/statement-editor-modals';
+import {
+  ExcelGrid,
+  type ExcelGridBatchChange,
+  type ExcelGridColumn,
+  type GridEditSource,
+  type GridSaveStatus,
+} from '@/components/excel-grid';
 import { StatementRoPanel } from '@/components/statement-ro-panel';
 import {
   SummaryStatementView,
@@ -133,6 +140,7 @@ interface StatementDetail {
   number: string;
   type: 'EXAM' | 'CREDIT';
   status: 'DRAFT' | 'SUBMITTED' | 'APPROVED';
+  updatedAt?: string;
   examDate: string | null;
   writtenStart: string | null;
   writtenEnd: string | null;
@@ -481,6 +489,18 @@ export default function StatementsPage() {
   const [editOralStart, setEditOralStart] = React.useState('');
   const [editOralEnd, setEditOralEnd] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const [gridSaveStatus, setGridSaveStatus] = React.useState<GridSaveStatus>({ state: 'idle' });
+  const [lastEditSource, setLastEditSource] = React.useState<GridEditSource>('input');
+  const [gridInvalidCount, setGridInvalidCount] = React.useState(0);
+  const [saveConflicts, setSaveConflicts] = React.useState<
+    Array<{
+      studentName: string;
+      field: string;
+      serverValue: number | null;
+      clientValue: number | null;
+    }>
+  >([]);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = React.useState(false);
 
   // Summary generator state (default: current semester SEM1 per spec)
   const [sumGroupId, setSumGroupId] = React.useState('');
@@ -597,7 +617,30 @@ export default function StatementsPage() {
       setReqEditStudentIds([]);
       setReqEditReason('');
       setSelectedDeadline(j.deadline || null);
-      setEditRows(j.statement.rows || []);
+      const serverRows: StatementRowItem[] = j.statement.rows || [];
+      let restoredDraft = false;
+      try {
+        const draftRaw = localStorage.getItem(`etec_stmt_draft_${id}`);
+        if (draftRaw && j.statement.status === 'DRAFT') {
+          const parsedDraft = JSON.parse(draftRaw) as { updatedAt?: string; rows?: StatementRowItem[] };
+          if (Array.isArray(parsedDraft.rows) && parsedDraft.rows.length > 0) {
+            const draftById = new Map(parsedDraft.rows.map((dr) => [dr.id, dr]));
+            setEditRows(serverRows.map((sr) => draftById.get(sr.id) || sr));
+            restoredDraft = true;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      if (!restoredDraft) {
+        setEditRows(serverRows);
+      }
+      setSaveConflicts([]);
+      setHasUnsavedChanges(restoredDraft);
+      setGridSaveStatus(restoredDraft ? { state: 'dirty' } : { state: 'idle' });
+      if (restoredDraft) {
+        setNotice('Восстановлены несохранённые оценки из локального черновика — нажмите «Сохранить».');
+      }
       setEditExamDate(j.statement.examDate ? j.statement.examDate.slice(0, 10) : '');
       setEditWrittenStart(j.statement.writtenStart || '');
       setEditWrittenEnd(j.statement.writtenEnd || '');
@@ -675,16 +718,32 @@ export default function StatementsPage() {
   }
 
   React.useEffect(() => {
+    if (!selectedStmt || !hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [selectedStmt, hasUnsavedChanges]);
+
+  React.useEffect(() => {
     if (!selectedStmt) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape' && !showAddStudentModal && !showAllGroupsModal && !showManualCreator) {
+        // Don't close overlay if an input inside the ExcelGrid is currently focused
+        const tag = (document.activeElement?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (hasUnsavedChanges && !window.confirm('Есть несохранённые оценки. Закрыть ведомость без сохранения?')) {
+          return;
+        }
         setSelectedStmt(null);
         setShowMetaEditor(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedStmt, showAddStudentModal, showAllGroupsModal, showManualCreator]);
+  }, [selectedStmt, showAddStudentModal, showAllGroupsModal, showManualCreator, hasUnsavedChanges]);
 
   async function deleteStatementById(stmtId: string, label: string) {
     if (!window.confirm(`Удалить ведомость ${label}?`)) {
@@ -851,114 +910,154 @@ export default function StatementsPage() {
     }
   }
 
-  function updateCell(rowId: string, field: keyof StatementRowItem, raw: string) {
-    setEditRows((prev) =>
-      prev.map((r) => {
-        if (r.id !== rowId) return r;
-        if (field === 'ticketNumber') return { ...r, ticketNumber: raw };
-        const parsedVal = raw.trim() === '' ? null : Math.max(0, Math.min(100, Number(raw)));
-        const num = parsedVal !== null && Number.isNaN(parsedVal) ? null : parsedVal;
-        const next: StatementRowItem = { ...r, [field]: num };
+  function applyRowCellUpdate(
+    r: StatementRowItem,
+    field: keyof StatementRowItem,
+    raw: string
+  ): StatementRowItem {
+    if (field === 'ticketNumber') return { ...r, ticketNumber: raw };
+    const norm = raw.trim().replace(',', '.');
+    const parsedVal = norm === '' ? null : Number(norm);
+    const num = parsedVal !== null && Number.isNaN(parsedVal) ? null : parsedVal;
+    const next: StatementRowItem = { ...r, [field]: num };
 
-        // Live auto-calculation for CREDIT statements:
-        // Automatically populate "Зачёт" (creditScore) from average of filled РО/ОН grades
-        // unless the teacher explicitly typed a different custom creditScore.
-        if (selectedStmt?.type === 'CREDIT') {
-          const isRoField =
-            field === 'ro1' ||
-            field === 'ro2' ||
-            field === 'ro3' ||
-            field === 'ro4' ||
-            field === 'ro5';
+    if (selectedStmt?.type === 'CREDIT') {
+      const isRoField =
+        field === 'ro1' ||
+        field === 'ro2' ||
+        field === 'ro3' ||
+        field === 'ro4' ||
+        field === 'ro5';
 
-          // Optional auto-repeat: typing into ro1 automatically fills remaining active RO columns
-          if (field === 'ro1' && autoRepeatRo && num !== null) {
-            const activeCount = selectedOutcomes?.activeOutcomes?.length || 0;
-            const roFields: Array<'ro1' | 'ro2' | 'ro3' | 'ro4' | 'ro5'> = [
-              'ro1',
-              'ro2',
-              'ro3',
-              'ro4',
-              'ro5',
-            ];
-            const fillCount = activeCount > 1 ? Math.min(5, activeCount) : 2;
-            for (let k = 1; k < fillCount; k++) {
-              next[roFields[k]] = num;
-            }
-          }
-
-          const ros = [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5].filter(
-            (v): v is number => v !== null && v !== undefined
-          );
-          const nextRoAvg =
-            ros.length > 0 ? round2(ros.reduce((a, b) => a + b, 0) / ros.length) : null;
-          next.roAvg = nextRoAvg;
-
-          if (isRoField) {
-            const wasAuto =
-              r.creditScore === null ||
-              (r.roAvg !== null && Math.abs(r.creditScore - r.roAvg) < 0.01);
-            if (wasAuto) {
-              next.creditScore = nextRoAvg;
-            }
-          }
-
-          let nextFinal: number | null = null;
-          if (next.creditScore !== null && nextRoAvg !== null) {
-            nextFinal = round2(nextRoAvg * 0.6 + next.creditScore * 0.4);
-          } else if (next.creditScore !== null) {
-            nextFinal = round2(next.creditScore);
-          } else if (nextRoAvg !== null) {
-            nextFinal = nextRoAvg;
-          }
-          const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
-          next.finalScore = nextFinal;
-          next.letter = meta?.letter ?? null;
-          next.gpa = meta?.gpa ?? null;
-          next.traditional = meta?.traditionalRu ?? null;
-        } else if (selectedStmt?.type === 'EXAM') {
-          // Live auto-calculation for EXAM statements:
-          // Always recompute examTotalScore from writtenScore / oralScore (never keep stale examTotalScore)
-          let nextExamTotal: number | null = null;
-          if (next.writtenScore !== null && next.oralScore !== null) {
-            nextExamTotal = round2((next.writtenScore + next.oralScore) / 2);
-          } else if (next.writtenScore !== null) {
-            nextExamTotal = round2(next.writtenScore);
-          } else if (next.oralScore !== null) {
-            nextExamTotal = round2(next.oralScore);
-          }
-          next.examTotalScore = nextExamTotal;
-
-          let nextFinal: number | null = null;
-          if (next.admissionRating !== null && nextExamTotal !== null) {
-            nextFinal =
-              next.admissionRating < 50
-                ? round2(next.admissionRating * 0.6)
-                : round2(next.admissionRating * 0.6 + nextExamTotal * 0.4);
-          } else if (nextExamTotal !== null) {
-            nextFinal = round2(nextExamTotal);
-          } else if (next.admissionRating !== null) {
-            nextFinal = round2(next.admissionRating);
-          }
-          const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
-          next.finalScore = nextFinal;
-          next.letter = meta?.letter ?? null;
-          next.gpa = meta?.gpa ?? null;
-          next.traditional = meta?.traditionalRu ?? null;
+      if (field === 'ro1' && autoRepeatRo && num !== null) {
+        const activeCount = selectedOutcomes?.activeOutcomes?.length || 0;
+        const roFields: Array<'ro1' | 'ro2' | 'ro3' | 'ro4' | 'ro5'> = [
+          'ro1',
+          'ro2',
+          'ro3',
+          'ro4',
+          'ro5',
+        ];
+        const fillCount = activeCount > 1 ? Math.min(5, activeCount) : 2;
+        for (let k = 1; k < fillCount; k++) {
+          next[roFields[k]] = num;
         }
+      }
 
-        return next;
-      })
-    );
+      const ros = [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5].filter(
+        (v): v is number => v !== null && v !== undefined
+      );
+      const nextRoAvg =
+        ros.length > 0 ? round2(ros.reduce((a, b) => a + b, 0) / ros.length) : null;
+      next.roAvg = nextRoAvg;
+
+      // Preserve manually entered creditScore; auto-fill only if empty or previously equal to roAvg
+      if (isRoField) {
+        const wasAuto =
+          r.creditScore === null ||
+          (r.roAvg !== null && Math.abs(r.creditScore - r.roAvg) < 0.01);
+        if (wasAuto) {
+          next.creditScore = nextRoAvg;
+        }
+      }
+
+      let nextFinal: number | null = null;
+      if (next.creditScore !== null && nextRoAvg !== null) {
+        nextFinal = round2(nextRoAvg * 0.6 + next.creditScore * 0.4);
+      } else if (next.creditScore !== null) {
+        nextFinal = round2(next.creditScore);
+      } else if (nextRoAvg !== null) {
+        nextFinal = nextRoAvg;
+      }
+      const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
+      next.finalScore = nextFinal;
+      next.letter = meta?.letter ?? null;
+      next.gpa = meta?.gpa ?? null;
+      next.traditional = meta?.traditionalRu ?? null;
+    } else if (selectedStmt?.type === 'EXAM') {
+      let nextExamTotal: number | null = null;
+      if (next.writtenScore !== null && next.oralScore !== null) {
+        nextExamTotal = round2((next.writtenScore + next.oralScore) / 2);
+      } else if (next.writtenScore !== null) {
+        nextExamTotal = round2(next.writtenScore);
+      } else if (next.oralScore !== null) {
+        nextExamTotal = round2(next.oralScore);
+      }
+      next.examTotalScore = nextExamTotal;
+
+      let nextFinal: number | null = null;
+      if (next.admissionRating !== null && nextExamTotal !== null) {
+        nextFinal =
+          next.admissionRating < 50
+            ? round2(next.admissionRating * 0.6)
+            : round2(next.admissionRating * 0.6 + nextExamTotal * 0.4);
+      } else if (nextExamTotal !== null) {
+        nextFinal = round2(nextExamTotal);
+      } else if (next.admissionRating !== null) {
+        nextFinal = round2(next.admissionRating);
+      }
+      const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
+      next.finalScore = nextFinal;
+      next.letter = meta?.letter ?? null;
+      next.gpa = meta?.gpa ?? null;
+      next.traditional = meta?.traditionalRu ?? null;
+    }
+
+    return next;
+  }
+
+  function handleExcelBatchChange(changes: ExcelGridBatchChange[], source: GridEditSource) {
+    if (changes.length === 0) return;
+    setLastEditSource(source);
+    setHasUnsavedChanges(true);
+    setGridSaveStatus({ state: 'dirty' });
+
+    setEditRows((prev) => {
+      const byRow = new Map<string, ExcelGridBatchChange[]>();
+      for (const ch of changes) {
+        if (!byRow.has(ch.rowId)) byRow.set(ch.rowId, []);
+        byRow.get(ch.rowId)!.push(ch);
+      }
+      const updated = prev.map((r) => {
+        const list = byRow.get(r.id);
+        if (!list) return r;
+        let cur = r;
+        for (const ch of list) {
+          cur = applyRowCellUpdate(cur, ch.colKey as keyof StatementRowItem, ch.nextValue);
+        }
+        return cur;
+      });
+      if (selectedStmt) {
+        try {
+          localStorage.setItem(
+            `etec_stmt_draft_${selectedStmt.id}`,
+            JSON.stringify({ updatedAt: selectedStmt.updatedAt, rows: updated })
+          );
+        } catch {
+          // ignore storage quota
+        }
+      }
+      return updated;
+    });
   }
 
   async function submitAction(
-    action: 'SAVE_ROWS' | 'SUBMIT' | 'APPROVE' | 'REOPEN' | 'COMPLETE_INDIVIDUAL_EDIT'
+    action: 'SAVE_ROWS' | 'SUBMIT' | 'APPROVE' | 'REOPEN' | 'COMPLETE_INDIVIDUAL_EDIT',
+    forceOverwrite = false
   ) {
     if (!selectedStmt) return;
+    if (
+      gridInvalidCount > 0 &&
+      (action === 'SAVE_ROWS' || action === 'SUBMIT' || action === 'COMPLETE_INDIVIDUAL_EDIT')
+    ) {
+      setError(`Исправьте ошибки в ячейках (${gridInvalidCount}) перед сохранением.`);
+      return;
+    }
     setError('');
     setNotice('');
+    setSaveConflicts([]);
     setSaving(true);
+    setGridSaveStatus({ state: 'saving' });
     try {
       const res = await fetch('/api/statements', {
         method: 'PATCH',
@@ -966,6 +1065,9 @@ export default function StatementsPage() {
         body: JSON.stringify({
           statementId: selectedStmt.id,
           action,
+          expectedUpdatedAt: selectedStmt.updatedAt,
+          forceOverwrite,
+          editSource: lastEditSource,
           examDate: editExamDate || undefined,
           writtenStart: editWrittenStart || undefined,
           writtenEnd: editWrittenEnd || undefined,
@@ -992,11 +1094,26 @@ export default function StatementsPage() {
               : undefined,
         }),
       });
-      const j = await res.json();
-      if (!res.ok) {
-        setError(j.error || 'Ошибка сохранения');
+      const j = await res.json().catch(() => ({}));
+      if (res.status === 409 && j.conflict) {
+        setSaveConflicts(j.conflicts || []);
+        setError(j.error || 'Ведомость изменена другим пользователем');
+        setGridSaveStatus({ state: 'error', message: 'Конфликт версий' });
         return;
       }
+      if (!res.ok) {
+        setError(j.error || 'Ошибка сохранения');
+        setGridSaveStatus({ state: 'error', message: j.error });
+        return;
+      }
+      try {
+        localStorage.removeItem(`etec_stmt_draft_${selectedStmt.id}`);
+      } catch {
+        // ignore
+      }
+      setHasUnsavedChanges(false);
+      const hhmm = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      setGridSaveStatus({ state: 'saved', at: hhmm });
       setNotice(
         action === 'APPROVE'
           ? 'Ведомость утверждена.'
@@ -1006,10 +1123,13 @@ export default function StatementsPage() {
           ? 'Ведомость возвращена в черновик.'
           : action === 'COMPLETE_INDIVIDUAL_EDIT'
           ? 'Индивидуальная ведомость сохранена и закрыта. Зав. отделением уведомлён.'
-          : 'Данные ведомости сохранены и пересчитаны. Теперь можно скачать заполненный Excel!'
+          : `Данные ведомости сохранены в ${hhmm} и пересчитаны. Теперь можно скачать заполненный Excel!`
       );
       await loadList({ silent: true });
       await openStatement(selectedStmt.id, { keepNotice: true });
+    } catch {
+      setError('Нет связи с сервером — введённые оценки сохранены локально, повторите сохранение после восстановления сети.');
+      setGridSaveStatus({ state: 'error', message: 'Нет связи' });
     } finally {
       setSaving(false);
     }
@@ -2469,7 +2589,48 @@ export default function StatementsPage() {
                 </>
               )}
 
-              <div className="p-0 overflow-x-auto">
+              <div className="p-4">
+                {saveConflicts.length > 0 && (
+                  <div className="mb-3 rounded-xl border border-amber-300 bg-[#FFF0B8] p-3.5 text-xs text-[#78350F] space-y-2">
+                    <p className="font-extrabold">
+                      Конфликт версий: ведомость была изменена другим пользователем
+                    </p>
+                    <div className="max-h-36 overflow-y-auto space-y-1 bg-white/80 rounded p-2 border border-amber-200">
+                      {saveConflicts.map((cf, i) => (
+                        <p key={i}>
+                          <strong>{cf.studentName}</strong> ({cf.field}): на сервере{' '}
+                          <strong>{cf.serverValue ?? '—'}</strong>, у вас{' '}
+                          <strong>{cf.clientValue ?? '—'}</strong>
+                        </p>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="bg-white"
+                        onClick={() => {
+                          try {
+                            localStorage.removeItem(`etec_stmt_draft_${selectedStmt.id}`);
+                          } catch {}
+                          void openStatement(selectedStmt.id);
+                        }}
+                      >
+                        Загрузить актуальные с сервера
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="bg-[#C9511B] text-white"
+                        onClick={() => void submitAction('SAVE_ROWS', true)}
+                      >
+                        Перезаписать моими значениями
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 {displayedEditRows.length === 0 ? (
                   <div className="py-10 text-center space-y-2.5">
                     <p className="text-sm text-slate-500">В этой ведомости пока нет студентов.</p>
@@ -2484,258 +2645,49 @@ export default function StatementsPage() {
                       </Button>
                     )}
                   </div>
-                ) : selectedStmt.type === 'EXAM' ? (
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 border-b text-slate-600">
-                      <tr>
-                        <th className="p-2.5 text-left">№</th>
-                        <th className="p-2.5 text-left">ФИО обучающегося</th>
-                        <th className="p-2.5 text-center">РД (из Зачётной / вручную)</th>
-                        <th className="p-2.5 text-center">№ билета</th>
-                        <th className="p-2.5 text-center">Письменно</th>
-                        <th className="p-2.5 text-center">Устно</th>
-                        <th className="p-2.5 text-center">Итого балл</th>
-                        <th className="p-2.5 text-center">Буква / GPA</th>
-                        {canUseManualEditor && canEditRows && (
-                          <th className="p-2.5 text-center w-12">Убрать</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {(hasDistanceSplit
-                        ? [
-                            ...regularEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: false })),
-                            { kind: 'DIVIDER' as const },
-                            ...distanceEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: true })),
-                          ]
-                        : displayedEditRows.map((row, idx) => ({
-                            kind: 'ROW' as const,
-                            row,
-                            num: idx + 1,
-                            isDist: Boolean(row.student.isDistance) || /дистанц/i.test(row.student.studyForm || ''),
-                          }))
-                      ).map((entry, idx) => {
-                        if (entry.kind === 'DIVIDER') {
-                          return (
-                            <tr key={`dist-divider-exam-${idx}`} className="bg-blue-50 border-y-2 border-blue-200">
-                              <td
-                                colSpan={canUseManualEditor && canEditRows ? 9 : 8}
-                                className="px-3 py-2 text-[11px] font-extrabold text-blue-900"
-                              >
-                                Дистанционное обучение (ДО — {distanceEditRows.length} студ.) • при скачивании выгружается отдельным Excel-файлом
-                              </td>
-                            </tr>
-                          );
-                        }
-                        const r = entry.row;
-                        const rowEditable =
-                          canEditRows &&
-                          (!hasIndividualEditAccess ||
-                            individualStudentIdSet.has(r.student.id));
+                ) : (() => {
+                  const orderedRows = hasDistanceSplit
+                    ? [...regularEditRows, ...distanceEditRows]
+                    : displayedEditRows;
+                  const firstDistIdx = hasDistanceSplit ? regularEditRows.length : -1;
+                  const rowIsEditable = (row: StatementRowItem) =>
+                    Boolean(
+                      canEditRows &&
+                        (!hasIndividualEditAccess || individualStudentIdSet.has(row.student.id))
+                    );
+
+                  const isExam = selectedStmt.type === 'EXAM';
+                  const hasLinkedRo = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
+
+                  const examCols: Array<ExcelGridColumn<StatementRowItem>> = [
+                    {
+                      key: '_num',
+                      label: '№',
+                      ariaLabel: 'Номер',
+                      widthClass: 'w-10',
+                      stickyLeft: true,
+                      stickyLeftClass: 'left-0',
+                      editable: false,
+                      getValue: (_r, idx) =>
+                        String(hasDistanceSplit && idx >= firstDistIdx ? idx - firstDistIdx + 1 : idx + 1),
+                    },
+                    {
+                      key: '_fio',
+                      label: 'ФИО обучающегося',
+                      ariaLabel: 'ФИО обучающегося',
+                      widthClass: 'min-w-[210px]',
+                      stickyLeft: true,
+                      stickyLeftClass: 'left-10',
+                      editable: false,
+                      getValue: (r) => r.student.user.fullName,
+                      renderDisplay: (r) => {
+                        const isDist =
+                          Boolean(r.student.isDistance) || /дистанц/i.test(r.student.studyForm || '');
                         return (
-                        <tr
-                          key={r.id}
-                          className={
-                            r.blockedByDebt
-                              ? 'bg-red-50/70'
-                              : entry.isDist
-                              ? 'bg-blue-50/35'
-                              : ''
-                          }
-                        >
-                          <td className="p-2.5">{entry.num}</td>
-                          <td className="p-2.5">
-                            <p className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                          <div>
+                            <p className="font-bold text-[#1B2A41] flex items-center gap-1.5 flex-wrap">
                               <span>{r.student.user.fullName}</span>
-                              {entry.isDist && (
-                                <span className="inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
-                                  ДО
-                                </span>
-                              )}
-                            </p>
-                            {r.blockedByDebt && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-700">
-                                <AlertTriangle className="h-3 w-3" />
-                                Финансовый долг: {r.student.tuitionDebt.toLocaleString('ru-RU')} ₸
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-2.5 text-center font-bold">
-                            {canUseManualEditor && rowEditable ? (
-                              <Input
-                                type="number"
-                                min={0}
-                                max={100}
-                                step={0.5}
-                                value={r.admissionRating ?? ''}
-                                onChange={(e) =>
-                                  updateCell(r.id, 'admissionRating', e.target.value)
-                                }
-                                onWheel={(e) => e.currentTarget.blur()}
-                                className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                placeholder="РД"
-                              />
-                            ) : r.admissionRating !== null ? (
-                              r.admissionRating.toFixed(1)
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <Input
-                              value={r.ticketNumber ?? ''}
-                              disabled={!rowEditable}
-                              onChange={(e) => updateCell(r.id, 'ticketNumber', e.target.value)}
-                              className="h-8 w-20 mx-auto text-center text-xs"
-                              placeholder="Б-01"
-                            />
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={r.writtenScore ?? ''}
-                              disabled={!rowEditable}
-                              onChange={(e) => updateCell(r.id, 'writtenScore', e.target.value)}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={r.oralScore ?? ''}
-                              disabled={!rowEditable}
-                              onChange={(e) => updateCell(r.id, 'oralScore', e.target.value)}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              className="h-8 w-20 mx-auto text-center text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </td>
-                          <td className="p-2.5 text-center font-extrabold text-etec-700">
-                            {r.finalScore !== null ? r.finalScore.toFixed(1) : '—'}
-                          </td>
-                          <td className="p-2.5 text-center font-bold">
-                            {r.letter ? `${r.letter} (${r.gpa?.toFixed(2)})` : '—'}
-                          </td>
-                          {canUseManualEditor && canEditRows && (
-                            <td className="p-2 text-center">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void removeStudentRow(r.id, r.student.user.fullName)
-                                }
-                                title="Убрать студента из ведомости"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          )}
-                        </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                ) : (
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 border-b text-slate-600">
-                      <tr>
-                        <th className="p-2 text-left">№</th>
-                        <th className="p-2 text-left">ФИО обучающегося</th>
-                        {[0, 1, 2, 3, 4].map((idx) => {
-                          const lo = selectedOutcomes?.activeOutcomes?.[idx];
-                          const hasLinked = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
-                          const isInactive = hasLinked && !lo;
-                          return (
-                            <th
-                              key={idx}
-                              title={
-                                lo
-                                  ? `${lo.code} / ${lo.codeKk}: ${lo.titleRu}${lo.titleKk && lo.titleKk !== lo.titleRu ? `\n${lo.titleKk}` : ''}`
-                                  : `Результат обучения ${idx + 1}`
-                              }
-                              className={`p-2 text-center ${
-                                lo
-                                  ? 'bg-orange-50/70 text-[#182840]'
-                                  : isInactive
-                                  ? 'text-slate-400 font-normal'
-                                  : ''
-                              }`}
-                            >
-                              {lo ? (
-                                <div className="leading-tight">
-                                  <span className="block font-extrabold text-[#182840]">
-                                    {lo.code}
-                                  </span>
-                                  <span className="block text-[9px] font-medium text-slate-500">
-                                    {lo.codeKk}
-                                  </span>
-                                </div>
-                              ) : (
-                                `ОН ${idx + 1}`
-                              )}
-                            </th>
-                          );
-                        })}
-                        <th className="p-2 text-center">Сред.</th>
-                        <th className="p-2 text-center">Зачёт</th>
-                        <th className="p-2 text-center">Итог</th>
-                        <th className="p-2 text-center">Буква / Трад.</th>
-                        {canUseManualEditor && canEditRows && (
-                          <th className="p-2 text-center w-12">Убрать</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {(hasDistanceSplit
-                        ? [
-                            ...regularEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: false })),
-                            { kind: 'DIVIDER' as const },
-                            ...distanceEditRows.map((row, idx) => ({ kind: 'ROW' as const, row, num: idx + 1, isDist: true })),
-                          ]
-                        : displayedEditRows.map((row, idx) => ({
-                            kind: 'ROW' as const,
-                            row,
-                            num: idx + 1,
-                            isDist: Boolean(row.student.isDistance) || /дистанц/i.test(row.student.studyForm || ''),
-                          }))
-                      ).map((entry, idx) => {
-                        if (entry.kind === 'DIVIDER') {
-                          return (
-                            <tr key={`dist-divider-credit-${idx}`} className="bg-blue-50 border-y-2 border-blue-200">
-                              <td
-                                colSpan={canUseManualEditor && canEditRows ? 12 : 11}
-                                className="px-3 py-2 text-[11px] font-extrabold text-blue-900"
-                              >
-                                Дистанционное обучение (ДО — {distanceEditRows.length} студ.) • при скачивании выгружается отдельным Excel-файлом
-                              </td>
-                            </tr>
-                          );
-                        }
-                        const r = entry.row;
-                        const rowEditable =
-                          canEditRows &&
-                          (!hasIndividualEditAccess ||
-                            individualStudentIdSet.has(r.student.id));
-                        return (
-                        <tr
-                          key={r.id}
-                          className={
-                            r.blockedByDebt
-                              ? 'bg-red-50/70'
-                              : entry.isDist
-                              ? 'bg-blue-50/35'
-                              : ''
-                          }
-                        >
-                          <td className="p-2">{entry.num}</td>
-                          <td className="p-2">
-                            <p className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                              <span>{r.student.user.fullName}</span>
-                              {entry.isDist && (
+                              {isDist && (
                                 <span className="inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
                                   ДО
                                 </span>
@@ -2747,73 +2699,205 @@ export default function StatementsPage() {
                                 Долг: {r.student.tuitionDebt.toLocaleString('ru-RU')} ₸
                               </span>
                             )}
-                          </td>
-                          {(['ro1', 'ro2', 'ro3', 'ro4', 'ro5'] as const).map((field, idx) => {
-                            const lo = selectedOutcomes?.activeOutcomes?.[idx];
-                            const hasLinked = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
-                            const isInactive = hasLinked && !lo;
-                            return (
-                              <td
-                                key={field}
-                                className={`p-1.5 text-center ${isInactive ? 'bg-slate-50/60' : ''}`}
-                                title={lo ? `${lo.code}: ${lo.titleRu}` : undefined}
-                              >
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  max={100}
-                                  value={r[field] ?? ''}
-                                  disabled={!rowEditable}
-                                  onChange={(e) => updateCell(r.id, field, e.target.value)}
-                                  onWheel={(e) => e.currentTarget.blur()}
-                                  className={`h-8 w-14 mx-auto text-center text-xs px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
-                                    isInactive ? 'opacity-50' : ''
-                                  }`}
-                                />
-                              </td>
-                            );
-                          })}
-                          <td className="p-2 text-center font-semibold">
-                            {r.roAvg !== null ? r.roAvg.toFixed(1) : '—'}
-                          </td>
-                          <td className="p-1.5 text-center">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={r.creditScore ?? ''}
-                              disabled={!rowEditable}
-                              onChange={(e) => updateCell(r.id, 'creditScore', e.target.value)}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              className="h-8 w-16 mx-auto text-center text-xs px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </td>
-                          <td className="p-2 text-center font-extrabold text-etec-700">
-                            {r.finalScore !== null ? r.finalScore.toFixed(1) : '—'}
-                          </td>
-                          <td className="p-2 text-center font-semibold">
-                            {r.letter ? `${r.letter} • ${r.traditional ?? ''}` : '—'}
-                          </td>
-                          {canUseManualEditor && canEditRows && (
-                            <td className="p-2 text-center">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void removeStudentRow(r.id, r.student.user.fullName)
-                                }
-                                title="Убрать студента из ведомости"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          )}
-                        </tr>
+                          </div>
                         );
-                      })}
-                    </tbody>
-                  </table>
-                )}
+                      },
+                    },
+                    {
+                      key: 'admissionRating',
+                      label: 'РД',
+                      ariaLabel: 'Рейтинг допуска',
+                      title: 'Рейтинг допуска (из Зачётной ведомости)',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: (r) => canUseManualEditor && rowIsEditable(r),
+                      validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
+                      getValue: (r) => (r.admissionRating !== null ? String(r.admissionRating) : ''),
+                    },
+                    {
+                      key: 'ticketNumber',
+                      label: '№ билета',
+                      ariaLabel: 'Номер билета',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: (r) => rowIsEditable(r),
+                      validation: { min: 0, max: 9999, allowDecimal: false, rangeErrorMessage: 'Введите номер билета' },
+                      getValue: (r) => r.ticketNumber ?? '',
+                    },
+                    {
+                      key: 'writtenScore',
+                      label: 'Письм.',
+                      ariaLabel: 'Письменно',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: (r) => rowIsEditable(r),
+                      validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
+                      getValue: (r) => (r.writtenScore !== null ? String(r.writtenScore) : ''),
+                    },
+                    {
+                      key: 'oralScore',
+                      label: 'Устно',
+                      ariaLabel: 'Устно',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: (r) => rowIsEditable(r),
+                      validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
+                      getValue: (r) => (r.oralScore !== null ? String(r.oralScore) : ''),
+                    },
+                    {
+                      key: '_final',
+                      label: 'Итого',
+                      ariaLabel: 'Итоговый балл',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: false,
+                      getValue: (r) => (r.finalScore !== null ? r.finalScore.toFixed(1) : ''),
+                      renderDisplay: (r) => (
+                        <span className="font-extrabold text-[#C9511B] tabular-nums">
+                          {r.finalScore !== null ? r.finalScore.toFixed(1) : '—'}
+                        </span>
+                      ),
+                    },
+                    {
+                      key: '_letter',
+                      label: 'Буква / GPA',
+                      ariaLabel: 'Буква и GPA',
+                      align: 'center',
+                      widthClass: 'w-28',
+                      editable: false,
+                      getValue: (r) => (r.letter ? `${r.letter} (${r.gpa?.toFixed(2)})` : ''),
+                    },
+                  ];
+
+                  const creditCols: Array<ExcelGridColumn<StatementRowItem>> = [
+                    examCols[0],
+                    examCols[1],
+                    ...(['ro1', 'ro2', 'ro3', 'ro4', 'ro5'] as const).map((field, idx) => {
+                      const lo = selectedOutcomes?.activeOutcomes?.[idx];
+                      const isInactive = hasLinkedRo && !lo;
+                      return {
+                        key: field,
+                        label: lo ? (
+                          <div className="leading-tight">
+                            <span className="block font-extrabold text-white">{lo.code}</span>
+                            <span className="block text-[9px] font-normal text-slate-300">{lo.codeKk}</span>
+                          </div>
+                        ) : (
+                          `ОН ${idx + 1}`
+                        ),
+                        ariaLabel: lo ? `${lo.code} (${lo.titleRu})` : `ОН ${idx + 1}`,
+                        title: lo ? `${lo.code} / ${lo.codeKk}: ${lo.titleRu}` : `Результат обучения ${idx + 1}`,
+                        align: 'center' as const,
+                        widthClass: 'w-16',
+                        editable: (r: StatementRowItem) => !isInactive && rowIsEditable(r),
+                        validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
+                        getValue: (r: StatementRowItem) => (r[field] !== null ? String(r[field]) : ''),
+                        cellClassName: () => (isInactive ? 'bg-slate-100/70 text-slate-300' : ''),
+                      };
+                    }),
+                    {
+                      key: '_roAvg',
+                      label: 'Сред.',
+                      ariaLabel: 'Средний балл РО',
+                      align: 'center',
+                      widthClass: 'w-16',
+                      editable: false,
+                      getValue: (r) => (r.roAvg !== null ? r.roAvg.toFixed(1) : ''),
+                    },
+                    {
+                      key: 'creditScore',
+                      label: 'Зачёт',
+                      ariaLabel: 'Зачёт',
+                      align: 'center',
+                      widthClass: 'w-20',
+                      editable: (r) => rowIsEditable(r),
+                      validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
+                      getValue: (r) => (r.creditScore !== null ? String(r.creditScore) : ''),
+                    },
+                    {
+                      key: '_final',
+                      label: 'Итог',
+                      ariaLabel: 'Итоговый балл',
+                      align: 'center',
+                      widthClass: 'w-16',
+                      editable: false,
+                      getValue: (r) => (r.finalScore !== null ? r.finalScore.toFixed(1) : ''),
+                      renderDisplay: (r) => (
+                        <span className="font-extrabold text-[#C9511B] tabular-nums">
+                          {r.finalScore !== null ? r.finalScore.toFixed(1) : '—'}
+                        </span>
+                      ),
+                    },
+                    {
+                      key: '_letter',
+                      label: 'Буква / Трад.',
+                      ariaLabel: 'Буква и традиционная оценка',
+                      align: 'center',
+                      widthClass: 'w-28',
+                      editable: false,
+                      getValue: (r) => (r.letter ? `${r.letter} • ${r.traditional ?? ''}` : ''),
+                    },
+                  ];
+
+                  const baseCols = isExam ? examCols : creditCols;
+                  if (canUseManualEditor && canEditRows) {
+                    baseCols.push({
+                      key: '_remove',
+                      label: 'Убрать',
+                      ariaLabel: 'Убрать студента',
+                      align: 'center',
+                      widthClass: 'w-12',
+                      editable: false,
+                      getValue: () => '',
+                      renderDisplay: (r) => (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeStudentRow(r.id, r.student.user.fullName);
+                          }}
+                          title="Убрать студента из ведомости"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ),
+                    });
+                  }
+
+                  return (
+                    <ExcelGrid<StatementRowItem>
+                      rows={orderedRows}
+                      columns={baseCols}
+                      readOnly={!canEditRows}
+                      getRowLabel={(r) => r.student.user.fullName}
+                      onBatchChange={handleExcelBatchChange}
+                      onSave={() => void submitAction('SAVE_ROWS')}
+                      saveStatus={gridSaveStatus}
+                      onInvalidCountChange={setGridInvalidCount}
+                      maxHeightClass="max-h-[60vh]"
+                      rowClassName={(r) =>
+                        r.blockedByDebt
+                          ? '!bg-red-50/70'
+                          : Boolean(r.student.isDistance) || /дистанц/i.test(r.student.studyForm || '')
+                          ? 'bg-blue-50/35'
+                          : ''
+                      }
+                      renderRowPrefix={(_r, idx) =>
+                        hasDistanceSplit && idx === firstDistIdx ? (
+                          <tr className="bg-blue-50 border-y-2 border-blue-200">
+                            <td
+                              colSpan={baseCols.length}
+                              className="px-3 py-2 text-[11px] font-extrabold text-blue-900"
+                            >
+                              Дистанционное обучение (ДО — {distanceEditRows.length} студ.) • при скачивании выгружается отдельным Excel-файлом
+                            </td>
+                          </tr>
+                        ) : null
+                      }
+                    />
+                  );
+                })()}
               </div>
                 </div>
               </div>

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStreamSummary } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
@@ -393,10 +394,10 @@ export async function GET(req: Request) {
   const orderedGroupStudents = [
     ...group.students
       .filter((s) => s.fundingType !== 'PAID')
-      .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ru')),
+      .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName)),
     ...group.students
       .filter((s) => s.fundingType === 'PAID')
-      .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ru')),
+      .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName)),
   ];
 
   let budgetCounter = 0;

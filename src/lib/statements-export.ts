@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { compareKzRu } from './kz-sort';
 import { scoreToGradeMeta } from './grading';
 
 export type ScholarshipTier =
@@ -897,10 +898,10 @@ export async function generateGroupSummaryXlsx(
   // Two blocks: Budget (STATE_GRANT, A-Z, 1..N) -> optional Divider ("Платное отделение" / "Без стипендии") -> Paid (PAID, A-Z, 1..M)
   const budgetStudents = input.students
     .filter((s) => s.fundingType !== 'PAID')
-    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+    .sort((a, b) => compareKzRu(a.fullName, b.fullName));
   const paidStudents = input.students
     .filter((s) => s.fundingType === 'PAID')
-    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+    .sort((a, b) => compareKzRu(a.fullName, b.fullName));
 
   type ExportSlot =
     | { kind: 'STUDENT'; st: GroupSummaryStudentRow; num: number }

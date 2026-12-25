@@ -3,6 +3,7 @@ import { ControlForm, OrderType, StudentStatus, UserRole } from '@prisma/client'
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { getConfiguredTimeSlots } from '@/lib/time-slots';
@@ -227,7 +228,9 @@ export async function GET() {
     if (!arr.includes(key)) arr.push(key);
   }
 
-  const teachers = staffRaw.map((t) => {
+  const teachers = [...staffRaw]
+    .sort((a, b) => compareKzRu(a.fullName, b.fullName))
+    .map((t) => {
     const hr = extractHrMeta(t.widgetConfigJson, t.isActive, t.role);
     const annualHours = t.teachingStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 0), 0);
     const rate = Math.round((annualHours / hoursPerRate) * 100) / 100;
@@ -320,7 +323,9 @@ export async function GET() {
     departments,
     subjects,
     streams,
-    students: studentsRaw.map((s) => ({
+    students: [...studentsRaw]
+      .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName))
+      .map((s) => ({
       id: s.id,
       userId: s.user.id,
       fullName: s.user.fullName,

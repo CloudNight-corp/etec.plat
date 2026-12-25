@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
@@ -75,9 +76,10 @@ export async function GET(req: Request) {
     );
   };
 
-  let exportRows = filterStudentIds
+  let exportRows = (filterStudentIds
     ? stmt.rows.filter((r) => filterStudentIds.has(r.studentId))
-    : stmt.rows;
+    : [...stmt.rows]
+  ).sort((a, b) => compareKzRu(a.student.user.fullName, b.student.user.fullName));
 
   if (!filterStudentIds) {
     if (scope === 'regular') {

@@ -30,6 +30,7 @@ const MATCH_SOURCE_LABELS: Record<string, string> = {
   AUTO_MODULE_CODE: 'Автосвязь по индексу модуля (КМ/ООМ)',
   AUTO_DISCIPLINE: 'Автосвязь по дисциплине РУП',
   AUTO_TITLE: 'Автосвязь по названию модуля',
+  AMBIGUOUS: 'Требуется выбор модуля (совпало несколько)',
   PLAN_ONLY: 'РУП найден — выберите модуль',
   NONE: 'Модуль РУП не привязан',
 };
@@ -192,6 +193,11 @@ export function StatementRoPanel({
                 {resolved.module.code} / {resolved.module.altCode}:
               </strong>{' '}
               {resolved.module.titleRu}
+            </p>
+          ) : resolved.matchSource === 'AMBIGUOUS' && resolved.ambiguousModules?.length ? (
+            <p className="text-xs text-amber-900 font-medium">
+              Код РО подходит к нескольким модулям РУП (
+              {resolved.ambiguousModules.map((m) => `${m.code}`).join(', ')}) — выберите нужный модуль вручную кнопкой «Выбрать модуль / РО».
             </p>
           ) : (
             <p className="text-xs text-amber-800">

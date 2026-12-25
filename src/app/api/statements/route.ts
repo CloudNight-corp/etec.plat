@@ -3,6 +3,7 @@ import { ControlForm, StatementStatus, StatementType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
@@ -175,7 +176,9 @@ export async function GET(req: Request) {
             nameRu: cleanSubjName,
           },
         },
-        rows: statement.rows.map((row) => {
+        rows: [...statement.rows]
+          .sort((a, b) => compareKzRu(a.student.user.fullName, b.student.user.fullName))
+          .map((row) => {
           const meta = extractContingentMeta(row.student.user.widgetConfigJson);
           const isDistance =
             /дистанц/i.test(row.student.studyForm || '') ||
@@ -665,7 +668,10 @@ const patchStatementSchema = z.object({
   groupId: z.string().optional(),
   statementNumber: z.string().trim().min(1).optional(),
   hoursTotal: z.number().int().min(1).max(1000).optional(),
-  // For statement editing
+  // For statement editing + Excel grid concurrency & audit
+  expectedUpdatedAt: z.string().optional(),
+  forceOverwrite: z.boolean().optional(),
+  editSource: z.enum(['input', 'fill', 'paste', 'clear', 'undo', 'redo']).optional(),
   examDate: z.string().optional(),
   writtenStart: z.string().optional(),
   writtenEnd: z.string().optional(),
@@ -1249,10 +1255,25 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: true, status: 'DRAFT' });
     }
 
+    const isTeacherRole = user.role === 'TEACHER' || user.role === 'CURATOR';
+    if (isTeacherRole && stmt.stream.teacherId !== user.id) {
+      return NextResponse.json(
+        { error: 'Нельзя изменять чужую ведомость' },
+        { status: 403 }
+      );
+    }
+
     const individualGrant =
       stmt.status === 'APPROVED' && !isEditor
         ? await getActiveIndividualGrant(stmt.id, user.id)
         : null;
+
+    if (stmt.status === 'SUBMITTED' && !isEditor) {
+      return NextResponse.json(
+        { error: 'Сданная ведомость закрыта для редактирования.' },
+        { status: 403 }
+      );
+    }
 
     if (stmt.status === 'APPROVED' && !isEditor && !individualGrant) {
       return NextResponse.json(
@@ -1264,9 +1285,81 @@ export async function PATCH(req: Request) {
       );
     }
 
+    // Optimistic concurrency check: if another person saved newer changes, surface both values instead of silently overwriting
+    if (
+      parsed.expectedUpdatedAt &&
+      !parsed.forceOverwrite &&
+      stmt.updatedAt.toISOString() !== parsed.expectedUpdatedAt &&
+      parsed.rows &&
+      parsed.rows.length > 0
+    ) {
+      const rowMapCheck = new Map(stmt.rows.map((r) => [r.id, r]));
+      const fieldLabels: Array<[keyof (typeof parsed.rows)[number], string]> = [
+        ['ro1', 'ОН 1'],
+        ['ro2', 'ОН 2'],
+        ['ro3', 'ОН 3'],
+        ['ro4', 'ОН 4'],
+        ['ro5', 'ОН 5'],
+        ['creditScore', 'Зачёт'],
+        ['writtenScore', 'Письм.'],
+        ['oralScore', 'Устн.'],
+        ['admissionRating', 'РД'],
+      ];
+      const conflicts: Array<{
+        studentName: string;
+        field: string;
+        serverValue: number | null;
+        clientValue: number | null;
+      }> = [];
+      for (const r of parsed.rows) {
+        const ex = rowMapCheck.get(r.id);
+        if (!ex) continue;
+        for (const [k, label] of fieldLabels) {
+          const clientVal = (r[k] as number | null | undefined) ?? null;
+          const serverVal = (ex[k as keyof typeof ex] as number | null | undefined) ?? null;
+          if (clientVal !== serverVal) {
+            conflicts.push({
+              studentName: ex.student.user.fullName,
+              field: label,
+              serverValue: serverVal,
+              clientValue: clientVal,
+            });
+          }
+        }
+      }
+      if (conflicts.length > 0) {
+        return NextResponse.json(
+          {
+            conflict: true,
+            serverUpdatedAt: stmt.updatedAt.toISOString(),
+            error:
+              'Ведомость была изменена другим пользователем. Проверьте отличающиеся оценки перед перезаписью.',
+            conflicts: conflicts.slice(0, 20),
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const allowedIndividualIds = individualGrant
       ? new Set(individualGrant.studentIds)
       : null;
+
+    const SOURCE_LABELS: Record<string, string> = {
+      input: 'ввод',
+      fill: 'протягивание',
+      paste: 'вставка',
+      clear: 'очистка',
+      undo: 'отмена',
+      redo: 'повтор',
+    };
+    const sourceLabel = SOURCE_LABELS[parsed.editSource || 'input'] || 'ввод';
+
+    const rowUpdates: Array<{
+      id: string;
+      data: Record<string, unknown>;
+      audits: Array<{ studentName: string; fieldLabel: string; oldVal: unknown; newVal: unknown }>;
+    }> = [];
 
     if (parsed.rows && parsed.rows.length > 0) {
       const rowMap = new Map(stmt.rows.map((r) => [r.id, r]));
@@ -1353,8 +1446,36 @@ export async function PATCH(req: Request) {
 
         const meta = finalScore !== null ? scoreToGradeMeta(finalScore) : null;
 
-        await prisma.gradeStatementRow.update({
-          where: { id: existing.id },
+        // Track per-cell grade changes for AuditLog
+        const audits: Array<{ studentName: string; fieldLabel: string; oldVal: unknown; newVal: unknown }> = [];
+        const tracked: Array<[string, unknown, unknown]> =
+          stmt.type === 'EXAM'
+            ? [
+                ['РД', existing.admissionRating, effectiveRd],
+                ['Письм.', existing.writtenScore, r.writtenScore ?? null],
+                ['Устн.', existing.oralScore, r.oralScore ?? null],
+              ]
+            : [
+                ['ОН 1', existing.ro1, r.ro1 ?? null],
+                ['ОН 2', existing.ro2, r.ro2 ?? null],
+                ['ОН 3', existing.ro3, r.ro3 ?? null],
+                ['ОН 4', existing.ro4, r.ro4 ?? null],
+                ['ОН 5', existing.ro5, r.ro5 ?? null],
+                ['Зачёт', existing.creditScore, effectiveCreditScore],
+              ];
+        for (const [label, oldV, newV] of tracked) {
+          if (oldV !== newV) {
+            audits.push({
+              studentName: existing.student.user.fullName,
+              fieldLabel: label,
+              oldVal: oldV,
+              newVal: newV,
+            });
+          }
+        }
+
+        rowUpdates.push({
+          id: existing.id,
           data: {
             admissionRating: effectiveRd,
             ticketNumber: r.ticketNumber ?? null,
@@ -1374,29 +1495,52 @@ export async function PATCH(req: Request) {
             traditional: meta?.traditionalRu ?? null,
             blockedByDebt: isDebtBlocked,
           },
+          audits,
         });
       }
     }
 
-    await prisma.gradeStatement.update({
-      where: { id: stmt.id },
-      data: {
-        ...(parsed.examDate ? { examDate: new Date(parsed.examDate) } : {}),
-        ...(parsed.writtenStart !== undefined ? { writtenStart: parsed.writtenStart } : {}),
-        ...(parsed.writtenEnd !== undefined ? { writtenEnd: parsed.writtenEnd } : {}),
-        ...(parsed.oralStart !== undefined ? { oralStart: parsed.oralStart } : {}),
-        ...(parsed.oralEnd !== undefined ? { oralEnd: parsed.oralEnd } : {}),
-        ...(parsed.totalDurationMinutes !== undefined
-          ? { totalDurationMinutes: parsed.totalDurationMinutes }
-          : {}),
-        ...(parsed.action === 'SUBMIT'
-          ? {
-              status: 'SUBMITTED' as StatementStatus,
-              submittedAt: new Date(),
-              submittedBy: user.id,
-            }
-          : {}),
-      },
+    const updatedStmt = await prisma.$transaction(async (tx) => {
+      for (const u of rowUpdates) {
+        await tx.gradeStatementRow.update({
+          where: { id: u.id },
+          data: u.data,
+        });
+      }
+      const auditCreates = rowUpdates.flatMap((u) =>
+        u.audits.map((a) => ({
+          entityType: 'StatementRow',
+          entityId: u.id,
+          action: `${a.studentName} · ${a.fieldLabel}: ${a.oldVal ?? '—'} → ${a.newVal ?? '—'}`,
+          reason: `Способ: ${sourceLabel}`,
+          documentRef: stmt.number,
+          actorId: user.id,
+        }))
+      );
+      if (auditCreates.length > 0) {
+        await tx.auditLog.createMany({ data: auditCreates });
+      }
+      return tx.gradeStatement.update({
+        where: { id: stmt.id },
+        data: {
+          ...(parsed.examDate ? { examDate: new Date(parsed.examDate) } : {}),
+          ...(parsed.writtenStart !== undefined ? { writtenStart: parsed.writtenStart } : {}),
+          ...(parsed.writtenEnd !== undefined ? { writtenEnd: parsed.writtenEnd } : {}),
+          ...(parsed.oralStart !== undefined ? { oralStart: parsed.oralStart } : {}),
+          ...(parsed.oralEnd !== undefined ? { oralEnd: parsed.oralEnd } : {}),
+          ...(parsed.totalDurationMinutes !== undefined
+            ? { totalDurationMinutes: parsed.totalDurationMinutes }
+            : {}),
+          ...(parsed.action === 'SUBMIT'
+            ? {
+                status: 'SUBMITTED' as StatementStatus,
+                submittedAt: new Date(),
+                submittedBy: user.id,
+              }
+            : {}),
+        },
+        select: { updatedAt: true, status: true },
+      });
     });
 
     if (parsed.action === 'COMPLETE_INDIVIDUAL_EDIT' && individualGrant) {
@@ -1417,7 +1561,8 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      status: parsed.action === 'SUBMIT' ? 'SUBMITTED' : stmt.status,
+      status: updatedStmt.status,
+      updatedAt: updatedStmt.updatedAt.toISOString(),
     });
   } catch (err) {
     if (err instanceof z.ZodError) {

@@ -9,6 +9,13 @@ import {
   Table2,
 } from 'lucide-react';
 import * as React from 'react';
+import {
+  ExcelGrid,
+  type ExcelGridBatchChange,
+  type ExcelGridColumn,
+  type GridEditSource,
+  type GridSaveStatus,
+} from '@/components/excel-grid';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -152,6 +159,21 @@ export function JournalClient({
   const [unlockReason, setUnlockReason] = React.useState('');
   const [documentRef, setDocumentRef] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const [excelMode, setExcelMode] = React.useState(true);
+  const [excelSaveStatus, setExcelSaveStatus] = React.useState<GridSaveStatus>({ state: 'idle' });
+  const [pendingJournalCells, setPendingJournalCells] = React.useState<
+    Record<
+      string,
+      {
+        studentId: string;
+        weekNumber: number;
+        gradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM';
+        rawValue: string;
+      }
+    >
+  >({});
+  const [lastJournalEditSource, setLastJournalEditSource] = React.useState<GridEditSource>('input');
+  const [journalInvalidCount, setJournalInvalidCount] = React.useState(0);
 
   const closeMenuRef = React.useRef<HTMLDivElement>(null);
   const tableScrollRef = React.useRef<HTMLDivElement>(null);
@@ -246,6 +268,115 @@ export function JournalClient({
     setAttendanceInput(existing?.attendance || 'PRESENT');
     setUnlockReason('');
     setDocumentRef('');
+  }
+
+  function parseJournalRawToPayload(raw: string): {
+    score: number | null;
+    attendance: 'PRESENT' | 'NU' | 'NP';
+  } {
+    const t = raw.trim().toLowerCase();
+    if (t === 'н/у' || t === 'ну' || t === 'н') {
+      return { score: null, attendance: 'NU' };
+    }
+    if (t === 'н/п' || t === 'нп' || t === 'б' || t === 'у') {
+      return { score: null, attendance: 'NP' };
+    }
+    if (t === '') {
+      return { score: null, attendance: 'PRESENT' };
+    }
+    const num = Number(t.replace(',', '.'));
+    return { score: Number.isFinite(num) ? num : null, attendance: 'PRESENT' };
+  }
+
+  async function saveJournalExcelChanges(
+    overrideMap?: typeof pendingJournalCells,
+    sourceOverride?: GridEditSource
+  ) {
+    if (!activeStream) return;
+    if (journalInvalidCount > 0) {
+      setError(`Исправьте ошибки в ячейках (${journalInvalidCount}) перед сохранением.`);
+      return;
+    }
+    const targetMap = overrideMap || pendingJournalCells;
+    const entries = Object.values(targetMap);
+    if (entries.length === 0) return;
+
+    setExcelSaveStatus({ state: 'saving' });
+    setError('');
+    try {
+      const items = entries.map((en) => {
+        const parsed = parseJournalRawToPayload(en.rawValue);
+        return {
+          studentId: en.studentId,
+          weekNumber: en.weekNumber,
+          gradeType: en.gradeType,
+          score: parsed.score,
+          attendance: parsed.attendance,
+        };
+      });
+
+      const res = await fetch('/api/journal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'BATCH_UPSERT',
+          streamId: activeStream.id,
+          editSource: sourceOverride || lastJournalEditSource,
+          items,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(j.error || 'Не удалось сохранить оценки');
+        setExcelSaveStatus({ state: 'error', message: j.error });
+        return;
+      }
+      setPendingJournalCells({});
+      const hhmm = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      setExcelSaveStatus({ state: 'saved', at: hhmm });
+      await loadJournal({ silent: true });
+    } catch {
+      setError('Нет связи с сервером — изменения сохранены в буфере, нажмите повторить.');
+      setExcelSaveStatus({ state: 'error', message: 'Нет связи' });
+    }
+  }
+
+  function handleJournalExcelBatch(changes: ExcelGridBatchChange[], source: GridEditSource) {
+    if (!activeStream || changes.length === 0) return;
+    setLastJournalEditSource(source);
+    const nextPending = { ...pendingJournalCells };
+
+    for (const ch of changes) {
+      let gradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM' = 'CURRENT';
+      let weekNumber = 1;
+      if (ch.colKey.startsWith('slot_')) {
+        gradeType = 'CURRENT';
+        weekNumber = Number(ch.colKey.slice(5));
+      } else if (ch.colKey === 'pk1') {
+        gradeType = 'PK1';
+        weekNumber = 7;
+      } else if (ch.colKey === 'pk2') {
+        gradeType = 'PK2';
+        weekNumber = 15;
+      } else if (ch.colKey === 'exam') {
+        gradeType = 'EXAM';
+        weekNumber = 16;
+      } else {
+        continue;
+      }
+      const k = `${ch.rowId}:${ch.colKey}`;
+      nextPending[k] = {
+        studentId: ch.rowId,
+        weekNumber,
+        gradeType,
+        rawValue: ch.nextValue,
+      };
+    }
+
+    setPendingJournalCells(nextPending);
+    setExcelSaveStatus({ state: 'dirty' });
+    // Auto-save batch immediately so journal reflects changes atomically in 1 request
+    void saveJournalExcelChanges(nextPending, source);
   }
 
   async function saveGradeCell(e: React.FormEvent) {
@@ -875,14 +1006,218 @@ export function JournalClient({
                 <strong className="text-red-600">красным</strong> — ниже 50 баллов
               </span>
             </div>
-            {studyPeriodLabel && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF2EA] border border-[#EA580C]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#C25314]">
-                График обучения {activeStream?.group.name}: {studyPeriodLabel} ({displaySlots.length} зан.)
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {studyPeriodLabel && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF2EA] border border-[#EA580C]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#C25314]">
+                  График обучения {activeStream?.group.name}: {studyPeriodLabel} ({displaySlots.length} зан.)
+                </span>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setExcelMode((v) => !v)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition ${
+                    excelMode
+                      ? 'border-[#1B2A41] bg-[#1B2A41] text-white'
+                      : 'border-slate-300 bg-white text-[#1B2A41]'
+                  }`}
+                >
+                  {excelMode ? 'Режим Excel (вкл.)' : 'Включить режим Excel'}
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Ultra-clean Spreadsheet Table (Real Calendar Lesson Dates by Study Graph) */}
+          {canEdit && excelMode ? (
+            <div className="p-3">
+              {(() => {
+                type JournalGridRow = StaffRow & { id: string };
+                const gridRows: JournalGridRow[] = staffRows.map((r) => ({
+                  ...r,
+                  id: r.studentId,
+                }));
+
+                const getCellDisplayValue = (
+                  row: JournalGridRow,
+                  colKey: string,
+                  gradeType: 'CURRENT' | 'PK1' | 'PK2' | 'EXAM',
+                  weekNumber?: number
+                ): string => {
+                  const pend = pendingJournalCells[`${row.id}:${colKey}`];
+                  if (pend !== undefined) return pend.rawValue;
+                  const cell =
+                    gradeType === 'CURRENT'
+                      ? row.grades.find(
+                          (g) => g.gradeType === 'CURRENT' && g.weekNumber === weekNumber
+                        )
+                      : row.grades.find((g) => g.gradeType === gradeType);
+                  if (!cell) return '';
+                  if (cell.attendance === 'NP') return 'н/п';
+                  if (cell.attendance === 'NU') return 'н/у';
+                  return cell.score !== null ? String(cell.score) : '';
+                };
+
+                const jCols: Array<ExcelGridColumn<JournalGridRow>> = [
+                  {
+                    key: '_student',
+                    label: 'Студент',
+                    ariaLabel: 'Студент',
+                    widthClass: 'min-w-[205px]',
+                    stickyLeft: true,
+                    stickyLeftClass: 'left-0',
+                    editable: false,
+                    getValue: (r) => r.fullName,
+                    renderDisplay: (r, idx) => (
+                      <div>
+                        <div className="font-semibold text-[#182840] leading-snug">
+                          {idx + 1}. {r.fullName}
+                        </div>
+                        <div className="text-[10px] text-slate-400 tabular-nums">
+                          ИИН {r.iin} · Пг. {r.subgroup}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  ...displaySlots.map((slot) => {
+                    const colKey = `slot_${slot.slotIndex}`;
+                    const isToday = Boolean(slot.date && slot.date === todayIso);
+                    return {
+                      key: colKey,
+                      label: (
+                        <div className="leading-tight tabular-nums">
+                          <div>{slot.label}</div>
+                          {slot.weekdayShort && (
+                            <div className={`text-[9px] font-normal ${isToday ? 'text-amber-300 font-bold' : 'text-slate-300'}`}>
+                              {slot.weekdayShort}
+                            </div>
+                          )}
+                        </div>
+                      ),
+                      ariaLabel: slot.date ? `${slot.label} (${slot.weekdayShort})` : slot.label,
+                      align: 'center' as const,
+                      widthClass: 'min-w-[52px]',
+                      editable: true,
+                      validation: {
+                        min: 0,
+                        max: 100,
+                        allowDecimal: true,
+                        allowedTextValues: ['н/у', 'н/п', 'ну', 'нп', 'Н', 'Б', 'У'],
+                        rangeErrorMessage: 'Оценка от 0 до 100 или н/у, н/п',
+                      },
+                      getValue: (r: JournalGridRow) =>
+                        getCellDisplayValue(r, colKey, 'CURRENT', slot.slotIndex),
+                      renderDisplay: (r: JournalGridRow) => {
+                        const v = getCellDisplayValue(r, colKey, 'CURRENT', slot.slotIndex);
+                        if (v === 'н/п' || v === 'нп') {
+                          return (
+                            <span className="rounded bg-[#EBF2FC] px-1.5 py-0.5 text-[11px] font-semibold text-[#2B5EA7]">
+                              н/п
+                            </span>
+                          );
+                        }
+                        if (v === 'н/у' || v === 'ну') {
+                          return (
+                            <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                              н/у
+                            </span>
+                          );
+                        }
+                        const num = v !== '' ? Number(v.replace(',', '.')) : null;
+                        return (
+                          <span
+                            className={`tabular-nums ${
+                              num !== null && num < 50
+                                ? 'text-red-600 font-bold'
+                                : v
+                                ? 'text-[#182840] font-semibold'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {v || '—'}
+                          </span>
+                        );
+                      },
+                    };
+                  }),
+                  {
+                    key: 'pk1',
+                    label: 'РК1',
+                    ariaLabel: 'РК1',
+                    align: 'center',
+                    widthClass: 'w-14',
+                    editable: true,
+                    validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
+                    getValue: (r) => getCellDisplayValue(r, 'pk1', 'PK1'),
+                  },
+                  {
+                    key: 'pk2',
+                    label: 'РК2',
+                    ariaLabel: 'РК2',
+                    align: 'center',
+                    widthClass: 'w-14',
+                    editable: true,
+                    validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
+                    getValue: (r) => getCellDisplayValue(r, 'pk2', 'PK2'),
+                  },
+                  {
+                    key: '_rd',
+                    label: 'РД',
+                    ariaLabel: 'Рейтинг допуска',
+                    align: 'center',
+                    widthClass: 'w-16',
+                    editable: false,
+                    getValue: (r) => (r.summary.rd !== null ? String(r.summary.rd) : ''),
+                  },
+                  {
+                    key: 'exam',
+                    label: 'Экз.',
+                    ariaLabel: 'Экзамен',
+                    align: 'center',
+                    widthClass: 'w-14',
+                    editable: true,
+                    validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
+                    getValue: (r) => getCellDisplayValue(r, 'exam', 'EXAM'),
+                  },
+                  {
+                    key: '_final',
+                    label: 'Итог',
+                    ariaLabel: 'Итог',
+                    align: 'center',
+                    widthClass: 'w-14',
+                    editable: false,
+                    getValue: (r) => (r.summary.finalScore !== null ? String(r.summary.finalScore) : ''),
+                  },
+                  {
+                    key: '_letter',
+                    label: 'Оценка',
+                    ariaLabel: 'Буквенная оценка',
+                    align: 'center',
+                    widthClass: 'w-14',
+                    editable: false,
+                    getValue: (r) => r.summary.letter ?? '',
+                  },
+                ];
+
+                return (
+                  <ExcelGrid<JournalGridRow>
+                    rows={gridRows}
+                    columns={jCols}
+                    getRowLabel={(r) => r.fullName}
+                    onBatchChange={handleJournalExcelBatch}
+                    onSave={() => void saveJournalExcelChanges()}
+                    saveStatus={excelSaveStatus}
+                    onInvalidCountChange={setJournalInvalidCount}
+                    maxHeightClass="max-h-[68vh]"
+                    toolbarLeft={
+                      <span className="text-[11px] text-slate-500">
+                        Вводите <strong>0–100</strong>, <strong>н/у</strong> или <strong>н/п</strong> · тяните квадратик или вставляйте из Excel
+                      </span>
+                    }
+                  />
+                );
+              })()}
+            </div>
+          ) : (
           <div ref={tableScrollRef} className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
@@ -1130,6 +1465,7 @@ export function JournalClient({
               </tbody>
             </table>
           </div>
+          )}
         </Card>
       )}
 
@@ -1214,12 +1550,13 @@ export function JournalClient({
                     {dict.journal.newScore}
                   </label>
                   <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={0.5}
+                    type="text"
+                    inputMode="decimal"
                     value={scoreInput}
                     onChange={(e) => setScoreInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+                    }}
                     placeholder="Например, 92"
                     autoFocus
                     required

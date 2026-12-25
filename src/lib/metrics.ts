@@ -3,6 +3,7 @@ import {
   type AcademicDebtItem,
   getAcademicDebtsReport,
 } from '@/lib/academic-debts';
+import { compareKzRu } from '@/lib/kz-sort';
 
 export interface GroupedStudentDebt {
   studentId: string;
@@ -89,7 +90,7 @@ export function groupAcademicDebtsByStudent(
   return Array.from(map.values()).sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
     if (b.items.length !== a.items.length) return b.items.length - a.items.length;
-    return a.studentName.localeCompare(b.studentName, 'ru');
+    return compareKzRu(a.studentName, b.studentName);
   });
 }
 

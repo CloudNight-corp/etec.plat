@@ -591,9 +591,8 @@ export function AdminCollegeManager({
                               <option value="PRACTICE">Практика</option>
                             </select>
                             <Input
-                              type="number"
-                              min={1}
-                              max={600}
+                              type="text"
+                              inputMode="numeric"
                               value={assignHours}
                               onChange={(e) => setAssignHours(e.target.value)}
                               className="h-9 w-24 bg-white text-xs"
@@ -788,9 +787,8 @@ export function AdminCollegeManager({
                   className="bg-white text-xs"
                 />
                 <Input
-                  type="number"
-                  min={1}
-                  max={600}
+                  type="text"
+                  inputMode="numeric"
                   value={newSubjHours}
                   onChange={(e) => setNewSubjHours(e.target.value)}
                   placeholder="Часы"

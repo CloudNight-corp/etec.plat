@@ -552,10 +552,8 @@ export default function UnlockRequestsPage() {
                             Новый балл (0–100)
                           </label>
                           <Input
-                            type="number"
-                            min={0}
-                            max={100}
-                            step={1}
+                            type="text"
+                            inputMode="numeric"
                             value={newScore}
                             onChange={(e) => setNewScore(e.target.value)}
                             placeholder="Например: 85"

@@ -444,9 +444,10 @@ export default function AssignmentsPage() {
                 />
               </div>
               <Input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 value={newMaxScore}
-                onChange={(e) => setNewMaxScore(Number(e.target.value))}
+                onChange={(e) => setNewMaxScore(Number(e.target.value.replace(/[^\d]/g, '')) || 0)}
                 placeholder="Макс. балл (100)"
               />
               <Button type="submit" className="w-fit">
@@ -584,9 +585,8 @@ export default function AssignmentsPage() {
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               <Input
-                                type="number"
-                                min={0}
-                                max={a.maxScore}
+                                type="text"
+                                inputMode="numeric"
                                 value={gradeScores[sub.id] ?? (sub.score ?? 90)}
                                 onChange={(e) =>
                                   setGradeScores((p) => ({
@@ -594,8 +594,11 @@ export default function AssignmentsPage() {
                                     [sub.id]: e.target.value,
                                   }))
                                 }
-                                className="w-20 h-8 text-xs font-bold"
-                                title="Балл"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+                                }}
+                                className="w-20 h-8 text-xs font-bold text-center tabular-nums"
+                                title="Балл (0–100)"
                               />
                               <select
                                 value={gradeWeeks[sub.id] ?? '6'}

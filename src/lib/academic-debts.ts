@@ -1,4 +1,5 @@
 import { calculateStreamSummary } from './grading';
+import { compareKzRu } from './kz-sort';
 import { prisma } from './prisma';
 
 export type AcademicDebtType =
@@ -291,8 +292,8 @@ export async function getAcademicDebtsReport(filters?: {
   // Sort critical first, then by group & student name
   items.sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
-    if (a.groupName !== b.groupName) return a.groupName.localeCompare(b.groupName, 'ru');
-    return a.studentName.localeCompare(b.studentName, 'ru');
+    if (a.groupName !== b.groupName) return compareKzRu(a.groupName, b.groupName);
+    return compareKzRu(a.studentName, b.studentName);
   });
 
   // Compute full stats BEFORE type/search filtering (or after group filter)

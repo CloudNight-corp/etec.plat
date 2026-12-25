@@ -454,8 +454,8 @@ export function StudentEditModal({
                     Размер стипендии (₸)
                   </label>
                   <Input
-                    type="number"
-                    min={0}
+                    type="text"
+                    inputMode="numeric"
                     value={scholarshipAmount}
                     onChange={(e) => setScholarshipAmount(e.target.value)}
                     className="h-9 text-sm"
@@ -470,8 +470,8 @@ export function StudentEditModal({
                   Стоимость обучения (₸)
                 </label>
                 <Input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={tuitionFee}
                   onChange={(e) => setTuitionFee(e.target.value)}
                   className="h-9 text-sm"
@@ -482,8 +482,8 @@ export function StudentEditModal({
                   Оплачено (₸)
                 </label>
                 <Input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={tuitionPaid}
                   onChange={(e) => setTuitionPaid(e.target.value)}
                   className="h-9 text-sm"
@@ -494,8 +494,8 @@ export function StudentEditModal({
                   Задолженность (₸)
                 </label>
                 <Input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={tuitionDebt}
                   onChange={(e) => setTuitionDebt(e.target.value)}
                   className="h-9 text-sm"

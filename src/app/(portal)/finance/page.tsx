@@ -358,8 +358,8 @@ export default function FinancePage() {
                 <option value="CHARGE">Начисление (−)</option>
               </select>
               <Input
-                type="number"
-                min={100}
+                type="text"
+                inputMode="numeric"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="Сумма, ₸"

@@ -2,6 +2,7 @@ import { AttendanceMark, GradeType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { getGradeLockHours, recalculateStudentGpa } from '@/lib/gpa-service';
 import {
   calculateCurrentAverage,
@@ -172,7 +173,9 @@ export async function GET(req: Request) {
 
   // Per ETEC policy (Dec 23): Electronic Journal cells are never time-locked for teachers;
   // deadlines apply exclusively to Statements (Зачётная / Экзаменационная ведомость).
-  const rows = students.map((st) => ({
+  const rows = [...students]
+    .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName))
+    .map((st) => ({
     studentId: st.id,
     fullName: st.user.fullName,
     iin: st.user.iin,
@@ -197,7 +200,9 @@ export async function GET(req: Request) {
 }
 
 const upsertGradeSchema = z.object({
-  action: z.enum(['UPSERT_GRADE', 'AUTO_CALC_PK', 'CLOSE_PERIOD']).default('UPSERT_GRADE'),
+  action: z
+    .enum(['UPSERT_GRADE', 'BATCH_UPSERT', 'AUTO_CALC_PK', 'CLOSE_PERIOD'])
+    .default('UPSERT_GRADE'),
   streamId: z.string().min(1),
   studentId: z.string().optional(),
   weekNumber: z.number().int().min(1).max(60).optional(),
@@ -205,6 +210,18 @@ const upsertGradeSchema = z.object({
   score: z.number().min(0).max(100).nullable().optional(),
   attendance: z.enum(['PRESENT', 'NU', 'NP']).optional(),
   period: z.enum(['PK1', 'PK2', 'EXAM']).optional(),
+  editSource: z.enum(['input', 'fill', 'paste', 'clear', 'undo', 'redo']).optional(),
+  items: z
+    .array(
+      z.object({
+        studentId: z.string().min(1),
+        weekNumber: z.number().int().min(1).max(60),
+        gradeType: z.enum(['CURRENT', 'PK1', 'PK2', 'EXAM']),
+        score: z.number().min(0).max(100).nullable(),
+        attendance: z.enum(['PRESENT', 'NU', 'NP']),
+      })
+    )
+    .optional(),
 });
 
 export async function POST(req: Request) {
@@ -239,6 +256,108 @@ export async function POST(req: Request) {
     getGroupStudyGraph(prisma),
   ]);
   const todayIso = getAlmatyTodayIso();
+
+    if (parsed.action === 'BATCH_UPSERT') {
+      const items = parsed.items || [];
+      if (items.length === 0) {
+        return NextResponse.json({ ok: true, count: 0 });
+      }
+
+      const SOURCE_LABELS: Record<string, string> = {
+        input: 'ввод',
+        fill: 'протягивание',
+        paste: 'вставка',
+        clear: 'очистка',
+        undo: 'отмена',
+        redo: 'повтор',
+      };
+      const sourceLabel = SOURCE_LABELS[parsed.editSource || 'input'] || 'ввод';
+
+      const touchedStudents = new Set<string>();
+      await prisma.$transaction(async (tx) => {
+        for (const it of items) {
+          touchedStudents.add(it.studentId);
+          const isCleared = it.attendance === 'PRESENT' && it.score === null;
+          const existing = await tx.grade.findUnique({
+            where: {
+              studentId_streamId_weekNumber_gradeType: {
+                studentId: it.studentId,
+                streamId: stream.id,
+                weekNumber: it.weekNumber,
+                gradeType: it.gradeType as GradeType,
+              },
+            },
+          });
+
+          if (isCleared) {
+            if (existing) {
+              await tx.grade.delete({ where: { id: existing.id } });
+              await tx.auditLog.create({
+                data: {
+                  entityType: 'Grade',
+                  entityId: existing.id,
+                  action: `Журнал (${it.gradeType} #${it.weekNumber}): ${existing.attendance === 'PRESENT' ? existing.score ?? '—' : existing.attendance} → —`,
+                  reason: `Способ: ${sourceLabel}`,
+                  actorId: user.id,
+                },
+              });
+            }
+            continue;
+          }
+
+          const saved = await tx.grade.upsert({
+            where: {
+              studentId_streamId_weekNumber_gradeType: {
+                studentId: it.studentId,
+                streamId: stream.id,
+                weekNumber: it.weekNumber,
+                gradeType: it.gradeType as GradeType,
+              },
+            },
+            update: {
+              score: it.attendance === 'PRESENT' ? it.score : null,
+              attendance: it.attendance as AttendanceMark,
+              date: new Date(),
+            },
+            create: {
+              streamId: stream.id,
+              studentId: it.studentId,
+              weekNumber: it.weekNumber,
+              gradeType: it.gradeType as GradeType,
+              score: it.attendance === 'PRESENT' ? it.score : null,
+              attendance: it.attendance as AttendanceMark,
+              date: new Date(),
+            },
+          });
+
+          const oldLabel = existing
+            ? existing.attendance === 'PRESENT'
+              ? String(existing.score ?? '—')
+              : existing.attendance
+            : '—';
+          const newLabel =
+            it.attendance === 'PRESENT' ? String(it.score ?? '—') : it.attendance;
+
+          if (oldLabel !== newLabel) {
+            await tx.auditLog.create({
+              data: {
+                entityType: 'Grade',
+                entityId: saved.id,
+                action: `Журнал (${it.gradeType} #${it.weekNumber}): ${oldLabel} → ${newLabel}`,
+                reason: `Способ: ${sourceLabel}`,
+                actorId: user.id,
+              },
+            });
+          }
+        }
+      });
+
+      for (const sid of touchedStudents) {
+        await recalculateStudentGpa(sid);
+      }
+
+      return NextResponse.json({ ok: true, count: items.length });
+    }
 
     if (parsed.action === 'CLOSE_PERIOD') {
       const period = parsed.period;

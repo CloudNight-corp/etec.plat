@@ -955,11 +955,11 @@ export default function RupPage() {
                   <Input value={sNameRu} onChange={(e) => setSNameRu(e.target.value)} placeholder="Название (РУС)" required />
                   <Input value={sNameKk} onChange={(e) => setSNameKk(e.target.value)} placeholder="Атауы (ҚАЗ)" />
                   <Input value={sNameEn} onChange={(e) => setSNameEn(e.target.value)} placeholder="Title (ENG)" />
-                  <Input type="number" value={sCredits} onChange={(e) => setSCredits(Number(e.target.value))} placeholder="Кредиты" />
-                  <Input type="number" value={hTheory} onChange={(e) => setHTheory(Number(e.target.value))} placeholder="Теория (ч)" />
-                  <Input type="number" value={hLab} onChange={(e) => setHLab(Number(e.target.value))} placeholder="ЛПЗ (ч)" />
-                  <Input type="number" value={hSro} onChange={(e) => setHSro(Number(e.target.value))} placeholder="СРО/СРОП (ч)" />
-                  <Input type="number" value={hPractice} onChange={(e) => setHPractice(Number(e.target.value))} placeholder="Практика (ч)" />
+                  <Input type="text" inputMode="numeric" value={sCredits} onChange={(e) => setSCredits(Number(e.target.value.replace(/[^\d]/g, '')) || 0)} placeholder="Кредиты" />
+                  <Input type="text" inputMode="numeric" value={hTheory} onChange={(e) => setHTheory(Number(e.target.value.replace(/[^\d]/g, '')) || 0)} placeholder="Теория (ч)" />
+                  <Input type="text" inputMode="numeric" value={hLab} onChange={(e) => setHLab(Number(e.target.value.replace(/[^\d]/g, '')) || 0)} placeholder="ЛПЗ (ч)" />
+                  <Input type="text" inputMode="numeric" value={hSro} onChange={(e) => setHSro(Number(e.target.value.replace(/[^\d]/g, '')) || 0)} placeholder="СРО/СРОП (ч)" />
+                  <Input type="text" inputMode="numeric" value={hPractice} onChange={(e) => setHPractice(Number(e.target.value.replace(/[^\d]/g, '')) || 0)} placeholder="Практика (ч)" />
                   <select
                     value={controlForm}
                     onChange={(e) => setControlForm(e.target.value)}

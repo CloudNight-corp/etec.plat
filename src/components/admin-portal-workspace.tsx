@@ -2319,7 +2319,8 @@ export function AdminPortalWorkspace() {
                         <div className="space-y-1">
                           <label className="text-xs font-semibold text-slate-600">Часов на 1 ставку</label>
                           <Input
-                            type="number"
+                            type="text"
+                            inputMode="numeric"
                             value={settingsDraft.hours_per_rate || '720'}
                             onChange={(e) =>
                               setSettingsDraft((p) => ({ ...p, hours_per_rate: e.target.value }))
@@ -2329,7 +2330,8 @@ export function AdminPortalWorkspace() {
                         <div className="space-y-1">
                           <label className="text-xs font-semibold text-slate-600">Порог долга, ₸</label>
                           <Input
-                            type="number"
+                            type="text"
+                            inputMode="numeric"
                             value={settingsDraft.debt_threshold_kzt || '50000'}
                             onChange={(e) =>
                               setSettingsDraft((p) => ({ ...p, debt_threshold_kzt: e.target.value }))
@@ -2339,7 +2341,8 @@ export function AdminPortalWorkspace() {
                         <div className="space-y-1">
                           <label className="text-xs font-semibold text-slate-600">Таймер Grade-Lock, ч</label>
                           <Input
-                            type="number"
+                            type="text"
+                            inputMode="numeric"
                             value={settingsDraft.grade_lock_hours || '48'}
                             onChange={(e) =>
                               setSettingsDraft((p) => ({ ...p, grade_lock_hours: e.target.value }))
@@ -2350,7 +2353,8 @@ export function AdminPortalWorkspace() {
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-slate-600">Временный пароль, часов</label>
                         <Input
-                          type="number"
+                          type="text"
+                          inputMode="numeric"
                           value={settingsDraft.temp_password_hours || '24'}
                           onChange={(e) =>
                             setSettingsDraft((p) => ({ ...p, temp_password_hours: e.target.value }))
@@ -2944,9 +2948,10 @@ export function AdminPortalWorkspace() {
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-600">Часы</label>
                 <Input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   value={assignHours}
-                  onChange={(e) => setAssignHours(Number(e.target.value) || 72)}
+                  onChange={(e) => setAssignHours(Number(e.target.value.replace(/[^\d]/g, '')) || 72)}
                 />
               </div>
               <div className="space-y-1">

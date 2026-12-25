@@ -73,8 +73,50 @@ export type RoMatchSource =
   | 'AUTO_MODULE_CODE'
   | 'AUTO_DISCIPLINE'
   | 'AUTO_TITLE'
+  | 'AMBIGUOUS'
   | 'PLAN_ONLY'
   | 'NONE';
+
+/**
+ * Cleans broken mid-word line-wrap hyphens copied from RUP Excel/Word tables
+ * (e.g. "информационно-коммуникацион-ных" -> "информационно-коммуникационных").
+ */
+export function cleanRupDisplayText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\u00ad/g, '')
+    .replace(/коммуникацион-\s*ных/gi, 'коммуникационных')
+    .replace(/коммуни-\s*кац/gi, 'коммуникац')
+    .replace(/жизнедея-\s*тельн/gi, 'жизнедеятельн')
+    .replace(/эксплуа-\s*тац/gi, 'эксплуатац')
+    .replace(/әлеумет-\s*тану/gi, 'әлеуметтану')
+    .replace(/информаци-\s*онн/gi, 'информационн')
+    .replace(/технологи-\s*ческ/gi, 'технологическ')
+    .replace(/профессиональ-\s*н/gi, 'профессиональн')
+    .replace(/автоматизиро-\s*ван/gi, 'автоматизирован')
+    .replace(/([а-яёәіңғүұқөһ]{4,})-\s+([а-яёәіңғүұқөһ]{2,})/gi, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sanitizeOutcome(o: RupOutcome): RupOutcome {
+  return {
+    ...o,
+    titleRu: cleanRupDisplayText(o.titleRu),
+    titleKk: cleanRupDisplayText(o.titleKk),
+    disciplines: o.disciplines.map((d) => cleanRupDisplayText(d)),
+  };
+}
+
+function sanitizeModule(m: RupModule): RupModule {
+  return {
+    ...m,
+    titleRu: cleanRupDisplayText(m.titleRu),
+    titleKk: cleanRupDisplayText(m.titleKk),
+    outcomes: m.outcomes.map(sanitizeOutcome),
+    disciplines: m.disciplines.map((d) => cleanRupDisplayText(d)),
+  };
+}
 
 export interface RupPlanSummary {
   id: string;
@@ -115,6 +157,8 @@ export interface ResolvedStatementOutcomes {
   matchSource: RoMatchSource;
   /** True when user explicitly bound this module/outcomes */
   isManualBinding: boolean;
+  /** Non-empty when multiple modules (e.g. ООМ 2 and ПМ 2) match the same РО X.Y without clear disambiguation */
+  ambiguousModules?: Array<{ id: string; code: string; titleRu: string }>;
 }
 
 export function normalizeCyrillicCodes(input: string): string {
@@ -542,10 +586,11 @@ export function resolveOutcomesForStatement(params: {
     const manualPlan = catalog.plans.find((p) => p.id === manualBinding.planId);
     const manualMod = manualPlan?.modules.find((m) => m.id === manualBinding.moduleId);
     if (manualPlan && manualMod) {
-      let activeOutcomes = manualMod.outcomes.slice(0, 5);
+      const cleanMod = sanitizeModule(manualMod);
+      let activeOutcomes = cleanMod.outcomes.slice(0, 5);
       if (manualBinding.selectedOutcomeCodes && manualBinding.selectedOutcomeCodes.length > 0) {
         const selected = manualBinding.selectedOutcomeCodes
-          .map((code) => manualMod.outcomes.find((o) => o.code === code || o.codeKk === code))
+          .map((code) => cleanMod.outcomes.find((o) => o.code === code || o.codeKk === code))
           .filter((o): o is RupOutcome => Boolean(o));
         if (selected.length > 0) {
           activeOutcomes = sortOutcomesNaturally(selected.slice(0, 5));
@@ -560,9 +605,9 @@ export function resolveOutcomesForStatement(params: {
           specialtyCode: manualPlan.specialtyCode,
           baseGrade: manualPlan.baseGrade,
         },
-        module: manualMod,
+        module: cleanMod,
         activeOutcomes: sortOutcomesNaturally(activeOutcomes),
-        allModuleOutcomes: manualMod.outcomes,
+        allModuleOutcomes: cleanMod.outcomes,
         availableModules: summarizeModules(manualPlan),
         availablePlans,
         matchSource: 'MANUAL',
@@ -607,43 +652,103 @@ export function resolveOutcomesForStatement(params: {
   };
   const availableModules = summarizeModules(bestPlan);
 
-  // 2. Match explicit outcome codes in subject name (e.g. "ОН 2.1, ОН 2.2 ..." or "РО 1.1 ...")
+  // 2. Match explicit outcome codes together with module kind (ООМ/БМ vs ПМ/КМ), module number, AND subject keywords!
+  const explicitMod = extractExplicitModuleRef(subjectName);
   const explicitOutcomeNums = extractExplicitOutcomeNums(subjectName);
+  const subjTokensAll = normalizeSearchTokens(subjectName);
+
   if (explicitOutcomeNums.length > 0) {
-    const matchedOutcomes: RupOutcome[] = [];
-    let matchedMod: RupModule | null = null;
-    for (const mod of bestPlan.modules) {
-      for (const out of mod.outcomes) {
-        const outNum = out.code.replace(/^(?:РО|ОН)\s*/i, '');
-        if (explicitOutcomeNums.includes(outNum)) {
-          if (!matchedMod) matchedMod = mod;
-          if (!matchedOutcomes.some((x) => x.code === out.code)) {
-            matchedOutcomes.push(out);
-          }
-        }
+    type Candidate = { mod: RupModule; outcomes: RupOutcome[]; score: number };
+    const candidates: Candidate[] = [];
+
+    for (const rawMod of bestPlan.modules) {
+      // If subject explicitly states module kind & number (e.g. "ПМ 2, РО 2.1"), never mix ООМ 2 with ПМ 2!
+      if (explicitMod && (rawMod.kind !== explicitMod.kind || rawMod.num !== explicitMod.num)) {
+        continue;
       }
+      const mod = sanitizeModule(rawMod);
+      const matchedOuts = mod.outcomes.filter((out) => {
+        const outNum = out.code.replace(/^(?:РО|ОН)\s*/i, '');
+        return explicitOutcomeNums.includes(outNum);
+      });
+      if (matchedOuts.length === 0) continue;
+
+      // Score subject-keyword fit against matched outcomes' disciplines, outcome titles, and module title
+      let score = 0;
+      if (explicitMod && mod.kind === explicitMod.kind && mod.num === explicitMod.num) {
+        score += 100;
+      }
+      for (const out of matchedOuts) {
+        for (const d of out.disciplines) {
+          const dTokens = normalizeSearchTokens(d);
+          const ov = countFuzzyOverlap(subjTokensAll, dTokens);
+          if (ov > 0) score += ov * 20;
+        }
+        const outTokens = normalizeSearchTokens(`${out.titleRu} ${out.titleKk}`);
+        score += countFuzzyOverlap(subjTokensAll, outTokens) * 10;
+      }
+      const modTokens = normalizeSearchTokens(`${mod.titleRu} ${mod.titleKk}`);
+      score += countFuzzyOverlap(subjTokensAll, modTokens) * 8;
+
+      candidates.push({ mod, outcomes: matchedOuts, score });
     }
-    if (matchedMod && matchedOutcomes.length > 0) {
+
+    if (candidates.length === 1) {
+      const winner = candidates[0];
       return {
         plan: planSummary,
-        module: matchedMod,
-        activeOutcomes: sortOutcomesNaturally(matchedOutcomes.slice(0, 5)),
-        allModuleOutcomes: matchedMod.outcomes,
+        module: winner.mod,
+        activeOutcomes: sortOutcomesNaturally(winner.outcomes.slice(0, 5)),
+        allModuleOutcomes: winner.mod.outcomes,
         availableModules,
         availablePlans,
         matchSource: 'AUTO_OUTCOME',
         isManualBinding: false,
       };
     }
+
+    if (candidates.length > 1) {
+      candidates.sort((a, b) => b.score - a.score);
+      const top = candidates[0];
+      const runnerUp = candidates[1];
+      if (top.score > runnerUp.score && top.score >= 8) {
+        return {
+          plan: planSummary,
+          module: top.mod,
+          activeOutcomes: sortOutcomesNaturally(top.outcomes.slice(0, 5)),
+          allModuleOutcomes: top.mod.outcomes,
+          availableModules,
+          availablePlans,
+          matchSource: 'AUTO_OUTCOME',
+          isManualBinding: false,
+        };
+      }
+      // Ambiguous: multiple modules share this РО X.Y and neither matches subject keywords clearly -> ask teacher!
+      return {
+        plan: planSummary,
+        module: null,
+        activeOutcomes: [],
+        allModuleOutcomes: [],
+        availableModules,
+        availablePlans,
+        matchSource: 'AMBIGUOUS',
+        isManualBinding: false,
+        ambiguousModules: candidates.map((c) => ({
+          id: c.mod.id,
+          code: c.mod.code,
+          titleRu: c.mod.titleRu,
+        })),
+      };
+    }
   }
 
   // 3. Match explicit module code (e.g. "КМ 7 Алгоритмизация и программирование", "БМ 2", "ПМ 4")
-  const explicitMod = extractExplicitModuleRef(subjectName);
   if (explicitMod) {
-    const foundMod = bestPlan.modules.find(
+    const rawFoundMod = bestPlan.modules.find(
       (m) => m.kind === explicitMod.kind && m.num === explicitMod.num
     );
-    if (foundMod) {
+    if (rawFoundMod) {
+      const foundMod = sanitizeModule(rawFoundMod);
       // If module has > 5 outcomes and subject mentions a specific discipline, prioritize matching outcomes
       let activeOutcomes = foundMod.outcomes.slice(0, 5);
       if (foundMod.outcomes.length > 5) {
@@ -710,15 +815,17 @@ export function resolveOutcomesForStatement(params: {
     }
 
     if (bestDiscMod && bestDiscScore >= 16) {
+      const cleanMod = sanitizeModule(bestDiscMod);
+      const cleanOuts = bestDiscOutcomes.map(sanitizeOutcome);
       return {
         plan: planSummary,
-        module: bestDiscMod,
+        module: cleanMod,
         activeOutcomes: sortOutcomesNaturally(
-          bestDiscOutcomes.length > 0
-            ? bestDiscOutcomes.slice(0, 5)
-            : bestDiscMod.outcomes.slice(0, 5)
+          cleanOuts.length > 0
+            ? cleanOuts.slice(0, 5)
+            : cleanMod.outcomes.slice(0, 5)
         ),
-        allModuleOutcomes: bestDiscMod.outcomes,
+        allModuleOutcomes: cleanMod.outcomes,
         availableModules,
         availablePlans,
         matchSource: 'AUTO_DISCIPLINE',
@@ -738,11 +845,12 @@ export function resolveOutcomesForStatement(params: {
       }
     }
     if (bestTitleMod && bestTitleScore >= 2) {
+      const cleanMod = sanitizeModule(bestTitleMod);
       return {
         plan: planSummary,
-        module: bestTitleMod,
-        activeOutcomes: sortOutcomesNaturally(bestTitleMod.outcomes.slice(0, 5)),
-        allModuleOutcomes: bestTitleMod.outcomes,
+        module: cleanMod,
+        activeOutcomes: sortOutcomesNaturally(cleanMod.outcomes.slice(0, 5)),
+        allModuleOutcomes: cleanMod.outcomes,
         availableModules,
         availablePlans,
         matchSource: 'AUTO_TITLE',

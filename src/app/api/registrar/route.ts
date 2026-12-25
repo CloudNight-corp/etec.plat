@@ -2,6 +2,7 @@ import { FundingType, StudentStatus } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
 
@@ -58,7 +59,9 @@ export async function GET() {
     }),
   ]);
 
-  const enrichedStudents = students.map((s) => {
+  const enrichedStudents = [...students]
+    .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName))
+    .map((s) => {
     const contingentMeta = extractContingentMeta(s.user.widgetConfigJson);
     return {
       ...s,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 
@@ -123,7 +124,7 @@ export async function GET() {
 
   const rows = Array.from(byTeacher.values()).sort((a, b) => {
     if (b.weeklyHours !== a.weeklyHours) return b.weeklyHours - a.weeklyHours;
-    return a.fullName.localeCompare(b.fullName, 'ru');
+    return compareKzRu(a.fullName, b.fullName);
   });
 
   const activeTeachersCount = rows.filter((r) => r.weeklyHours > 0).length;

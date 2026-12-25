@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Download, Search, X } from 'lucide-react';
 import * as React from 'react';
+import { compareKzRu } from '@/lib/kz-sort';
 import { createPortal } from 'react-dom';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 
@@ -148,10 +149,10 @@ export function SummaryStatementView({
 
     const budget = list
       .filter((s) => s.fundingType !== 'PAID')
-      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+      .sort((a, b) => compareKzRu(a.fullName, b.fullName));
     const paid = list
       .filter((s) => s.fundingType === 'PAID')
-      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+      .sort((a, b) => compareKzRu(a.fullName, b.fullName));
     return { budgetStudents: budget, paidStudents: paid };
   }, [summary.students, search]);
 

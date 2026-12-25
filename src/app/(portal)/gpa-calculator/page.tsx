@@ -115,28 +115,26 @@ export default function GpaCalculatorPage() {
                   </td>
                   <td className="p-3 text-center">
                     <Input
-                      type="number"
-                      min={1}
-                      max={20}
+                      type="text"
+                      inputMode="numeric"
                       value={r.credits}
                       onChange={(e) =>
-                        updateRow(r.id, { credits: Math.max(0, Number(e.target.value)) })
+                        updateRow(r.id, { credits: Math.max(0, Number(e.target.value.replace(/[^\d]/g, '')) || 0) })
                       }
-                      className="h-9 w-20 mx-auto text-center"
+                      className="h-9 w-20 mx-auto text-center tabular-nums"
                     />
                   </td>
                   <td className="p-3 text-center">
                     <Input
-                      type="number"
-                      min={0}
-                      max={100}
+                      type="text"
+                      inputMode="numeric"
                       value={r.score}
                       onChange={(e) =>
                         updateRow(r.id, {
-                          score: Math.max(0, Math.min(100, Number(e.target.value))),
+                          score: Math.max(0, Math.min(100, Number(e.target.value.replace(/[^\d]/g, '')) || 0)),
                         })
                       }
-                      className="h-9 w-24 mx-auto text-center font-bold"
+                      className="h-9 w-24 mx-auto text-center font-bold tabular-nums"
                     />
                   </td>
                   <td className="p-3 text-center">

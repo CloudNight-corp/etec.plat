@@ -471,9 +471,8 @@ export function CreateManualStatementModal({
                   Часы (для сводной)
                 </label>
                 <Input
-                  type="number"
-                  min={1}
-                  max={1000}
+                  type="text"
+                  inputMode="numeric"
                   value={hoursTotal}
                   onChange={(e) => setHoursTotal(e.target.value)}
                   className="h-10 text-sm"
