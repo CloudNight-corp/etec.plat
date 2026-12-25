@@ -477,6 +477,11 @@ export interface Order130CreditExportInput {
   teacherName: string;
   examDate: Date | null;
   linkedModuleLabel?: string | null;
+  courseworkEnabled?: boolean;
+  courseworkHours?: number | null;
+  courseworkLabelRu?: string | null;
+  courseworkLabelKk?: string | null;
+  hoursTotal?: number | null;
   linkedOutcomes?: Array<{
     code: string;
     codeKk: string;
@@ -491,6 +496,7 @@ export interface Order130CreditExportInput {
     ro3: number | null;
     ro4: number | null;
     ro5: number | null;
+    courseworkScore?: number | null;
     roAvg: number | null;
     creditScore: number | null;
     finalScore: number | null;
@@ -503,6 +509,8 @@ export interface Order130CreditExportInput {
 /**
  * Generates bilingual KK/RU Credit/Intermediate Attestation Statement matching EXACTLY
  * ETEC "Образец зачетной ведомости.xlsx" (Приказ МОН РК №130, A..N, headers R14..R16, data R17..).
+ * When `courseworkEnabled` is true, inserts the extra "Курстық жұмыс / Курсовая" column right before "Средний балл"
+ * (A..O, 15 cols, fitToWidth=1 landscape). For subjects without coursework, Form 130 stays 100% unchanged (A..N).
  */
 export async function generateOrder130CreditXlsx(
   input: Order130CreditExportInput
@@ -510,46 +518,65 @@ export async function generateOrder130CreditXlsx(
   const wb = new ExcelJS.Workbook();
   wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Лист1');
+  const hasCw = Boolean(input.courseworkEnabled);
+  const lastCol = hasCw ? 15 : 14;
+  const lastColLetter = hasCw ? 'O' : 'N';
+  const roGroupEndLetter = hasCw ? 'K' : 'J';
+  const finalGroupStartLetter = hasCw ? 'L' : 'K';
 
-  ws.mergeCells('E1:N1');
+  ws.pageSetup = {
+    paperSize: 9,
+    orientation: 'landscape',
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+  };
+
+  ws.mergeCells(`E1:${lastColLetter}1`);
   ws.getCell('E1').value =
     'ҚР БҒМ 06.04.2020 ж. № 130 бұйрығының нысаны/\nФорма к Приказу МОН РК от 06.04.2020 года № 130';
   ws.getCell('E1').alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
   ws.getCell('E1').font = { name: 'Times New Roman', size: 9, italic: true };
   ws.getRow(1).height = 26;
 
-  ws.mergeCells('A2:N2');
+  ws.mergeCells(`A2:${lastColLetter}2`);
   ws.getCell('A2').value =
     'ҚАЗАҚСТАН РЕСПУБЛИКАСЫНЫҢ ОҚУ-АҒАРТУ МИНИСТРЛІГІ   /   МИНИСТЕРСТВО ПРОСВЕЩЕНИЯ РЕСПУБЛИКИ КАЗАХСТАН';
   ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getCell('A2').font = { name: 'Times New Roman', bold: true, size: 10 };
 
-  ws.mergeCells('A3:N3');
+  ws.mergeCells(`A3:${lastColLetter}3`);
   ws.getCell('A3').value = 'Алматы қалалық білім басқармасы\nУправление образования города Алматы';
   ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   ws.getCell('A3').font = { name: 'Times New Roman', size: 9.5 };
   ws.getRow(3).height = 26;
 
-  ws.mergeCells('A4:N4');
+  ws.mergeCells(`A4:${lastColLetter}4`);
   ws.getCell('A4').value =
     '«Еуразия технико-экономикалық колледжі» мекемесі  /  Учреждение «Евразийский технико-экономический колледж»\n(техникалық және кәсіптік, орта білімнен кейінгі білім беру ұйымының атауы / наименование организации технического и профессионального, послесреднего образования)';
   ws.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   ws.getCell('A4').font = { name: 'Times New Roman', bold: true, size: 9.5 };
   ws.getRow(4).height = 34;
 
-  ws.mergeCells('A5:N5');
-  ws.getCell('A5').value = `Аралық бағалау ведомосы/\nВедомость промежуточной аттестации\n№ ${input.number}`;
+  ws.mergeCells(`A5:${lastColLetter}5`);
+  ws.getCell('A5').value = hasCw
+    ? `Аралық бағалау ведомосы (Сынақ және курстық жұмыс)/\nВедомость промежуточной аттестации (Зачёт и курсовая работа)\n№ ${input.number}`
+    : `Аралық бағалау ведомосы/\nВедомость промежуточной аттестации\n№ ${input.number}`;
   ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   ws.getCell('A5').font = { name: 'Times New Roman', bold: true, size: 11 };
   ws.getRow(5).height = 38;
 
-  ws.mergeCells('A6:N6');
+  ws.mergeCells(`A6:${lastColLetter}6`);
   ws.getCell('A6').value = `${input.academicYear} оқу жылы/учебный год`;
   ws.getCell('A6').alignment = { horizontal: 'center' };
   ws.getCell('A6').font = { name: 'Times New Roman', size: 10 };
 
-  ws.mergeCells('A7:N7');
-  const creditSubjectText = (input.formattedSubjectLine || input.subjectName || '').trim();
+  ws.mergeCells(`A7:${lastColLetter}7`);
+  const cwHoursSuffix =
+    hasCw && input.courseworkHours
+      ? ` (${input.hoursTotal ? `${input.hoursTotal} ч, из них курсовая ` : 'курсовая '}${input.courseworkHours} ч)`
+      : '';
+  const creditSubjectText = `${(input.formattedSubjectLine || input.subjectName || '').trim()}${cwHoursSuffix}`;
   ws.getCell('A7').value = {
     richText: [
       { text: 'Пән/ предмет: ', font: { name: 'Times New Roman', size: 10 } },
@@ -558,17 +585,17 @@ export async function generateOrder130CreditXlsx(
   };
   ws.getCell('A7').alignment = { vertical: 'middle', wrapText: true };
   if (creditSubjectText.length > 70) ws.getRow(7).height = 28;
-  ws.mergeCells('A8:N8');
+  ws.mergeCells(`A8:${lastColLetter}8`);
   ws.getCell('A8').value = `Курс: ${input.course}`;
-  ws.mergeCells('A9:N9');
+  ws.mergeCells(`A9:${lastColLetter}9`);
   ws.getCell('A9').value = `Семестр: ${input.semester}`;
-  ws.mergeCells('A10:N10');
+  ws.mergeCells(`A10:${lastColLetter}10`);
   ws.getCell('A10').value = `Топ/ группа: ${input.groupName}`;
-  ws.mergeCells('A11:N11');
+  ws.mergeCells(`A11:${lastColLetter}11`);
   ws.getCell('A11').value = `Мамандық/ специальность: ${input.specialtyText}`;
-  ws.mergeCells('A12:N12');
+  ws.mergeCells(`A12:${lastColLetter}12`);
   ws.getCell('A12').value = `Пән мұғалімі/ Преподаватель: ${input.teacherName}`;
-  ws.mergeCells('A13:N13');
+  ws.mergeCells(`A13:${lastColLetter}13`);
   ws.getCell('A13').value =
     '(тегі, аты, әкесінің аты болған жағдайда/фамилия, имя, отчество (при его наличии))';
   ws.getCell('A13').alignment = { horizontal: 'center' };
@@ -584,10 +611,10 @@ export async function generateOrder130CreditXlsx(
   ws.mergeCells('B14:C16');
   ws.getCell('B14').value =
     'Емтихан алушының Т.А.Ә.\n(болған жағдайда)/\nФамилия, имя, отчество\n(при его наличии) экзаменующегося';
-  ws.mergeCells('D14:J14');
+  ws.mergeCells(`D14:${roGroupEndLetter}14`);
   ws.getCell('D14').value = 'Оқу нәтижесі/\nРезультат обучения';
-  ws.mergeCells('K14:N14');
-  ws.getCell('K14').value = 'Қорытынды бағалау/\nИтоговая оценка';
+  ws.mergeCells(`${finalGroupStartLetter}14:${lastColLetter}14`);
+  ws.getCell(`${finalGroupStartLetter}14`).value = 'Қорытынды бағалау/\nИтоговая оценка';
 
   const roColHeaders = [0, 1, 2, 3, 4].map((idx) => {
     const lo = input.linkedOutcomes?.[idx];
@@ -595,8 +622,11 @@ export async function generateOrder130CreditXlsx(
     return `ОН ${idx + 1}/\nРО ${idx + 1}`;
   });
 
+  const cwHeader = `${input.courseworkLabelKk || 'Курстық жұмыс'}/\n${input.courseworkLabelRu || 'Курсовая'}`;
+
   const subHeaders = [
     ...roColHeaders,
+    ...(hasCw ? [cwHeader] : []),
     'Орташа балл/\nСредний балл',
     'Аралық бағалау/\nПромежуточная аттестация\n(зачёт)',
     'Балл',
@@ -615,7 +645,7 @@ export async function generateOrder130CreditXlsx(
   ws.getRow(16).height = 26;
 
   for (let r = 14; r <= 16; r++) {
-    for (let c = 1; c <= 14; c++) {
+    for (let c = 1; c <= lastCol; c++) {
       const cell = ws.getRow(r).getCell(c);
       cell.font = { name: 'Times New Roman', bold: true, size: 8.5 };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -641,15 +671,19 @@ export async function generateOrder130CreditXlsx(
       row.getCell(6).value = r.ro3 ?? '';
       row.getCell(7).value = r.ro4 ?? '';
       row.getCell(8).value = r.ro5 ?? '';
-      row.getCell(9).value = r.roAvg !== null ? r.roAvg.toFixed(1) : '';
-      row.getCell(10).value = r.creditScore ?? '';
-      row.getCell(11).value = r.finalScore !== null ? r.finalScore.toFixed(1) : '';
-      row.getCell(12).value = r.letter ?? '';
-      row.getCell(13).value = r.gpa !== null ? r.gpa.toFixed(2) : '';
-      row.getCell(14).value = r.traditional ?? '';
+      let colPtr = 9;
+      if (hasCw) {
+        row.getCell(colPtr++).value = r.courseworkScore ?? '';
+      }
+      row.getCell(colPtr++).value = r.roAvg !== null ? r.roAvg.toFixed(1) : '';
+      row.getCell(colPtr++).value = r.creditScore ?? '';
+      row.getCell(colPtr++).value = r.finalScore !== null ? r.finalScore.toFixed(1) : '';
+      row.getCell(colPtr++).value = r.letter ?? '';
+      row.getCell(colPtr++).value = r.gpa !== null ? r.gpa.toFixed(2) : '';
+      row.getCell(colPtr++).value = r.traditional ?? '';
     }
 
-    for (let c = 1; c <= 14; c++) {
+    for (let c = 1; c <= lastCol; c++) {
       const cell = row.getCell(c);
       cell.border = thinBorders();
       cell.font = { name: 'Times New Roman', size: 9.5 };
@@ -717,22 +751,40 @@ export async function generateOrder130CreditXlsx(
     }
   }
 
-  ws.columns = [
-    { width: 6 },
-    { width: 18 },
-    { width: 16 },
-    { width: 9 },
-    { width: 9 },
-    { width: 9 },
-    { width: 9 },
-    { width: 9 },
-    { width: 11 },
-    { width: 13 },
-    { width: 9 },
-    { width: 9 },
-    { width: 9 },
-    { width: 16 },
-  ];
+  ws.columns = hasCw
+    ? [
+        { width: 5.5 },
+        { width: 17 },
+        { width: 15 },
+        { width: 8 },
+        { width: 8 },
+        { width: 8 },
+        { width: 8 },
+        { width: 8 },
+        { width: 10 },
+        { width: 10 },
+        { width: 12 },
+        { width: 8.5 },
+        { width: 8.5 },
+        { width: 8.5 },
+        { width: 15 },
+      ]
+    : [
+        { width: 6 },
+        { width: 18 },
+        { width: 16 },
+        { width: 9 },
+        { width: 9 },
+        { width: 9 },
+        { width: 9 },
+        { width: 9 },
+        { width: 11 },
+        { width: 13 },
+        { width: 9 },
+        { width: 9 },
+        { width: 9 },
+        { width: 16 },
+      ];
 
   const arr = await wb.xlsx.writeBuffer();
   return Buffer.from(arr);

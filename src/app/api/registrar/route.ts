@@ -5,6 +5,7 @@ import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { prisma } from '@/lib/prisma';
+import { assignNewStudentToSmallestSubgroup } from '@/lib/subgroups-db';
 
 const STUDENT_EDIT_ROLES = ['REGISTRAR', 'DEPT_HEAD', 'ADMIN'];
 
@@ -360,7 +361,14 @@ export async function POST(req: Request) {
       return st;
     });
 
-    return NextResponse.json({ student: created }, { status: 201 });
+    // Б-28: automatically place newly added student into the smaller subgroup without reshuffling existing students
+    const assignedSubgroup = await assignNewStudentToSmallestSubgroup({
+      studentId: created.id,
+      groupId: group.id,
+      actorId: user.id,
+    });
+
+    return NextResponse.json({ student: { ...created, subgroup: assignedSubgroup } }, { status: 201 });
   } catch (err) {
     console.error('[Registrar POST]', err);
     return NextResponse.json(

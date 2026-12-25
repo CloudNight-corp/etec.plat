@@ -98,7 +98,20 @@ export async function GET(req: Request) {
     : stmt.number;
   const filenameSuffix = isDistanceExport ? '_DO' : isIndividualExport ? '_IND' : '';
 
-  const cleanSubjName = cleanSubjectDisplayName(stmt.stream.subject.nameRu);
+  const cleanSubjName = cleanSubjectDisplayName(
+    stmt.stream.group.language === 'kk'
+      ? stmt.stream.customTitleKk || stmt.stream.subject.nameKk || stmt.stream.subject.nameRu
+      : stmt.stream.customTitleRu || stmt.stream.subject.nameRu
+  );
+  const effectiveHoursTotal =
+    stmt.stream.customHoursTotal ?? stmt.stream.subject.hoursTotal;
+  const siblingStmts = await prisma.gradeStatement.findMany({
+    where: { streamId: stmt.streamId },
+    select: { type: true },
+  });
+  const courseworkApplies =
+    stmt.stream.courseworkEnabled &&
+    (stmt.type === 'CREDIT' || !siblingStmts.some((s) => s.type === 'CREDIT'));
   const [rupCatalog, manualBinding] = await Promise.all([
     getRupOutcomesCatalog(),
     getBindingForStatement(stmt.id, stmt.streamId),
@@ -128,13 +141,17 @@ export async function GET(req: Request) {
       semester: stmt.stream.semester,
       academicYear: stmt.stream.academicYear,
       generatedAt: new Date(),
+      courseworkEnabled: courseworkApplies,
+      courseworkHours: stmt.stream.courseworkHours,
+      hoursTotal: effectiveHoursTotal,
       rows: exportRows.map((r, i) => ({
         index: i + 1,
         fullName: r.student.user.fullName,
         iin: r.student.user.iin,
         pk1: r.admissionRating,
         pk2: r.admissionRating,
-        rd: r.admissionRating,
+        rd: r.roAvg ?? r.admissionRating,
+        courseworkScore: r.courseworkScore,
         admittedToExam: r.admissionRating === null || r.admissionRating >= 50,
         exam: stmt.type === 'EXAM' ? r.examTotalScore : r.creditScore,
         finalScore: r.finalScore,
@@ -207,6 +224,11 @@ export async function GET(req: Request) {
     specialtyText: specText,
     teacherName: stmt.stream.teacher.fullName,
     examDate: stmt.examDate,
+    courseworkEnabled: courseworkApplies,
+    courseworkHours: stmt.stream.courseworkHours,
+    courseworkLabelRu: stmt.stream.courseworkLabelRu,
+    courseworkLabelKk: stmt.stream.courseworkLabelKk,
+    hoursTotal: effectiveHoursTotal,
     linkedModuleLabel: resolvedRo.module
       ? `${resolvedRo.module.code} — ${resolvedRo.module.titleRu}`
       : null,
@@ -224,6 +246,7 @@ export async function GET(req: Request) {
       ro3: r.ro3,
       ro4: r.ro4,
       ro5: r.ro5,
+      courseworkScore: r.courseworkScore,
       roAvg: r.roAvg,
       creditScore: r.creditScore ?? r.roAvg,
       finalScore: r.finalScore,

@@ -50,7 +50,13 @@ function parseRequestMeta(comment: string | null): { period?: string; groupId?: 
 }
 
 function isKazakhText(text: string): boolean {
-  return /[әіңғүұқөһ]/i.test(text) || /\b(?:негіздері|басқару|жүйелері|қорғау|оқыту|тәжірибе|сызу|дене\s+шынықтыру|кәсіпкерлік|экономикасы|тану)\b/i.test(text);
+  return (
+    /[әіңғүұқөһ]/i.test(text) ||
+    /^(?:жмм|км|он)\s+\d/i.test(text.trim()) ||
+    /\b(?:мен|және|негіздері|басқару|жүйелері|қорғау|оқыту|тәжірибе|сызу|дене\s+шынықтыру|кәсіпкерлік|экономикасы|тану|машиналары|трансформаторлар|технологиялар|қауіпсіздік|өндірісті|ұйымдастыру|құру|пайдалану|жөндеу)\b/i.test(
+      text
+    )
+  );
 }
 
 function isPeSubject(text: string): boolean {
@@ -86,6 +92,23 @@ function normalizeTextKey(text: string): string {
     .trim();
 }
 
+function formatModuleCodeForLang(
+  module: { kind?: string; num?: number; code?: string; altCode?: string },
+  preferKk: boolean
+): string {
+  if (module.kind === 'BASIC' && module.num) {
+    return preferKk ? `ЖММ ${module.num}` : `ООМ ${module.num}`;
+  }
+  if (module.kind === 'PRO' && module.num) {
+    return preferKk ? `КМ ${module.num}` : `ПМ ${module.num}`;
+  }
+  const raw = preferKk ? module.altCode || module.code || '' : module.code || '';
+  if (preferKk) {
+    return raw.replace(/\bПМ\b/gi, 'КМ').replace(/\bООМ\b/gi, 'ЖММ');
+  }
+  return raw.replace(/\bКМ\b/gi, 'ПМ').replace(/\bЖММ\b/gi, 'ООМ');
+}
+
 function pickSubjectNameForGroupLang(params: {
   rawNames: string[];
   resolved: ResolvedStatementOutcomes | null;
@@ -113,13 +136,13 @@ function pickSubjectNameForGroupLang(params: {
     const rupDiscMatch = rupDiscs.find((d) => (preferKk ? isKazakhText(d) : !isKazakhText(d)));
     if (rupDiscMatch) {
       const roPrefix = resolved.activeOutcomes
-        .map((o) => (preferKk ? o.codeKk || o.code : o.code))
+        .map((o) => (preferKk ? o.codeKk || o.code.replace(/^РО\b/i, 'ОН') : o.code.replace(/^ОН\b/i, 'РО')))
         .join(', ');
       return roPrefix ? `${roPrefix}. ${rupDiscMatch}` : rupDiscMatch;
     }
   }
 
-  // 3. Fallback to RUP module title in the group's language
+  // 3. Fallback to RUP module title in the group's language (always using КМ/ЖММ for KK, ПМ/ООМ for RU)
   if (resolved?.module) {
     const modTitle = preferKk
       ? resolved.module.titleKk || resolved.module.titleRu
@@ -127,9 +150,7 @@ function pickSubjectNameForGroupLang(params: {
     if (modTitle) {
       const modMatch = preferKk ? isKazakhText(modTitle) : !isKazakhText(modTitle);
       if (modMatch) {
-        const modCode = preferKk
-          ? resolved.module.altCode || resolved.module.code
-          : resolved.module.code;
+        const modCode = formatModuleCodeForLang(resolved.module, preferKk);
         return `${modCode}. ${modTitle}`;
       }
     }
@@ -197,14 +218,16 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'groupId обязателен' }, { status: 400 });
   }
 
-  const streamWhere =
-    period === 'SEM1'
+  const streamWhere = {
+    isArchived: false,
+    ...(period === 'SEM1'
       ? { semester: 1 }
       : period === 'SEM2'
       ? { semester: 2 }
       : period === 'YEAR_1'
       ? { academicYear: requestedYear }
-      : {}; // YEARS_3 / YEARS_4 / ALL include all available academic years for the group
+      : {}),
+  };
 
   const [group, thresholdSetting, rupCatalog, subjectCardsSetting] = await Promise.all([
     prisma.group.findUnique({
@@ -281,7 +304,10 @@ export async function GET(req: Request) {
   const bucketMap = new Map<string, MergedSubjectBucket>();
 
   for (const s of group.streams) {
-    const cleanName = cleanSubjectDisplayName(s.subject.nameRu);
+    const rawStreamName = preferKk
+      ? s.customTitleKk || s.subject.nameKk || s.subject.nameRu
+      : s.customTitleRu || s.subject.nameRu;
+    const cleanName = cleanSubjectDisplayName(rawStreamName);
     // Exclude elective (Факультатив) subjects from Summary Statement per ETEC regulation
     if (/факультатив/i.test(cleanName)) continue;
 
@@ -347,6 +373,13 @@ export async function GET(req: Request) {
   // Priority: 1) Admin Subject Card per-semester hours, 2) Official RUP PE semester hours (48h in sem 3, not 120h!),
   // 3) Subject net hoursTotal excluding attestation (8h).
   function computeRupStudyHours(bucket: MergedSubjectBucket): number {
+    // 0) Per-stream manual/explicit override (Б-29, e.g. МТОРАЭ 9-25-1 manual hours) always wins!
+    for (const s of bucket.streams) {
+      if (s.customHoursTotal !== null && s.customHoursTotal !== undefined && s.customHoursTotal > 0) {
+        return s.customHoursTotal;
+      }
+    }
+
     const rupSem = courseAndTermToRupSemester(group!.course, bucket.semester);
     const planId = bucket.resolved?.plan?.id;
 
@@ -424,6 +457,8 @@ export async function GET(req: Request) {
       ? 'Тәжірибе'
       : 'Практика';
 
+    const courseworkStream = b.streams.find((s) => s.courseworkEnabled);
+
     return {
       streamId: b.primaryStreamId,
       subjectCode: b.subjectCode,
@@ -436,6 +471,8 @@ export async function GET(req: Request) {
       semester: b.semester,
       isExam,
       controlFormLabel,
+      courseworkEnabled: Boolean(courseworkStream),
+      courseworkHours: courseworkStream?.courseworkHours ?? null,
     };
   });
 
@@ -458,7 +495,13 @@ export async function GET(req: Request) {
     const isDistance = /дистанц/i.test(st.studyForm || '');
     const scoresByStream: Record<
       string,
-      { score: number | null; letter: string | null; trad5: number | null }
+      {
+        score: number | null;
+        letter: string | null;
+        trad5: number | null;
+        courseworkScore?: number | null;
+        roScores?: Array<number | null>;
+      }
     > = {};
     const scoresArray: Array<number | null> = [];
 
@@ -467,8 +510,18 @@ export async function GET(req: Request) {
       // 1) EXAM statement finalScore (overall final grade when exam exists)
       // 2) CREDIT statement finalScore
       // 3) Live Journal calculation fallback
-      let bestExam: { score: number; letter: string | null } | null = null;
-      let bestCredit: { score: number; letter: string | null } | null = null;
+      let bestExam: {
+        score: number;
+        letter: string | null;
+        courseworkScore?: number | null;
+        roScores?: Array<number | null>;
+      } | null = null;
+      let bestCredit: {
+        score: number;
+        letter: string | null;
+        courseworkScore?: number | null;
+        roScores?: Array<number | null>;
+      } | null = null;
       let bestJournal: { score: number; letter: string | null } | null = null;
 
       for (const stream of bucket.streams) {
@@ -480,7 +533,12 @@ export async function GET(req: Request) {
         );
         if (examRow && examRow.finalScore !== null) {
           if (!bestExam || examRow.finalScore > bestExam.score) {
-            bestExam = { score: examRow.finalScore, letter: examRow.letter };
+            bestExam = {
+              score: examRow.finalScore,
+              letter: examRow.letter,
+              courseworkScore: examRow.courseworkScore,
+              roScores: [examRow.ro1, examRow.ro2, examRow.ro3, examRow.ro4, examRow.ro5],
+            };
           }
         }
 
@@ -489,7 +547,12 @@ export async function GET(req: Request) {
         );
         if (creditRow && creditRow.finalScore !== null) {
           if (!bestCredit || creditRow.finalScore > bestCredit.score) {
-            bestCredit = { score: creditRow.finalScore, letter: creditRow.letter };
+            bestCredit = {
+              score: creditRow.finalScore,
+              letter: creditRow.letter,
+              courseworkScore: creditRow.courseworkScore,
+              roScores: [creditRow.ro1, creditRow.ro2, creditRow.ro3, creditRow.ro4, creditRow.ro5],
+            };
           }
         }
 
@@ -510,7 +573,13 @@ export async function GET(req: Request) {
       const letter = chosen?.letter ?? null;
 
       const trad5 = scoreToTraditionalNumeric(score);
-      scoresByStream[bucket.primaryStreamId] = { score, letter, trad5 };
+      scoresByStream[bucket.primaryStreamId] = {
+        score,
+        letter,
+        trad5,
+        courseworkScore: bestCredit?.courseworkScore ?? bestExam?.courseworkScore ?? null,
+        roScores: bestCredit?.roScores ?? bestExam?.roScores,
+      };
       scoresArray.push(score);
     }
 

@@ -4,8 +4,15 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { compareKzRu } from '@/lib/kz-sort';
+import { calculateStatementRowScores } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import { evaluateGroupEligibility } from '@/lib/subgroups';
+import {
+  ensureDefaultPeSubgroupRule,
+  getPeSubgroupThreshold,
+  PE_SUBGROUP_THRESHOLD_KEY,
+} from '@/lib/subgroups-db';
 import { getConfiguredTimeSlots } from '@/lib/time-slots';
 
 const TRANSLIT_MAP: Record<string, string> = {
@@ -167,11 +174,21 @@ export async function GET() {
       orderBy: { nameRu: 'asc' },
     }),
     prisma.stream.findMany({
+      where: { isArchived: false },
       include: {
         subject: { select: { id: true, code: true, nameRu: true, nameKk: true, hoursTotal: true, controlForm: true } },
         group: { select: { id: true, name: true, course: true, language: true } },
         teacher: { select: { id: true, fullName: true, login: true } },
         schedules: { select: { dayOfWeek: true, pairNumber: true } },
+        statements: {
+          select: {
+            id: true,
+            number: true,
+            type: true,
+            status: true,
+            rows: { select: { courseworkScore: true, finalScore: true } },
+          },
+        },
         _count: { select: { statements: true, grades: true, schedules: true } },
       },
       orderBy: [{ group: { name: 'asc' } }, { subject: { nameRu: 'asc' } }],
@@ -217,6 +234,7 @@ export async function GET() {
   for (const s of settingsRaw) settingsMap[s.key] = s.value;
 
   const hoursPerRate = Math.max(1, Number(settingsMap.hours_per_rate || 720));
+  const peSubgroupMinStudents = await getPeSubgroupThreshold();
 
   // Teacher schedule occupancy map for conflict checks when transferring hours
   const teacherSlotsMap = new Map<string, string[]>();
@@ -261,13 +279,34 @@ export async function GET() {
     displayName: cleanSubjectDisplayName(s.nameRu),
   }));
 
-  const streams = streamsRaw.map((st) => ({
-    ...st,
-    subject: {
-      ...st.subject,
-      displayName: cleanSubjectDisplayName(st.subject.nameRu),
-    },
-  }));
+  const streams = streamsRaw.map((st) => {
+    const courseworkGradesCount = st.statements.reduce(
+      (acc, stm) => acc + stm.rows.filter((r) => r.courseworkScore !== null).length,
+      0
+    );
+    const effectiveHours = st.customHoursTotal ?? st.subject.hoursTotal;
+    const rawName = st.group.language === 'kk'
+      ? st.customTitleKk || st.subject.nameKk || st.subject.nameRu
+      : st.customTitleRu || st.subject.nameRu;
+    return {
+      ...st,
+      effectiveHours,
+      courseworkGradesCount,
+      statementsSummary: st.statements.map((stm) => ({
+        id: stm.id,
+        number: stm.number,
+        type: stm.type,
+        status: stm.status,
+        filledCoursework: stm.rows.filter((r) => r.courseworkScore !== null).length,
+        totalRows: stm.rows.length,
+      })),
+      subject: {
+        ...st.subject,
+        hoursTotal: effectiveHours,
+        displayName: cleanSubjectDisplayName(rawName),
+      },
+    };
+  });
 
   let rolePermissions = DEFAULT_ROLE_MATRIX;
   try {
@@ -304,21 +343,34 @@ export async function GET() {
 
   return NextResponse.json({
     hoursPerRate,
+    peSubgroupMinStudents,
     teachers,
-    groups: groupsRaw.map((g) => ({
-      id: g.id,
-      name: g.name,
-      course: g.course,
-      language: g.language,
-      specialtyId: g.specialtyId,
-      specialtyName: g.specialty.nameRu,
-      curatorId: g.curatorId,
-      curatorName: g.curator?.fullName || null,
-      activeStudents: g._count.students,
-      isCommercial: /^[КK]/i.test(g.name.trim()),
-      allowPeSubgroups: g._count.students >= 20,
-      departmentId: g.specialty.departmentId,
-    })),
+    groups: groupsRaw.map((g) => {
+      const elig = evaluateGroupEligibility({
+        groupName: g.name,
+        activeStudentCount: g._count.students,
+        rule: {
+          groupPrefix: 'М',
+          excludePrefixes: ['К'],
+          minStudentsExclusive: peSubgroupMinStudents,
+        },
+      });
+      return {
+        id: g.id,
+        name: g.name,
+        course: g.course,
+        language: g.language,
+        specialtyId: g.specialtyId,
+        specialtyName: g.specialty.nameRu,
+        curatorId: g.curatorId,
+        curatorName: g.curator?.fullName || null,
+        activeStudents: g._count.students,
+        isCommercial: elig.status === 'EXCLUDED_PREFIX',
+        allowPeSubgroups: elig.shouldSplit,
+        peSubgroupStatus: elig.status,
+        departmentId: g.specialty.departmentId,
+      };
+    }),
     specialties,
     departments,
     subjects,
@@ -437,6 +489,23 @@ const collegeActionSchema = z.discriminatedUnion('action', [
     action: z.literal('DELETE_STREAM'),
     streamId: z.string().min(1),
     force: z.boolean().default(false),
+  }),
+  z.object({
+    action: z.literal('SET_COURSEWORK'),
+    streamId: z.string().min(1, 'Выберите предмет'),
+    courseworkHours: z.number().int().min(1, 'Укажите часы курсовой (минимум 1)').max(500),
+    labelRu: z.string().trim().max(80).optional(),
+    labelKk: z.string().trim().max(80).optional(),
+    labelEn: z.string().trim().max(80).optional(),
+  }),
+  z.object({
+    action: z.literal('REMOVE_COURSEWORK'),
+    streamId: z.string().min(1),
+    reason: z.string().trim().optional(),
+  }),
+  z.object({
+    action: z.literal('OPEN_COURSEWORK_GRADING'),
+    streamId: z.string().min(1),
   }),
   z.object({
     action: z.literal('CREATE_SUBJECT'),
@@ -762,8 +831,17 @@ export async function POST(req: Request) {
         targetSubjectName = existingSubj.nameRu;
       }
 
-      const allowSubgroups = group._count.students >= 20;
-      const effectiveSubgroup = allowSubgroups ? parsed.subgroup : 0;
+      const peThreshold = await getPeSubgroupThreshold();
+      const elig = evaluateGroupEligibility({
+        groupName: group.name,
+        activeStudentCount: group._count.students,
+        rule: {
+          groupPrefix: 'М',
+          excludePrefixes: ['К'],
+          minStudentsExclusive: peThreshold,
+        },
+      });
+      const effectiveSubgroup = elig.shouldSplit ? parsed.subgroup : 0;
 
       const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
       const streamCode = `ADM-${group.name.replace(/\s+/g, '')}-${rand}`;
@@ -1210,6 +1288,252 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, message: 'Права ролей сохранены.' });
     }
 
+    if (parsed.action === 'SET_COURSEWORK') {
+      const stream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: {
+          subject: true,
+          group: true,
+          teacher: { select: { id: true, fullName: true } },
+          statements: {
+            include: { rows: { select: { id: true, courseworkScore: true } } },
+          },
+        },
+      });
+      if (!stream || stream.isArchived) {
+        return NextResponse.json({ error: 'Предмет не найден' }, { status: 404 });
+      }
+      const totalHours = stream.customHoursTotal ?? stream.subject.hoursTotal;
+      if (parsed.courseworkHours > totalHours) {
+        return NextResponse.json(
+          {
+            error: `Часы курсовой (${parsed.courseworkHours} ч) не могут превышать часы предмета (${totalHours} ч).`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // Check duplicate streams for same group + semester + normalized subject name
+      const normName = (raw: string) =>
+        cleanSubjectDisplayName(raw)
+          .toLowerCase()
+          .replace(/^(?:(?:жмм|оом|бм|км|пм)\s*\d+\.?\s*[,;:\-–·]*\s*)+/i, '')
+          .replace(/^(?:(?:о\.?\s*н\.?|р\.?\s*о\.?)\s*\d+(?:\.\d+)?\.?\s*[,;:\-–·/]*\s*)+/i, '')
+          .replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ')
+          .trim();
+
+      const peerStreams = await prisma.stream.findMany({
+        where: {
+          groupId: stream.groupId,
+          semester: stream.semester,
+          academicYear: stream.academicYear,
+          isArchived: false,
+          id: { not: stream.id },
+        },
+        include: { subject: { select: { id: true, nameRu: true, nameKk: true } } },
+      });
+      const targetNorm = normName(stream.customTitleRu || stream.subject.nameRu);
+      const duplicatePeer = peerStreams.find(
+        (p) =>
+          p.subgroup === stream.subgroup &&
+          (p.subjectId === stream.subjectId ||
+            (targetNorm.length >= 4 && normName(p.customTitleRu || p.subject.nameRu) === targetNorm))
+      );
+      if (duplicatePeer) {
+        return NextResponse.json(
+          {
+            error: `Есть дубль («${cleanSubjectDisplayName(duplicatePeer.subject.nameRu)}»), сначала объедините дубли, чтобы курсовая не попала в другую ведомость.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      // Enforce max 1 coursework per subject+group+semester
+      const otherCoursework = peerStreams.find(
+        (p) =>
+          p.courseworkEnabled &&
+          (p.subjectId === stream.subjectId ||
+            (targetNorm.length >= 4 && normName(p.customTitleRu || p.subject.nameRu) === targetNorm))
+      );
+      if (otherCoursework) {
+        return NextResponse.json(
+          { error: 'У этого предмета группы в данном полугодии уже назначена курсовая работа.' },
+          { status: 409 }
+        );
+      }
+
+      const wasEnabled = stream.courseworkEnabled;
+      const oldHours = stream.courseworkHours;
+
+      await prisma.$transaction(async (tx) => {
+        await tx.stream.update({
+          where: { id: stream.id },
+          data: {
+            courseworkEnabled: true,
+            courseworkHours: parsed.courseworkHours,
+            ...(parsed.labelRu ? { courseworkLabelRu: parsed.labelRu } : {}),
+            ...(parsed.labelKk ? { courseworkLabelKk: parsed.labelKk } : {}),
+            ...(parsed.labelEn ? { courseworkLabelEn: parsed.labelEn } : {}),
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'COURSEWORK',
+            entityId: stream.id,
+            action: wasEnabled
+              ? `Изменена курсовая по «${cleanSubjectDisplayName(stream.subject.nameRu)}» (${stream.group.name}): ${oldHours ?? 0} ч → ${parsed.courseworkHours} ч`
+              : `Добавлена курсовая (${parsed.courseworkHours} ч из ${totalHours} ч) по «${cleanSubjectDisplayName(stream.subject.nameRu)}» (${stream.group.name}, преп. ${stream.teacher.fullName})`,
+            oldValueJson: { courseworkEnabled: wasEnabled, courseworkHours: oldHours },
+            newValueJson: { courseworkEnabled: true, courseworkHours: parsed.courseworkHours },
+            actorId: user.id,
+          },
+        });
+      });
+
+      const stmtStatuses = stream.statements.map((s) => `${s.number} (${s.status})`);
+      return NextResponse.json({
+        ok: true,
+        message: wasEnabled
+          ? `Часы курсовой обновлены (${parsed.courseworkHours} ч из ${totalHours} ч).`
+          : `Курсовая (${parsed.courseworkHours} ч из ${totalHours} ч) добавлена к предмету. Новый предмет не создавался, нагрузка преподавателя не изменилась.${
+              stmtStatuses.length > 0 ? ` Ведомости: ${stmtStatuses.join(', ')}.` : ''
+            }`,
+      });
+    }
+
+    if (parsed.action === 'REMOVE_COURSEWORK') {
+      const stream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: {
+          subject: true,
+          group: true,
+          statements: {
+            include: {
+              rows: { include: { student: { include: { user: { select: { fullName: true } } } } } },
+            },
+          },
+        },
+      });
+      if (!stream) return NextResponse.json({ error: 'Предмет не найден' }, { status: 404 });
+
+      const gradedRows = stream.statements.flatMap((s) =>
+        s.rows.filter((r) => r.courseworkScore !== null).map((r) => ({ statement: s, row: r }))
+      );
+
+      if (gradedRows.length > 0) {
+        if (user.role !== 'ADMIN') {
+          return NextResponse.json(
+            { error: 'Убрать курсовую при наличии оценок может только суперадминистратор.' },
+            { status: 403 }
+          );
+        }
+        if (!parsed.reason || parsed.reason.trim().length < 3) {
+          return NextResponse.json(
+            { error: `У ${gradedRows.length} студентов уже есть оценки за курсовую. Укажите причину удаления.` },
+            { status: 400 }
+          );
+        }
+      }
+
+      const oldHours = stream.courseworkHours;
+      await prisma.$transaction(async (tx) => {
+        for (const { statement, row } of gradedRows) {
+          const recalculated = calculateStatementRowScores({
+            statementType: statement.type === 'EXAM' ? 'EXAM' : 'CREDIT',
+            roScores: [row.ro1, row.ro2, row.ro3, row.ro4, row.ro5],
+            extraAssessmentEnabled: false,
+            creditScore: row.creditScore,
+            admissionRating: row.admissionRating,
+            writtenScore: row.writtenScore,
+            oralScore: row.oralScore,
+            examTotalScore: row.examTotalScore,
+          });
+          await tx.gradeStatementRow.update({
+            where: { id: row.id },
+            data: {
+              courseworkArchivedScore: row.courseworkScore,
+              courseworkScore: null,
+              roAvg: recalculated.roAvg,
+              creditScore: recalculated.creditScore,
+              finalScore: recalculated.finalScore,
+              letter: recalculated.letter,
+              gpa: recalculated.gpa,
+              traditional: recalculated.traditional,
+            },
+          });
+        }
+        await tx.stream.update({
+          where: { id: stream.id },
+          data: {
+            courseworkEnabled: false,
+            courseworkHours: null,
+            courseworkOpenForGrading: false,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'COURSEWORK',
+            entityId: stream.id,
+            action: `Убрана курсовая (${oldHours ?? 0} ч) по «${cleanSubjectDisplayName(stream.subject.nameRu)}» (${stream.group.name}). Архивных оценок: ${gradedRows.length}`,
+            oldValueJson: {
+              courseworkHours: oldHours,
+              archivedScores: gradedRows.map((g) => ({
+                student: g.row.student.user.fullName,
+                courseworkScore: g.row.courseworkScore,
+                oldFinal: g.row.finalScore,
+              })),
+            },
+            newValueJson: { courseworkEnabled: false },
+            reason: parsed.reason?.trim() || 'Убрана администратором (оценок не было)',
+            actorId: user.id,
+          },
+        });
+      });
+
+      return NextResponse.json({
+        ok: true,
+        archivedCount: gradedRows.length,
+        message:
+          gradedRows.length > 0
+            ? `Курсовая убрана. Оценки (${gradedRows.length}) перенесены в архив, итоги пересчитаны.`
+            : 'Курсовая убрана с предмета.',
+      });
+    }
+
+    if (parsed.action === 'OPEN_COURSEWORK_GRADING') {
+      if (user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Открыть утверждённую ведомость для курсовой может только суперадминистратор.' },
+          { status: 403 }
+        );
+      }
+      const stream = await prisma.stream.findUnique({
+        where: { id: parsed.streamId },
+        include: { subject: true, group: true },
+      });
+      if (!stream || !stream.courseworkEnabled) {
+        return NextResponse.json({ error: 'У предмета не подключена курсовая работа.' }, { status: 400 });
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.stream.update({
+          where: { id: stream.id },
+          data: { courseworkOpenForGrading: true },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'COURSEWORK',
+            entityId: stream.id,
+            action: `Открыт столбец «Курсовая» для выставления оценок («${cleanSubjectDisplayName(stream.subject.nameRu)}», ${stream.group.name})`,
+            actorId: user.id,
+          },
+        });
+      });
+      return NextResponse.json({
+        ok: true,
+        message: 'Открыт доступ только к столбцу «Курсовая» (оценки по РО остались закрыты).',
+      });
+    }
+
     if (parsed.action === 'SAVE_COLLEGE_SETTINGS') {
       for (const [key, value] of Object.entries(parsed.settings)) {
         await prisma.systemSetting.upsert({
@@ -1217,6 +1541,9 @@ export async function POST(req: Request) {
           update: { value },
           create: { key, value },
         });
+      }
+      if (parsed.settings[PE_SUBGROUP_THRESHOLD_KEY] !== undefined) {
+        await ensureDefaultPeSubgroupRule();
       }
       await prisma.auditLog.create({
         data: {

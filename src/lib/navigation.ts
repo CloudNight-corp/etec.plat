@@ -108,7 +108,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     shortLabel: (l) => (l === 'en' ? 'Grades' : 'Журнал'),
     description: '100-балльный журнал ТиПО РК и посещаемость',
     icon: 'ClipboardCheck',
-    roles: ['DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
+    roles: ['DIRECTOR', 'DISPATCHER', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'STUDENT', 'PARENT', 'ADMIN'],
   },
   {
     href: '/classroom',

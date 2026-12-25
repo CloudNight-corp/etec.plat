@@ -558,10 +558,10 @@ export function AdminCollegeManager({
                         >
                           <option value={0}>Вся группа (подгр. 0)</option>
                           <option value={1} disabled={selectedAssignGroup && !selectedAssignGroup.allowPeSubgroups}>
-                            1 подгруппа (физра ≥20 грант)
+                            1 подгруппа (физра &gt; 20, только «М»)
                           </option>
                           <option value={2} disabled={selectedAssignGroup && !selectedAssignGroup.allowPeSubgroups}>
-                            2 подгруппа (физра ≥20 грант)
+                            2 подгруппа (физра &gt; 20, только «М»)
                           </option>
                         </select>
                       </div>

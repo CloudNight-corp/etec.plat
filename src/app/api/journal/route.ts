@@ -11,6 +11,10 @@ import {
 } from '@/lib/grading';
 import { prisma } from '@/lib/prisma';
 import {
+  getAllowedActiveStudentsForStream,
+  isStudentAllowedInStream,
+} from '@/lib/subgroups-db';
+import {
   generateLessonDatesForStream,
   getAlmatyTodayIso,
   getGroupStudyGraph,
@@ -143,26 +147,27 @@ export async function GET(req: Request) {
     });
   }
 
-  const [students, streamSchedules] = await Promise.all([
-    prisma.student.findMany({
-      where: {
-        groupId: activeStream.groupId,
-        status: 'ACTIVE',
-        ...(activeStream.subgroup > 0 ? { subgroup: activeStream.subgroup } : {}),
-      },
-      include: {
-        user: { select: { id: true, fullName: true, iin: true } },
-        grades: {
-          where: { streamId: activeStream.id },
-        },
-      },
-      orderBy: { user: { fullName: 'asc' } },
-    }),
+  const [{ studentIds: allowedStudentIds, subgroupByStudentId }, streamSchedules] = await Promise.all([
+    getAllowedActiveStudentsForStream(activeStream),
     prisma.schedule.findMany({
       where: { streamId: activeStream.id },
       select: { dayOfWeek: true },
     }),
   ]);
+
+  const students = await prisma.student.findMany({
+    where: {
+      id: { in: allowedStudentIds },
+      status: 'ACTIVE',
+    },
+    include: {
+      user: { select: { id: true, fullName: true, iin: true } },
+      grades: {
+        where: { streamId: activeStream.id },
+      },
+    },
+    orderBy: { user: { fullName: 'asc' } },
+  });
 
   const datePlan = generateLessonDatesForStream({
     graph: studyGraph,
@@ -179,7 +184,7 @@ export async function GET(req: Request) {
     studentId: st.id,
     fullName: st.user.fullName,
     iin: st.user.iin,
-    subgroup: st.subgroup,
+    subgroup: subgroupByStudentId.get(st.id) ?? st.subgroup,
     grades: st.grades.map((g) => ({
       ...g,
       lockStatus: { locked: false, reason: null },
@@ -261,6 +266,19 @@ export async function POST(req: Request) {
       const items = parsed.items || [];
       if (items.length === 0) {
         return NextResponse.json({ ok: true, count: 0 });
+      }
+
+      // Server-side subgroup access guard (Б-28): teacher of subgroup 1 cannot edit subgroup 2 students even by direct API request
+      if (stream.subgroup > 0) {
+        const { studentIds: allowedIds } = await getAllowedActiveStudentsForStream(stream);
+        const allowedSet = new Set(allowedIds);
+        const unauthorized = items.find((it) => !allowedSet.has(it.studentId));
+        if (unauthorized) {
+          return NextResponse.json(
+            { error: 'Доступ запрещён: студент относится к другой подгруппе.' },
+            { status: 403 }
+          );
+        }
       }
 
       const SOURCE_LABELS: Record<string, string> = {
@@ -396,17 +414,14 @@ export async function POST(req: Request) {
     }
 
     if (parsed.action === 'AUTO_CALC_PK') {
-      const [students, studyGraph] = await Promise.all([
-        prisma.student.findMany({
-          where: {
-            groupId: stream.groupId,
-            status: 'ACTIVE',
-            ...(stream.subgroup > 0 ? { subgroup: stream.subgroup } : {}),
-          },
-          include: { grades: { where: { streamId: stream.id } } },
-        }),
+      const [{ studentIds: allowedIds }, studyGraph] = await Promise.all([
+        getAllowedActiveStudentsForStream(stream),
         getGroupStudyGraph(prisma),
       ]);
+      const students = await prisma.student.findMany({
+        where: { id: { in: allowedIds }, status: 'ACTIVE' },
+        include: { grades: { where: { streamId: stream.id } } },
+      });
 
       const datePlan = generateLessonDatesForStream({
         graph: studyGraph,
@@ -486,6 +501,17 @@ export async function POST(req: Request) {
     // UPSERT_GRADE
     if (!parsed.studentId || !parsed.weekNumber || !parsed.gradeType) {
       return NextResponse.json({ error: 'Недостаточно данных оценки' }, { status: 400 });
+    }
+
+    // Server-side subgroup access guard (Б-28)
+    if (stream.subgroup > 0) {
+      const allowed = await isStudentAllowedInStream(stream, parsed.studentId);
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Доступ запрещён: студент относится к другой подгруппе.' },
+          { status: 403 }
+        );
+      }
     }
 
     const gradeType = parsed.gradeType as GradeType;

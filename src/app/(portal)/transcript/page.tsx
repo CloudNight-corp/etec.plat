@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
-import { calculateCumulativeGpa, calculateStreamSummary } from '@/lib/grading';
+import { calculateCumulativeGpa, calculateStreamSummary, scoreToGradeMeta } from '@/lib/grading';
 import { getDictionary } from '@/lib/i18n';
 import {
   cleanSubjectDisplayName,
@@ -16,6 +16,7 @@ import {
   labelFundingType,
 } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import { isPeSubjectName } from '@/lib/subgroups';
 import { pickLocalized, pickLocalizedQualification } from '@/lib/utils';
 
 const ACTIVE_CHILD_COOKIE = 'etec_active_child';
@@ -71,27 +72,91 @@ export default async function TranscriptPage({
     ? await prisma.stream.findMany({
         where: {
           groupId: student.groupId,
+          isArchived: false,
           OR: [{ subgroup: 0 }, { subgroup: student.subgroup }],
         },
         include: {
           subject: true,
           grades: { where: { studentId: student.id } },
+          statements: {
+            include: { rows: { where: { studentId: student.id } } },
+          },
         },
         orderBy: [{ academicYear: 'asc' }, { semester: 'asc' }],
       })
     : [];
 
-  const rows = streams.map((s) => {
-    const summary = calculateStreamSummary(s.grades, s.subject.controlForm);
-    return {
-      id: s.id,
-      academicYear: s.academicYear,
-      semester: s.semester,
-      name: cleanSubjectDisplayName(pickLocalized(s.subject, locale)),
-      credits: s.subject.credits,
-      summary,
-    };
-  });
+  const rowByKey = new Map<
+    string,
+    {
+      id: string;
+      academicYear: string;
+      semester: number;
+      name: string;
+      credits: number;
+      courseworkScore: number | null;
+      courseworkEnabled: boolean;
+      summary: ReturnType<typeof calculateStreamSummary>;
+    }
+  >();
+
+  for (const s of streams) {
+    const rawDisplay =
+      student?.group.language === 'kk'
+        ? s.customTitleKk || s.subject.nameKk || s.subject.nameRu
+        : s.customTitleRu || pickLocalized(s.subject, locale);
+    const cleanName = cleanSubjectDisplayName(rawDisplay);
+    const isPe = isPeSubjectName(s.subject.nameRu, s.subject.nameKk);
+    const dedupKey = isPe
+      ? `PE:${s.academicYear}:${s.semester}`
+      : `${s.academicYear}:${s.semester}:${cleanName.toLowerCase().replace(/[^a-zа-яәіңғүұқөһ0-9]+/gi, ' ').trim()}`;
+
+    const examRow = s.statements.find((sm) => sm.type === 'EXAM')?.rows[0] ?? null;
+    const creditRow = s.statements.find((sm) => sm.type === 'CREDIT')?.rows[0] ?? null;
+    const bestStmtRow =
+      examRow && examRow.finalScore !== null
+        ? examRow
+        : creditRow && creditRow.finalScore !== null
+        ? creditRow
+        : null;
+
+    let summary = calculateStreamSummary(s.grades, s.subject.controlForm);
+    if (bestStmtRow && bestStmtRow.finalScore !== null) {
+      const meta = scoreToGradeMeta(bestStmtRow.finalScore);
+      summary = {
+        ...summary,
+        rd: bestStmtRow.roAvg ?? bestStmtRow.admissionRating ?? summary.rd,
+        exam: bestStmtRow.examTotalScore ?? bestStmtRow.creditScore ?? summary.exam,
+        finalScore: bestStmtRow.finalScore,
+        letter: bestStmtRow.letter ?? meta.letter,
+        gpa: bestStmtRow.gpa ?? meta.gpa,
+        traditionalRu: meta.traditionalRu,
+        traditionalKk: meta.traditionalKk,
+        traditionalEn: meta.traditionalEn,
+      };
+    }
+
+    const cwScore = creditRow?.courseworkScore ?? examRow?.courseworkScore ?? null;
+    const existing = rowByKey.get(dedupKey);
+    if (
+      !existing ||
+      (summary.finalScore !== null &&
+        (existing.summary.finalScore === null || summary.finalScore > existing.summary.finalScore))
+    ) {
+      rowByKey.set(dedupKey, {
+        id: s.id,
+        academicYear: s.academicYear,
+        semester: s.semester,
+        name: cleanName,
+        credits: s.subject.credits,
+        courseworkScore: cwScore,
+        courseworkEnabled: s.courseworkEnabled,
+        summary,
+      });
+    }
+  }
+
+  const rows = Array.from(rowByKey.values());
 
   const hasAnyGrades = rows.some((r) => r.summary.finalScore !== null || r.summary.gpa !== null);
   const cumulativeGpa = calculateCumulativeGpa(

@@ -11,6 +11,8 @@ import {
   Database,
   Download,
   ExternalLink,
+  GitBranch,
+  GitMerge,
   Globe,
   History,
   KeyRound,
@@ -31,6 +33,8 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { AdminSubjectCatalog } from '@/components/admin-subject-catalog';
+import { StatementFixPanel } from '@/components/statement-fix-panel';
+import { SubgroupSplitManager } from '@/components/subgroup-split-manager';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -45,6 +49,8 @@ type AdminSection =
   | 'STAFF'
   | 'SUBJECT_CATALOG'
   | 'SUBJECTS'
+  | 'SUBGROUPS'
+  | 'STATEMENT_FIX'
   | 'STUDENTS'
   | 'GROUPS'
   | 'ACCOUNTS'
@@ -95,6 +101,18 @@ interface StreamRow {
   subgroup: number;
   semester: number;
   academicYear: string;
+  courseworkEnabled?: boolean;
+  courseworkHours?: number | null;
+  courseworkOpenForGrading?: boolean;
+  courseworkGradesCount?: number;
+  statementsSummary?: Array<{
+    id: string;
+    number: string;
+    type: string;
+    status: string;
+    filledCoursework: number;
+    totalRows: number;
+  }>;
   subject: {
     id: string;
     code: string;
@@ -317,8 +335,10 @@ export function AdminPortalWorkspace() {
   const [hirePhone, setHirePhone] = React.useState('');
   const [hirePassword, setHirePassword] = React.useState('Etec2026!');
 
-  // Assign stream modal
+  // Assign stream / coursework modal (Б-31)
   const [assignOpen, setAssignOpen] = React.useState(false);
+  const [assignMode, setAssignMode] = React.useState<'SUBJECT' | 'COURSEWORK'>('SUBJECT');
+  const [assignTeacherLocked, setAssignTeacherLocked] = React.useState(false);
   const [assignTeacherId, setAssignTeacherId] = React.useState('');
   const [assignGroupId, setAssignGroupId] = React.useState('');
   const [assignSubjectId, setAssignSubjectId] = React.useState('');
@@ -326,6 +346,8 @@ export function AdminPortalWorkspace() {
   const [assignHours, setAssignHours] = React.useState(72);
   const [assignSemester, setAssignSemester] = React.useState(1);
   const [assignControlForm, setAssignControlForm] = React.useState<'EXAM' | 'DIFF_CREDIT' | 'PRACTICE'>('DIFF_CREDIT');
+  const [cwStreamId, setCwStreamId] = React.useState('');
+  const [cwHoursInput, setCwHoursInput] = React.useState('16');
 
   // Subjects & Workload section
   const [streamSearch, setStreamSearch] = React.useState('');
@@ -387,6 +409,7 @@ export function AdminPortalWorkspace() {
         debt_threshold_kzt: j.settings.debt_threshold_kzt || '50000',
         temp_password_hours: j.settings.temp_password_hours || '24',
         grade_lock_hours: j.settings.grade_lock_hours || '48',
+        pe_subgroup_min_students: j.settings.pe_subgroup_min_students || '20',
         seo_yandex_verification: j.settings.seo_yandex_verification || '',
         seo_google_verification: j.settings.seo_google_verification || '',
       });
@@ -594,6 +617,8 @@ export function AdminPortalWorkspace() {
       icon: Layers,
       badge: unassignedStreamsCount > 0 ? unassignedStreamsCount : undefined,
     },
+    { key: 'SUBGROUPS', group: 'КАДРЫ И УЧЁБА', label: 'Подгруппы (Б-28)', icon: GitBranch },
+    { key: 'STATEMENT_FIX', group: 'КАДРЫ И УЧЁБА', label: 'Дубли и правка (Б-29/30)', icon: GitMerge },
     { key: 'STUDENTS', group: 'КАДРЫ И УЧЁБА', label: 'Студенты', icon: UserCheck },
     { key: 'GROUPS', group: 'КАДРЫ И УЧЁБА', label: 'Группы', icon: Layers },
     { key: 'ACCOUNTS', group: 'ДОСТУП И КОНТРОЛЬ', label: 'Учётные записи', icon: KeyRound },
@@ -1044,15 +1069,23 @@ export function AdminPortalWorkspace() {
                     size="sm"
                     variant="outline"
                     onClick={() => {
+                      const teacherStreams = (data?.streams || []).filter(
+                        (s) => s.teacher.id === selectedStaff.id
+                      );
+                      const firstGrpId = teacherStreams[0]?.group.id || data?.groups[0]?.id || '';
+                      setAssignMode('SUBJECT');
+                      setAssignTeacherLocked(true);
                       setAssignTeacherId(selectedStaff.id);
-                      setAssignGroupId(data?.groups[0]?.id || '');
+                      setAssignGroupId(firstGrpId);
                       setAssignSubjectId(data?.subjects[0]?.id || '');
                       setAssignNewSubjectName('');
+                      setCwStreamId(teacherStreams[0]?.id || '');
+                      setCwHoursInput('16');
                       setAssignOpen(true);
                     }}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Добавить предмет
+                    Добавить предмет / курсовую
                   </Button>
                 </div>
                 <div className="overflow-x-auto">
@@ -1077,11 +1110,63 @@ export function AdminPortalWorkspace() {
                         selectedStaffStreams.map((st) => (
                           <tr key={st.id} className="hover:bg-slate-50">
                             <td className="px-4 py-2.5 font-semibold text-[#1B2A41]">
-                              {st.subject.displayName}
-                              {st.subgroup > 0 && (
-                                <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                                  Подгр. {st.subgroup}
-                                </span>
+                              <div>
+                                {st.subject.displayName}
+                                {st.subgroup > 0 && (
+                                  <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                    Подгр. {st.subgroup}
+                                  </span>
+                                )}
+                              </div>
+                              {st.courseworkEnabled && (
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span className="inline-flex items-center rounded bg-orange-100 px-1.5 py-0.5 font-bold text-[#C9511B]">
+                                    Курсовая {st.courseworkHours || 16} ч
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="font-semibold text-[#1B2A41] hover:underline"
+                                    onClick={() => {
+                                      setAssignMode('COURSEWORK');
+                                      setAssignTeacherLocked(true);
+                                      setAssignTeacherId(selectedStaff.id);
+                                      setAssignGroupId(st.group.id);
+                                      setCwStreamId(st.id);
+                                      setCwHoursInput(String(st.courseworkHours || 16));
+                                      setAssignOpen(true);
+                                    }}
+                                  >
+                                    Изменить
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="font-semibold text-red-600 hover:underline"
+                                    onClick={async () => {
+                                      const gradedCnt = st.courseworkGradesCount || 0;
+                                      let reason = '';
+                                      if (gradedCnt > 0) {
+                                        const r = prompt(
+                                          `Внимание! Оценка за курсовую уже выставлена у ${gradedCnt} студентов — у них изменится итоговый балл (оценки будут перенесены в архив, а не удалены).\n\nУкажите причину удаления курсовой:`
+                                        );
+                                        if (!r || r.trim().length < 3) return;
+                                        reason = r.trim();
+                                      } else if (
+                                        !confirm(
+                                          `Убрать курсовую (${st.courseworkHours || 16} ч) у предмета «${st.subject.displayName}» (${st.group.name})?`
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      await runAction({
+                                        action: 'REMOVE_COURSEWORK',
+                                        streamId: st.id,
+                                        reason,
+                                      });
+                                    }}
+                                  >
+                                    Убрать
+                                  </button>
+                                </div>
                               )}
                             </td>
                             <td className="px-3 py-2.5 font-medium">{st.group.name}</td>
@@ -1089,7 +1174,26 @@ export function AdminPortalWorkspace() {
                             <td className="px-3 py-2.5 text-right font-bold tabular-nums">
                               {st.subject.hoursTotal} ч
                             </td>
-                            <td className="px-3 py-2.5 text-right">
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+                              {!st.courseworkEnabled && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-xs border-[#C9511B]/40 text-[#C9511B] hover:bg-orange-50"
+                                  onClick={() => {
+                                    setAssignMode('COURSEWORK');
+                                    setAssignTeacherLocked(true);
+                                    setAssignTeacherId(selectedStaff.id);
+                                    setAssignGroupId(st.group.id);
+                                    setCwStreamId(st.id);
+                                    setCwHoursInput('16');
+                                    setAssignOpen(true);
+                                  }}
+                                >
+                                  + Курсовая
+                                </Button>
+                              )}
                               <Button
                                 type="button"
                                 size="sm"
@@ -1528,10 +1632,14 @@ export function AdminPortalWorkspace() {
                 <Button
                   type="button"
                   onClick={() => {
+                    setAssignMode('SUBJECT');
+                    setAssignTeacherLocked(false);
                     setAssignTeacherId(data?.teachers.find((t) => t.hrStatus === 'WORKING')?.id || '');
                     setAssignGroupId(data?.groups[0]?.id || '');
                     setAssignSubjectId(data?.subjects[0]?.id || '');
                     setAssignNewSubjectName('');
+                    setCwStreamId('');
+                    setCwHoursInput('16');
                     setAssignOpen(true);
                   }}
                   className="bg-[#C9511B] hover:bg-[#B24414] text-white font-bold"
@@ -1633,6 +1741,12 @@ export function AdminPortalWorkspace() {
               </div>
             </div>
           )}
+
+          {/* SECTION 2B: ДЕЛЕНИЕ НА ПОДГРУППЫ (Б-28) */}
+          {section === 'SUBGROUPS' && <SubgroupSplitManager canEditProp={true} />}
+
+          {/* SECTION 2C: ДУБЛИ И ПРАВКА ВЕДОМОСТЕЙ (Б-29 / Б-30) */}
+          {section === 'STATEMENT_FIX' && <StatementFixPanel />}
 
           {/* =================================================================
               SECTION 3: СТУДЕНТЫ (Page 6)
@@ -2358,16 +2472,37 @@ export function AdminPortalWorkspace() {
                           />
                         </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-semibold text-slate-600">Временный пароль, часов</label>
-                        <Input
-                          type="text"
-                          inputMode="numeric"
-                          value={settingsDraft.temp_password_hours || '24'}
-                          onChange={(e) =>
-                            setSettingsDraft((p) => ({ ...p, temp_password_hours: e.target.value }))
-                          }
-                        />
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-600">Временный пароль, часов</label>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            value={settingsDraft.temp_password_hours || '24'}
+                            onChange={(e) =>
+                              setSettingsDraft((p) => ({ ...p, temp_password_hours: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-600">
+                            Деление физкультуры («М», больше N студ.)
+                          </label>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            value={settingsDraft.pe_subgroup_min_students || '20'}
+                            onChange={(e) =>
+                              setSettingsDraft((p) => ({
+                                ...p,
+                                pe_subgroup_min_students: e.target.value.replace(/[^\d]/g, ''),
+                              }))
+                            }
+                          />
+                          <p className="text-[10px] text-slate-500">
+                            Порог 20 = делить с 21 активного студента
+                          </p>
+                        </div>
                       </div>
                       <Button
                         type="button"
@@ -2871,134 +3006,350 @@ export function AdminPortalWorkspace() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL: НАЗНАЧИТЬ / СОЗДАТЬ ПРЕДМЕТ */}
+      {/* MODAL: НАЗНАЧИТЬ ПРЕДМЕТ ИЛИ КУРСОВУЮ РАБОТУ (Б-31) */}
       <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-[#1B2A41]">Назначить предмет преподавателю</DialogTitle>
+            <DialogTitle className="text-[#1B2A41]">
+              {assignMode === 'COURSEWORK'
+                ? 'Добавить курсовую работу к предмету'
+                : 'Назначить предмет преподавателю'}
+            </DialogTitle>
           </DialogHeader>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const res = await runAction({
-                action: 'ASSIGN_STREAM',
-                teacherId: assignTeacherId,
-                groupId: assignGroupId,
-                subjectId: assignNewSubjectName.trim() ? undefined : assignSubjectId,
-                newSubjectName: assignNewSubjectName.trim() || undefined,
-                hoursTotal: assignHours,
-                controlForm: assignControlForm,
-                semester: assignSemester,
-                academicYear: settingsDraft.current_academic_year || '2026-2027',
-              });
-              if (res) setAssignOpen(false);
-            }}
-            className="space-y-3"
-          >
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Преподаватель</label>
-              <select
-                value={assignTeacherId}
-                onChange={(e) => setAssignTeacherId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
-                required
-              >
-                {(data?.teachers || [])
-                  .filter((t) => t.hrStatus !== 'FIRED')
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.fullName} ({t.rate.toFixed(2)} ст.)
+
+          {/* Mode Switcher: Предмет | Курсовая работа */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setAssignMode('SUBJECT')}
+              className={`rounded-lg py-2 text-xs font-bold transition ${
+                assignMode === 'SUBJECT'
+                  ? 'bg-[#1B2A41] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#1B2A41]'
+              }`}
+            >
+              Предмет
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAssignMode('COURSEWORK');
+                const tStreams = (data?.streams || []).filter((s) => s.teacher.id === assignTeacherId);
+                if (tStreams.length > 0) {
+                  const inGrp = tStreams.find((s) => s.group.id === assignGroupId) || tStreams[0];
+                  setAssignGroupId(inGrp.group.id);
+                  setCwStreamId(inGrp.id);
+                  setCwHoursInput(String(inGrp.courseworkHours || 16));
+                } else {
+                  setCwStreamId('');
+                }
+              }}
+              className={`rounded-lg py-2 text-xs font-bold transition ${
+                assignMode === 'COURSEWORK'
+                  ? 'bg-[#C9511B] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#1B2A41]'
+              }`}
+            >
+              Курсовая работа
+            </button>
+          </div>
+
+          {assignMode === 'SUBJECT' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const res = await runAction({
+                  action: 'ASSIGN_STREAM',
+                  teacherId: assignTeacherId,
+                  groupId: assignGroupId,
+                  subjectId: assignNewSubjectName.trim() ? undefined : assignSubjectId,
+                  newSubjectName: assignNewSubjectName.trim() || undefined,
+                  hoursTotal: assignHours,
+                  controlForm: assignControlForm,
+                  semester: assignSemester,
+                  academicYear: settingsDraft.current_academic_year || '2026-2027',
+                });
+                if (res) setAssignOpen(false);
+              }}
+              className="space-y-3"
+            >
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Преподаватель</label>
+                <select
+                  value={assignTeacherId}
+                  disabled={assignTeacherLocked}
+                  onChange={(e) => setAssignTeacherId(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs disabled:bg-slate-50"
+                  required
+                >
+                  {(data?.teachers || [])
+                    .filter((t) => t.hrStatus !== 'FIRED')
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.fullName} ({t.rate.toFixed(2)} ст.)
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Группа</label>
+                <select
+                  value={assignGroupId}
+                  onChange={(e) => setAssignGroupId(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
+                  required
+                >
+                  {(data?.groups || []).map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.course} курс)
                     </option>
                   ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Группа</label>
-              <select
-                value={assignGroupId}
-                onChange={(e) => setAssignGroupId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
-                required
-              >
-                {(data?.groups || []).map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} ({g.course} курс)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">Существующий предмет</label>
-              <select
-                value={assignSubjectId}
-                onChange={(e) => setAssignSubjectId(e.target.value)}
-                disabled={Boolean(assignNewSubjectName.trim())}
-                className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
-              >
-                {(data?.subjects || []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.displayName} ({s.hoursTotal} ч)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-600">
-                Или создать новый предмет (если нет в списке)
-              </label>
-              <Input
-                value={assignNewSubjectName}
-                onChange={(e) => setAssignNewSubjectName(e.target.value)}
-                placeholder="Например: Базы данных и SQL"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
+                </select>
+              </div>
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Часы</label>
+                <label className="text-xs font-semibold text-slate-600">Существующий предмет</label>
+                <select
+                  value={assignSubjectId}
+                  onChange={(e) => setAssignSubjectId(e.target.value)}
+                  disabled={Boolean(assignNewSubjectName.trim())}
+                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
+                >
+                  {(data?.subjects || []).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.displayName} ({s.hoursTotal} ч)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">
+                  Или создать новый предмет (если нет в списке)
+                </label>
                 <Input
-                  type="text"
-                  inputMode="numeric"
-                  value={assignHours}
-                  onChange={(e) => setAssignHours(Number(e.target.value.replace(/[^\d]/g, '')) || 72)}
+                  value={assignNewSubjectName}
+                  onChange={(e) => setAssignNewSubjectName(e.target.value)}
+                  placeholder="Например: Базы данных и SQL"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Семестр</label>
-                <select
-                  value={assignSemester}
-                  onChange={(e) => setAssignSemester(Number(e.target.value))}
-                  className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
-                >
-                  <option value={1}>1 сем.</option>
-                  <option value={2}>2 сем.</option>
-                </select>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-600">Часы</label>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={assignHours}
+                    onChange={(e) => setAssignHours(Number(e.target.value.replace(/[^\d]/g, '')) || 72)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-600">Семестр</label>
+                  <select
+                    value={assignSemester}
+                    onChange={(e) => setAssignSemester(Number(e.target.value))}
+                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
+                  >
+                    <option value={1}>1 сем.</option>
+                    <option value={2}>2 сем.</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-600">Контроль</label>
+                  <select
+                    value={assignControlForm}
+                    onChange={(e) => setAssignControlForm(e.target.value as typeof assignControlForm)}
+                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
+                  >
+                    <option value="DIFF_CREDIT">Зачёт</option>
+                    <option value="EXAM">Экзамен</option>
+                    <option value="PRACTICE">Практика</option>
+                  </select>
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Контроль</label>
-                <select
-                  value={assignControlForm}
-                  onChange={(e) => setAssignControlForm(e.target.value as typeof assignControlForm)}
-                  className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
+                  Отмена
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={busy}
+                  className="bg-[#C9511B] hover:bg-[#B24414] text-white font-bold"
                 >
-                  <option value="DIFF_CREDIT">Зачёт</option>
-                  <option value="EXAM">Экзамен</option>
-                  <option value="PRACTICE">Практика</option>
-                </select>
+                  Назначить
+                </Button>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
-                Отмена
-              </Button>
-              <Button
-                type="submit"
-                disabled={busy}
-                className="bg-[#C9511B] hover:bg-[#B24414] text-white font-bold"
+            </form>
+          ) : (() => {
+            const teacherStreams = (data?.streams || []).filter((s) => s.teacher.id === assignTeacherId);
+            const teacherGroupIds = Array.from(new Set(teacherStreams.map((s) => s.group.id)));
+            const teacherGroups = (data?.groups || []).filter((g) => teacherGroupIds.includes(g.id));
+            const activeGrpId = teacherGroupIds.includes(assignGroupId)
+              ? assignGroupId
+              : teacherGroups[0]?.id || '';
+            const groupStreams = teacherStreams.filter((s) => s.group.id === activeGrpId);
+            const selectedCwStream =
+              groupStreams.find((s) => s.id === cwStreamId) || groupStreams[0] || null;
+            const cwNum = Number(cwHoursInput) || 0;
+            const totalH = selectedCwStream?.subject.hoursTotal || 0;
+            const exceedsHours = selectedCwStream ? cwNum <= 0 || cwNum > totalH : true;
+            const existingStmts = selectedCwStream?.statementsSummary || [];
+
+            return (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!selectedCwStream || exceedsHours) return;
+                  const res = await runAction({
+                    action: 'SET_COURSEWORK',
+                    streamId: selectedCwStream.id,
+                    courseworkHours: cwNum,
+                  });
+                  if (res) setAssignOpen(false);
+                }}
+                className="space-y-3"
               >
-                Назначить
-              </Button>
-            </div>
-          </form>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-600">Преподаватель</label>
+                  <select
+                    value={assignTeacherId}
+                    disabled={assignTeacherLocked}
+                    onChange={(e) => {
+                      const nextTid = e.target.value;
+                      setAssignTeacherId(nextTid);
+                      const nextStreams = (data?.streams || []).filter((s) => s.teacher.id === nextTid);
+                      setAssignGroupId(nextStreams[0]?.group.id || '');
+                      setCwStreamId(nextStreams[0]?.id || '');
+                    }}
+                    className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs disabled:bg-slate-50"
+                  >
+                    {(data?.teachers || [])
+                      .filter((t) => t.hrStatus !== 'FIRED')
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.fullName}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {teacherStreams.length === 0 ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 font-semibold">
+                    У этого преподавателя пока нет назначенных предметов. Сначала назначьте предмет преподавателю на вкладке «Предмет».
+                  </div>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-600">Группа</label>
+                      <select
+                        value={activeGrpId}
+                        onChange={(e) => {
+                          const gid = e.target.value;
+                          setAssignGroupId(gid);
+                          const first = teacherStreams.find((s) => s.group.id === gid);
+                          setCwStreamId(first?.id || '');
+                          setCwHoursInput(String(first?.courseworkHours || 16));
+                        }}
+                        className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
+                      >
+                        {teacherGroups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} ({g.course} курс)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-600">
+                        Предмет, к которому относится курсовая
+                      </label>
+                      <select
+                        value={selectedCwStream?.id || ''}
+                        onChange={(e) => {
+                          setCwStreamId(e.target.value);
+                          const found = groupStreams.find((s) => s.id === e.target.value);
+                          setCwHoursInput(String(found?.courseworkHours || 16));
+                        }}
+                        className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
+                      >
+                        {groupStreams.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.subject.displayName} · {s.semester} полугодие · {s.subject.hoursTotal} ч
+                            {s.courseworkEnabled ? ` [Курсовая ${s.courseworkHours} ч]` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-semibold text-slate-600">Часы курсовой</label>
+                        <Input
+                          type="text"
+                          inputMode="numeric"
+                          value={cwHoursInput}
+                          onChange={(e) => setCwHoursInput(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="16"
+                          required
+                        />
+                        {selectedCwStream && cwNum > totalH && (
+                          <p className="text-[11px] font-bold text-red-600">
+                            Не может превышать {totalH} ч предмета!
+                          </p>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-semibold text-slate-600">Полугодие (из предмета)</label>
+                        <Input
+                          value={selectedCwStream ? `${selectedCwStream.semester} полугодие` : '—'}
+                          readOnly
+                          disabled
+                          className="bg-slate-50"
+                        />
+                      </div>
+                    </div>
+
+                    {selectedCwStream && (
+                      <div className="rounded-lg border border-slate-200 bg-[#F7F9FC] p-3 text-xs text-slate-700 space-y-1">
+                        <p>
+                          Новый предмет не создаётся. <strong>{cwNum || 0} ч</strong> входят в{' '}
+                          <strong>{totalH} ч</strong> предмета, нагрузка преподавателя не изменится. В ведомости появится столбец «Курсовая», оценка войдёт в среднее вместе с РО.
+                        </p>
+                        {existingStmts.length > 0 && (
+                          <p className="text-[11px] text-amber-800 font-semibold">
+                            Статус ведомости:{' '}
+                            {existingStmts
+                              .map((s) =>
+                                `${s.number} (${
+                                  s.status === 'APPROVED'
+                                    ? 'Утверждена — старый итог сохранится до открытия столбца курсовой'
+                                    : s.status === 'SUBMITTED'
+                                    ? 'Сдана — старый итог сохранится до открытия столбца курсовой'
+                                    : 'Черновик — добавится пустой столбец «Курсовая»'
+                                })`
+                              )
+                              .join('; ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
+                    Отмена
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={busy || !selectedCwStream || exceedsHours}
+                    className="bg-[#C9511B] hover:bg-[#B24414] text-white font-bold"
+                  >
+                    {selectedCwStream?.courseworkEnabled ? 'Сохранить курсовую' : 'Добавить курсовую'}
+                  </Button>
+                </div>
+              </form>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

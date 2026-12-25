@@ -261,3 +261,197 @@ export function getGradeLockStatus(
 
   return { locked: false, reason: null };
 }
+
+export interface StatementRowCalcInput {
+  statementType: 'CREDIT' | 'EXAM';
+  roScores: Array<number | null | undefined>;
+  /** Whether an extra assessment column (e.g. Coursework / Курсовая работа) applies to THIS statement. */
+  extraAssessmentEnabled?: boolean;
+  /** Score for the extra assessment column (0–100). `0` is a real score; `null`/`undefined` means missing. */
+  extraAssessmentScore?: number | null;
+  /** Explicit manual creditScore (Зачёт). If provided, auto-fill does not overwrite it. */
+  creditScore?: number | null;
+  /** Explicit admissionRating (РД) for EXAM statement. */
+  admissionRating?: number | null;
+  writtenScore?: number | null;
+  oralScore?: number | null;
+  examTotalScore?: number | null;
+  /** When an already-SUBMITTED/APPROVED statement has coursework newly added, keep existing finalScore until coursework is graded. */
+  preserveExistingWhenMissingExtra?: {
+    roAvg: number | null;
+    creditScore: number | null;
+    finalScore: number | null;
+    letter: string | null;
+    gpa: number | null;
+    traditional: string | null;
+  } | null;
+}
+
+export interface StatementRowCalcOutput {
+  roAvg: number | null;
+  creditScore: number | null;
+  examTotalScore: number | null;
+  finalScore: number | null;
+  letter: string | null;
+  gpa: number | null;
+  traditional: string | null;
+  missingExtraAssessment: boolean;
+}
+
+/**
+ * Single canonical server-side calculation for Credit & Exam statement rows (Б-32).
+ * - Without extra assessment (coursework): 100% identical to existing TiPO RK formula.
+ * - With extra assessment (coursework):
+ *   - No percentages, no double averaging!
+ *   - `Сред. = (sum(RO) + courseworkScore) / (count(RO) + 1)`
+ *   - `0` counts as `0` (NOT empty).
+ *   - Empty (`null`/`undefined`) coursework -> `roAvg`, `finalScore`, `letter` are `null`
+ *     (unless `preserveExistingWhenMissingExtra` is supplied for locked SUBMITTED/APPROVED statements).
+ *   - If teacher entered manual `creditScore`, it is preserved (not auto-replaced).
+ *   - For EXAM-only statements with extra assessment: `Сред.` feeds `effectiveRd` when no separate Credit statement exists,
+ *     and exam total (`written`/`oral`) is still weighted `RD * 0.6 + exam * 0.4`.
+ */
+export function calculateStatementRowScores(
+  input: StatementRowCalcInput
+): StatementRowCalcOutput {
+  const validRos = input.roScores
+    .filter((v): v is number => v !== null && v !== undefined && !Number.isNaN(v))
+    .map((v) => clampScore(v));
+
+  const extraEnabled = Boolean(input.extraAssessmentEnabled);
+  const hasExtraScore =
+    input.extraAssessmentScore !== null &&
+    input.extraAssessmentScore !== undefined &&
+    !Number.isNaN(input.extraAssessmentScore);
+  const extraVal = hasExtraScore ? clampScore(input.extraAssessmentScore as number) : null;
+  const missingExtraAssessment = extraEnabled && !hasExtraScore;
+
+  // Preserve old approved/submitted result until teacher enters coursework score
+  if (missingExtraAssessment && input.preserveExistingWhenMissingExtra) {
+    const p = input.preserveExistingWhenMissingExtra;
+    return {
+      roAvg: p.roAvg,
+      creditScore: p.creditScore,
+      examTotalScore: input.examTotalScore ?? null,
+      finalScore: p.finalScore,
+      letter: p.letter,
+      gpa: p.gpa,
+      traditional: p.traditional,
+      missingExtraAssessment: true,
+    };
+  }
+
+  let roAvg: number | null = null;
+  let effectiveCreditScore: number | null =
+    input.creditScore !== null && input.creditScore !== undefined && !Number.isNaN(input.creditScore)
+      ? clampScore(input.creditScore)
+      : null;
+  let examTotal: number | null =
+    input.examTotalScore !== null && input.examTotalScore !== undefined && !Number.isNaN(input.examTotalScore)
+      ? clampScore(input.examTotalScore)
+      : null;
+  let finalScore: number | null = null;
+
+  if (input.statementType === 'EXAM') {
+    if (
+      input.writtenScore !== null &&
+      input.writtenScore !== undefined &&
+      input.oralScore !== null &&
+      input.oralScore !== undefined
+    ) {
+      examTotal = round2((clampScore(input.writtenScore) + clampScore(input.oralScore)) / 2);
+    } else if (input.writtenScore !== null && input.writtenScore !== undefined) {
+      examTotal = round2(clampScore(input.writtenScore));
+    } else if (input.oralScore !== null && input.oralScore !== undefined) {
+      examTotal = round2(clampScore(input.oralScore));
+    } else if (input.writtenScore === null && input.oralScore === null) {
+      examTotal = null;
+    }
+
+    if (extraEnabled) {
+      if (missingExtraAssessment) {
+        // Empty coursework -> do not show final score
+        return {
+          roAvg: null,
+          creditScore: effectiveCreditScore,
+          examTotalScore: examTotal,
+          finalScore: null,
+          letter: null,
+          gpa: null,
+          traditional: null,
+          missingExtraAssessment: true,
+        };
+      }
+      // Compute combined admission average from ROs + coursework (or RD + coursework if no ROs)
+      if (validRos.length > 0 && extraVal !== null) {
+        roAvg = round2((validRos.reduce((a, b) => a + b, 0) + extraVal) / (validRos.length + 1));
+      } else if (extraVal !== null) {
+        roAvg = round2(extraVal);
+      }
+    }
+
+    const effectiveRd =
+      input.admissionRating !== null && input.admissionRating !== undefined
+        ? clampScore(input.admissionRating)
+        : roAvg;
+
+    if (effectiveRd !== null && examTotal !== null) {
+      finalScore =
+        effectiveRd < 50
+          ? round2(effectiveRd * 0.6)
+          : round2(effectiveRd * 0.6 + examTotal * 0.4);
+    } else if (examTotal !== null) {
+      finalScore = round2(examTotal);
+    } else if (effectiveRd !== null) {
+      finalScore = round2(effectiveRd);
+    }
+  } else {
+    // CREDIT statement
+    if (extraEnabled) {
+      if (missingExtraAssessment) {
+        // Empty coursework -> roAvg and finalScore must be empty (null)
+        return {
+          roAvg: null,
+          creditScore: effectiveCreditScore,
+          examTotalScore: null,
+          finalScore: null,
+          letter: null,
+          gpa: null,
+          traditional: null,
+          missingExtraAssessment: true,
+        };
+      }
+      if (extraVal !== null) {
+        const allScores = [...validRos, extraVal];
+        roAvg = round2(allScores.reduce((a, b) => a + b, 0) / allScores.length);
+      }
+    } else if (validRos.length > 0) {
+      roAvg = round2(validRos.reduce((a, b) => a + b, 0) / validRos.length);
+    }
+
+    // Auto-fill creditScore ONLY when teacher did not enter it manually
+    if (effectiveCreditScore === null && roAvg !== null) {
+      effectiveCreditScore = roAvg;
+    }
+
+    if (effectiveCreditScore !== null && roAvg !== null) {
+      finalScore = round2(roAvg * 0.6 + effectiveCreditScore * 0.4);
+    } else if (effectiveCreditScore !== null) {
+      finalScore = round2(effectiveCreditScore);
+    } else if (roAvg !== null) {
+      finalScore = roAvg;
+    }
+  }
+
+  const meta = finalScore !== null ? scoreToGradeMeta(finalScore) : null;
+  return {
+    roAvg,
+    creditScore: effectiveCreditScore,
+    examTotalScore: examTotal,
+    finalScore,
+    letter: meta?.letter ?? null,
+    gpa: meta?.gpa ?? null,
+    traditional: meta?.traditionalRu ?? null,
+    missingExtraAssessment,
+  };
+}

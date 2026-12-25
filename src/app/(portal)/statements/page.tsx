@@ -56,7 +56,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { round2, scoreToGradeMeta } from '@/lib/grading';
+import { calculateStatementRowScores } from '@/lib/grading';
 import {
   buildStatementSubjectHeader,
   type ResolvedStatementOutcomes,
@@ -118,6 +118,7 @@ interface StatementRowItem {
   ro3: number | null;
   ro4: number | null;
   ro5: number | null;
+  courseworkScore?: number | null;
   roAvg: number | null;
   creditScore: number | null;
   finalScore: number | null;
@@ -141,6 +142,8 @@ interface StatementDetail {
   type: 'EXAM' | 'CREDIT';
   status: 'DRAFT' | 'SUBMITTED' | 'APPROVED';
   updatedAt?: string;
+  courseworkApplies?: boolean;
+  missingCourseworkCount?: number;
   examDate: string | null;
   writtenStart: string | null;
   writtenEnd: string | null;
@@ -152,8 +155,14 @@ interface StatementDetail {
     code: string;
     semester: number;
     academicYear: string;
+    courseworkEnabled?: boolean;
+    courseworkHours?: number | null;
+    courseworkOpenForGrading?: boolean;
+    courseworkLabelRu?: string | null;
+    courseworkLabelKk?: string | null;
+    courseworkLabelEn?: string | null;
     subject: { id: string; code: string; nameRu: string; hoursTotal?: number };
-    group: { id: string; name: string; course: number; specialty: { code: string; nameRu: string } };
+    group: { id: string; name: string; course: number; language?: string; specialty: { code: string; nameRu: string } };
     teacher: { id: string; fullName: string };
   };
   rows: StatementRowItem[];
@@ -920,6 +929,7 @@ export default function StatementsPage() {
     const parsedVal = norm === '' ? null : Number(norm);
     const num = parsedVal !== null && Number.isNaN(parsedVal) ? null : parsedVal;
     const next: StatementRowItem = { ...r, [field]: num };
+    const cwApplies = Boolean(selectedStmt?.courseworkApplies);
 
     if (selectedStmt?.type === 'CREDIT') {
       const isRoField =
@@ -928,6 +938,7 @@ export default function StatementsPage() {
         field === 'ro3' ||
         field === 'ro4' ||
         field === 'ro5';
+      const isAvgInputField = isRoField || field === 'courseworkScore';
 
       if (field === 'ro1' && autoRepeatRo && num !== null) {
         const activeCount = selectedOutcomes?.activeOutcomes?.length || 0;
@@ -944,63 +955,66 @@ export default function StatementsPage() {
         }
       }
 
-      const ros = [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5].filter(
-        (v): v is number => v !== null && v !== undefined
-      );
-      const nextRoAvg =
-        ros.length > 0 ? round2(ros.reduce((a, b) => a + b, 0) / ros.length) : null;
-      next.roAvg = nextRoAvg;
-
       // Preserve manually entered creditScore; auto-fill only if empty or previously equal to roAvg
-      if (isRoField) {
-        const wasAuto =
-          r.creditScore === null ||
-          (r.roAvg !== null && Math.abs(r.creditScore - r.roAvg) < 0.01);
-        if (wasAuto) {
-          next.creditScore = nextRoAvg;
-        }
-      }
+      const wasAutoCredit =
+        r.creditScore === null ||
+        (r.roAvg !== null && Math.abs(r.creditScore - r.roAvg) < 0.01);
+      const creditInput = isAvgInputField && wasAutoCredit ? null : next.creditScore;
 
-      let nextFinal: number | null = null;
-      if (next.creditScore !== null && nextRoAvg !== null) {
-        nextFinal = round2(nextRoAvg * 0.6 + next.creditScore * 0.4);
-      } else if (next.creditScore !== null) {
-        nextFinal = round2(next.creditScore);
-      } else if (nextRoAvg !== null) {
-        nextFinal = nextRoAvg;
-      }
-      const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
-      next.finalScore = nextFinal;
-      next.letter = meta?.letter ?? null;
-      next.gpa = meta?.gpa ?? null;
-      next.traditional = meta?.traditionalRu ?? null;
+      const calc = calculateStatementRowScores({
+        statementType: 'CREDIT',
+        roScores: [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5],
+        extraAssessmentEnabled: cwApplies,
+        extraAssessmentScore: next.courseworkScore ?? null,
+        creditScore: creditInput,
+        preserveExistingWhenMissingExtra:
+          selectedStmt.status === 'SUBMITTED' || selectedStmt.status === 'APPROVED'
+            ? {
+                roAvg: r.roAvg,
+                creditScore: r.creditScore,
+                finalScore: r.finalScore,
+                letter: r.letter,
+                gpa: r.gpa,
+                traditional: r.traditional,
+              }
+            : null,
+      });
+
+      next.roAvg = calc.roAvg;
+      next.creditScore = calc.creditScore;
+      next.finalScore = calc.finalScore;
+      next.letter = calc.letter;
+      next.gpa = calc.gpa;
+      next.traditional = calc.traditional;
     } else if (selectedStmt?.type === 'EXAM') {
-      let nextExamTotal: number | null = null;
-      if (next.writtenScore !== null && next.oralScore !== null) {
-        nextExamTotal = round2((next.writtenScore + next.oralScore) / 2);
-      } else if (next.writtenScore !== null) {
-        nextExamTotal = round2(next.writtenScore);
-      } else if (next.oralScore !== null) {
-        nextExamTotal = round2(next.oralScore);
-      }
-      next.examTotalScore = nextExamTotal;
+      const calc = calculateStatementRowScores({
+        statementType: 'EXAM',
+        roScores: [next.ro1, next.ro2, next.ro3, next.ro4, next.ro5],
+        extraAssessmentEnabled: cwApplies,
+        extraAssessmentScore: next.courseworkScore ?? null,
+        admissionRating: next.admissionRating,
+        writtenScore: next.writtenScore,
+        oralScore: next.oralScore,
+        examTotalScore: next.examTotalScore,
+        preserveExistingWhenMissingExtra:
+          selectedStmt.status === 'SUBMITTED' || selectedStmt.status === 'APPROVED'
+            ? {
+                roAvg: r.roAvg,
+                creditScore: r.creditScore,
+                finalScore: r.finalScore,
+                letter: r.letter,
+                gpa: r.gpa,
+                traditional: r.traditional,
+              }
+            : null,
+      });
 
-      let nextFinal: number | null = null;
-      if (next.admissionRating !== null && nextExamTotal !== null) {
-        nextFinal =
-          next.admissionRating < 50
-            ? round2(next.admissionRating * 0.6)
-            : round2(next.admissionRating * 0.6 + nextExamTotal * 0.4);
-      } else if (nextExamTotal !== null) {
-        nextFinal = round2(nextExamTotal);
-      } else if (next.admissionRating !== null) {
-        nextFinal = round2(next.admissionRating);
-      }
-      const meta = nextFinal !== null ? scoreToGradeMeta(nextFinal) : null;
-      next.finalScore = nextFinal;
-      next.letter = meta?.letter ?? null;
-      next.gpa = meta?.gpa ?? null;
-      next.traditional = meta?.traditionalRu ?? null;
+      next.roAvg = calc.roAvg;
+      next.examTotalScore = calc.examTotalScore;
+      next.finalScore = calc.finalScore;
+      next.letter = calc.letter;
+      next.gpa = calc.gpa;
+      next.traditional = calc.traditional;
     }
 
     return next;
@@ -1042,7 +1056,13 @@ export default function StatementsPage() {
   }
 
   async function submitAction(
-    action: 'SAVE_ROWS' | 'SUBMIT' | 'APPROVE' | 'REOPEN' | 'COMPLETE_INDIVIDUAL_EDIT',
+    action:
+      | 'SAVE_ROWS'
+      | 'SUBMIT'
+      | 'APPROVE'
+      | 'REOPEN'
+      | 'COMPLETE_INDIVIDUAL_EDIT'
+      | 'OPEN_COURSEWORK_GRADING',
     forceOverwrite = false
   ) {
     if (!selectedStmt) return;
@@ -1089,6 +1109,7 @@ export default function StatementsPage() {
                   ro3: r.ro3,
                   ro4: r.ro4,
                   ro5: r.ro5,
+                  courseworkScore: r.courseworkScore ?? null,
                   creditScore: r.creditScore,
                 }))
               : undefined,
@@ -1410,13 +1431,24 @@ export default function StatementsPage() {
       individualStudentIdSet.size > 0
   );
 
+  const courseworkApplies = Boolean(selectedStmt?.courseworkApplies);
+  const courseworkOnlyUnlock = Boolean(
+    courseworkApplies &&
+      selectedStmt?.stream.courseworkOpenForGrading &&
+      (selectedStmt.status === 'SUBMITTED' || selectedStmt.status === 'APPROVED')
+  );
+  const missingCourseworkLiveCount = courseworkApplies
+    ? editRows.filter((r) => r.courseworkScore === null || r.courseworkScore === undefined).length
+    : 0;
+
   const canEditRows = Boolean(
     canFill &&
       selectedStmt &&
       (selectedStmt.status === 'DRAFT' ||
         (selectedStmt.status === 'SUBMITTED' && canUseManualEditor) ||
         role === 'ADMIN' ||
-        hasIndividualEditAccess)
+        hasIndividualEditAccess ||
+        courseworkOnlyUnlock)
   );
 
   const canDeleteCard = (st: StatementListItem) =>
@@ -2159,15 +2191,38 @@ export default function StatementsPage() {
                             Сохранить
                           </Button>
                           {selectedStmt.status === 'DRAFT' && (
-                            <Button
-                              size="sm"
-                              disabled={saving}
-                              onClick={() => submitAction('SUBMIT')}
-                            >
-                              <Send className="h-3.5 w-3.5 mr-1" />
-                              Сдать ведомость
-                            </Button>
+                            <div className="inline-flex items-center gap-2 flex-wrap">
+                              <Button
+                                size="sm"
+                                disabled={saving || (courseworkApplies && missingCourseworkLiveCount > 0)}
+                                onClick={() => submitAction('SUBMIT')}
+                              >
+                                <Send className="h-3.5 w-3.5 mr-1" />
+                                Сдать ведомость
+                              </Button>
+                              {courseworkApplies && missingCourseworkLiveCount > 0 && (
+                                <span className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                                  Нет оценки за курсовую у {missingCourseworkLiveCount} студ.
+                                </span>
+                              )}
+                            </div>
                           )}
+                          {courseworkApplies &&
+                            (selectedStmt.status === 'SUBMITTED' || selectedStmt.status === 'APPROVED') &&
+                            missingCourseworkLiveCount > 0 &&
+                            role === 'ADMIN' &&
+                            !selectedStmt.stream.courseworkOpenForGrading && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="border-[#C9511B] text-[#C9511B] hover:bg-orange-50 font-bold"
+                                disabled={saving}
+                                onClick={() => submitAction('OPEN_COURSEWORK_GRADING')}
+                              >
+                                <LockOpen className="h-3.5 w-3.5 mr-1" />
+                                Открыть для курсовой
+                              </Button>
+                            )}
                         </>
                       )
                     )}
@@ -2226,6 +2281,38 @@ export default function StatementsPage() {
 
                 {/* Scrollable Modal Body */}
                 <div className="flex-1 overflow-y-auto">
+                  {/* Coursework header info bar (Б-32) */}
+                  {courseworkApplies && (
+                    <div className="border-b border-orange-200 bg-orange-50/70 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1B2A41]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center rounded-md bg-[#C9511B] text-white px-2 py-0.5 text-[11px] font-bold">
+                          {selectedStmt.type === 'EXAM'
+                            ? 'Экзамен и курсовая работа'
+                            : 'Зачёт и курсовая работа'}
+                        </span>
+                        <span className="font-bold">
+                          {selectedStmt.stream.subject.hoursTotal || 0} ч, из них курсовая{' '}
+                          {selectedStmt.stream.courseworkHours || 16} ч
+                        </span>
+                        <span className="text-slate-600">
+                          · Сред. = (сумма РО + курсовая) : (число РО + 1)
+                        </span>
+                      </div>
+                      {courseworkOnlyUnlock && (
+                        <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                          Открыт только столбец «Курсовая» (РО заблокированы)
+                        </span>
+                      )}
+                      {!courseworkOnlyUnlock &&
+                        (selectedStmt.status === 'SUBMITTED' || selectedStmt.status === 'APPROVED') &&
+                        missingCourseworkLiveCount > 0 && (
+                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                            Нет оценки за курсовую ({missingCourseworkLiveCount} студ.) — прежний итог сохранён
+                          </span>
+                        )}
+                    </div>
+                  )}
+
                   {/* Active Individual Statement Banner (1-2 students unlocked by Dept Head) */}
                   {hasIndividualEditAccess && activeIndividualGrant && (
                     <div className="border-b border-emerald-200 bg-emerald-50/80 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
@@ -2658,6 +2745,35 @@ export default function StatementsPage() {
 
                   const isExam = selectedStmt.type === 'EXAM';
                   const hasLinkedRo = (selectedOutcomes?.activeOutcomes?.length || 0) > 0;
+                  const isKazakhGroup = selectedStmt.stream.group.language === 'kk';
+                  const cwColLabel = isKazakhGroup
+                    ? selectedStmt.stream.courseworkLabelKk || 'Курстық жұмыс'
+                    : selectedStmt.stream.courseworkLabelRu || 'Курсовая';
+                  const courseworkCol: ExcelGridColumn<StatementRowItem> = {
+                    key: 'courseworkScore',
+                    label: (
+                      <div className="leading-tight">
+                        <span className="block font-extrabold text-amber-200">{cwColLabel}</span>
+                        <span className="block text-[9px] font-normal text-slate-300">
+                          {selectedStmt.stream.courseworkHours || 16} ч
+                        </span>
+                      </div>
+                    ),
+                    ariaLabel: cwColLabel,
+                    title: `${cwColLabel} (${selectedStmt.stream.courseworkHours || 16} ч — входит в среднее как дополнительный РО)`,
+                    align: 'center',
+                    widthClass: 'w-20',
+                    editable: (r) => rowIsEditable(r),
+                    validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
+                    getValue: (r) =>
+                      r.courseworkScore !== null && r.courseworkScore !== undefined
+                        ? String(r.courseworkScore)
+                        : '',
+                    cellClassName: (r) =>
+                      r.courseworkScore === null || r.courseworkScore === undefined
+                        ? 'bg-orange-50/50'
+                        : '',
+                  };
 
                   const examCols: Array<ExcelGridColumn<StatementRowItem>> = [
                     {
@@ -2710,17 +2826,18 @@ export default function StatementsPage() {
                       title: 'Рейтинг допуска (из Зачётной ведомости)',
                       align: 'center',
                       widthClass: 'w-20',
-                      editable: (r) => canUseManualEditor && rowIsEditable(r),
+                      editable: (r) => !courseworkOnlyUnlock && canUseManualEditor && rowIsEditable(r),
                       validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
                       getValue: (r) => (r.admissionRating !== null ? String(r.admissionRating) : ''),
                     },
+                    ...(courseworkApplies ? [courseworkCol] : []),
                     {
                       key: 'ticketNumber',
                       label: '№ билета',
                       ariaLabel: 'Номер билета',
                       align: 'center',
                       widthClass: 'w-20',
-                      editable: (r) => rowIsEditable(r),
+                      editable: (r) => !courseworkOnlyUnlock && rowIsEditable(r),
                       validation: { min: 0, max: 9999, allowDecimal: false, rangeErrorMessage: 'Введите номер билета' },
                       getValue: (r) => r.ticketNumber ?? '',
                     },
@@ -2730,7 +2847,7 @@ export default function StatementsPage() {
                       ariaLabel: 'Письменно',
                       align: 'center',
                       widthClass: 'w-20',
-                      editable: (r) => rowIsEditable(r),
+                      editable: (r) => !courseworkOnlyUnlock && rowIsEditable(r),
                       validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
                       getValue: (r) => (r.writtenScore !== null ? String(r.writtenScore) : ''),
                     },
@@ -2740,7 +2857,7 @@ export default function StatementsPage() {
                       ariaLabel: 'Устно',
                       align: 'center',
                       widthClass: 'w-20',
-                      editable: (r) => rowIsEditable(r),
+                      editable: (r) => !courseworkOnlyUnlock && rowIsEditable(r),
                       validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
                       getValue: (r) => (r.oralScore !== null ? String(r.oralScore) : ''),
                     },
@@ -2789,12 +2906,13 @@ export default function StatementsPage() {
                         title: lo ? `${lo.code} / ${lo.codeKk}: ${lo.titleRu}` : `Результат обучения ${idx + 1}`,
                         align: 'center' as const,
                         widthClass: 'w-16',
-                        editable: (r: StatementRowItem) => !isInactive && rowIsEditable(r),
+                        editable: (r: StatementRowItem) => !courseworkOnlyUnlock && !isInactive && rowIsEditable(r),
                         validation: { min: 0, max: 100, allowDecimal: false, rangeErrorMessage: 'Оценка от 0 до 100' },
                         getValue: (r: StatementRowItem) => (r[field] !== null ? String(r[field]) : ''),
                         cellClassName: () => (isInactive ? 'bg-slate-100/70 text-slate-300' : ''),
                       };
                     }),
+                    ...(courseworkApplies ? [courseworkCol] : []),
                     {
                       key: '_roAvg',
                       label: 'Сред.',
@@ -2810,7 +2928,7 @@ export default function StatementsPage() {
                       ariaLabel: 'Зачёт',
                       align: 'center',
                       widthClass: 'w-20',
-                      editable: (r) => rowIsEditable(r),
+                      editable: (r) => !courseworkOnlyUnlock && rowIsEditable(r),
                       validation: { min: 0, max: 100, allowDecimal: true, rangeErrorMessage: 'Оценка от 0 до 100' },
                       getValue: (r) => (r.creditScore !== null ? String(r.creditScore) : ''),
                     },

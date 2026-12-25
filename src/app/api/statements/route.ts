@@ -5,10 +5,14 @@ import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
-import { calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
+import { calculateStatementRowScores, calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
 import { prisma } from '@/lib/prisma';
+import {
+  getAllowedActiveStudentsForStream,
+  isStudentAllowedInStream,
+} from '@/lib/subgroups-db';
 import { resolveOutcomesForStatement } from '@/lib/rup-outcomes';
 import {
   getBindingForStatement,
@@ -140,7 +144,24 @@ export async function GET(req: Request) {
         ? statement.stream.pk2Deadline?.toISOString() || policy.deadlines.creditDefault
         : statement.stream.examDeadline?.toISOString() || policy.deadlines.examDefault;
 
-    const cleanSubjName = cleanSubjectDisplayName(statement.stream.subject.nameRu);
+    const cleanSubjName = cleanSubjectDisplayName(
+      statement.stream.group.language === 'kk'
+        ? statement.stream.customTitleKk || statement.stream.subject.nameKk || statement.stream.subject.nameRu
+        : statement.stream.customTitleRu || statement.stream.subject.nameRu
+    );
+    const effectiveHoursTotal =
+      statement.stream.customHoursTotal ?? statement.stream.subject.hoursTotal;
+    const siblingStatements = await prisma.gradeStatement.findMany({
+      where: { streamId: statement.streamId },
+      select: { id: true, type: true, status: true },
+    });
+    const hasCreditSibling = siblingStatements.some((s) => s.type === 'CREDIT');
+    const courseworkApplies =
+      statement.stream.courseworkEnabled &&
+      (statement.type === 'CREDIT' || !hasCreditSibling);
+    const missingCourseworkCount = courseworkApplies
+      ? statement.rows.filter((r) => r.courseworkScore === null).length
+      : 0;
     const [rupCatalog, manualBinding, allEditRequests] = await Promise.all([
       getRupOutcomesCatalog(),
       getBindingForStatement(statement.id, statement.streamId),
@@ -169,11 +190,14 @@ export async function GET(req: Request) {
     return NextResponse.json({
       statement: {
         ...statement,
+        courseworkApplies,
+        missingCourseworkCount,
         stream: {
           ...statement.stream,
           subject: {
             ...statement.stream.subject,
             nameRu: cleanSubjName,
+            hoursTotal: effectiveHoursTotal,
           },
         },
         rows: [...statement.rows]
@@ -207,7 +231,9 @@ export async function GET(req: Request) {
   const isTeacher = user.role === 'TEACHER' || user.role === 'CURATOR';
   const isDirector = user.role === 'DIRECTOR';
   const isEditor = EDITOR_ROLES.includes(user.role);
-  const streamWhere = isTeacher ? { teacherId: user.id } : {};
+  const streamWhere = isTeacher
+    ? { teacherId: user.id, isArchived: false }
+    : { isArchived: false };
 
   // Draft Privacy Rule:
   // - Teachers see all their own statements (DRAFT, SUBMITTED, APPROVED).
@@ -530,15 +556,10 @@ export async function POST(req: Request) {
     // (if Credit statement already exists, its scores still prefill admissionRating below).
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
 
-    // PE & Subgroup Policy:
-    // Respect stream.subgroup whenever the group has >= 20 active students
-    // (groups with fewer than 20 active students are never split into subgroups).
-    const allowSubgroups = stream.group.students.length >= 20;
-    const effectiveSubgroup = allowSubgroups ? stream.subgroup : 0;
-
-    const students = stream.group.students.filter(
-      (s) => effectiveSubgroup === 0 || s.subgroup === effectiveSubgroup
-    );
+    // PE & Subgroup Policy (Б-28): resolve active students on server using SubgroupRule / Student.subgroup
+    const { studentIds: allowedStudentIds } = await getAllowedActiveStudentsForStream(stream);
+    const allowedSet = new Set(allowedStudentIds);
+    const students = stream.group.students.filter((s) => allowedSet.has(s.id));
 
     const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
     const count = await prisma.gradeStatement.count();
@@ -636,6 +657,7 @@ const patchStatementSchema = z.object({
       'REQUEST_EDIT',
       'DECIDE_EDIT_REQUEST',
       'COMPLETE_INDIVIDUAL_EDIT',
+      'OPEN_COURSEWORK_GRADING',
     ])
     .default('SAVE_ROWS'),
   // For REQUEST_EDIT / DECIDE_EDIT_REQUEST
@@ -692,6 +714,7 @@ const patchStatementSchema = z.object({
         ro3: z.number().min(0).max(100).nullable().optional(),
         ro4: z.number().min(0).max(100).nullable().optional(),
         ro5: z.number().min(0).max(100).nullable().optional(),
+        courseworkScore: z.number().min(0).max(100).nullable().optional(),
         creditScore: z.number().min(0).max(100).nullable().optional(),
       })
     )
@@ -1255,6 +1278,31 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: true, status: 'DRAFT' });
     }
 
+    if (parsed.action === 'OPEN_COURSEWORK_GRADING') {
+      if (user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Открыть утверждённую ведомость для курсовой может только суперадминистратор.' },
+          { status: 403 }
+        );
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.stream.update({
+          where: { id: stmt.streamId },
+          data: { courseworkOpenForGrading: true },
+        });
+        await tx.auditLog.create({
+          data: {
+            entityType: 'COURSEWORK',
+            entityId: stmt.id,
+            action: `Открыт столбец «Курсовая» в ведомости ${stmt.number} (РО остались заблокированы)`,
+            documentRef: stmt.number,
+            actorId: user.id,
+          },
+        });
+      });
+      return NextResponse.json({ ok: true, courseworkOpenForGrading: true });
+    }
+
     const isTeacherRole = user.role === 'TEACHER' || user.role === 'CURATOR';
     if (isTeacherRole && stmt.stream.teacherId !== user.id) {
       return NextResponse.json(
@@ -1263,19 +1311,32 @@ export async function PATCH(req: Request) {
       );
     }
 
+    const siblingStmts = await prisma.gradeStatement.findMany({
+      where: { streamId: stmt.streamId },
+      select: { id: true, type: true },
+    });
+    const hasCreditSibling = siblingStmts.some((s) => s.type === 'CREDIT');
+    const courseworkApplies =
+      stmt.stream.courseworkEnabled &&
+      (stmt.type === 'CREDIT' || !hasCreditSibling);
+    const courseworkOnlyUnlock =
+      courseworkApplies &&
+      stmt.stream.courseworkOpenForGrading &&
+      (stmt.status === 'SUBMITTED' || stmt.status === 'APPROVED');
+
     const individualGrant =
       stmt.status === 'APPROVED' && !isEditor
         ? await getActiveIndividualGrant(stmt.id, user.id)
         : null;
 
-    if (stmt.status === 'SUBMITTED' && !isEditor) {
+    if (stmt.status === 'SUBMITTED' && !isEditor && !courseworkOnlyUnlock) {
       return NextResponse.json(
         { error: 'Сданная ведомость закрыта для редактирования.' },
         { status: 403 }
       );
     }
 
-    if (stmt.status === 'APPROVED' && !isEditor && !individualGrant) {
+    if (stmt.status === 'APPROVED' && !isEditor && !individualGrant && !courseworkOnlyUnlock) {
       return NextResponse.json(
         {
           error:
@@ -1362,6 +1423,21 @@ export async function PATCH(req: Request) {
     }> = [];
 
     if (parsed.rows && parsed.rows.length > 0) {
+      // Server-side subgroup guard for teachers (Б-28)
+      if (isTeacherRole && stmt.stream.subgroup > 0) {
+        for (const r of parsed.rows) {
+          const ex = stmt.rows.find((row) => row.id === r.id);
+          if (!ex) continue;
+          const allowed = await isStudentAllowedInStream(stmt.stream, ex.studentId);
+          if (!allowed) {
+            return NextResponse.json(
+              { error: 'Доступ запрещён: студент относится к другой подгруппе.' },
+              { status: 403 }
+            );
+          }
+        }
+      }
+
       const rowMap = new Map(stmt.rows.map((r) => [r.id, r]));
       for (const r of parsed.rows) {
         const existing = rowMap.get(r.id);
@@ -1387,81 +1463,75 @@ export async function PATCH(req: Request) {
           );
         }
 
+        // In coursework-only unlock mode on APPROVED/SUBMITTED statement, ONLY courseworkScore may change — all RO/exam/credit inputs stay locked!
+        const nextRo1 = courseworkOnlyUnlock ? existing.ro1 : (r.ro1 ?? null);
+        const nextRo2 = courseworkOnlyUnlock ? existing.ro2 : (r.ro2 ?? null);
+        const nextRo3 = courseworkOnlyUnlock ? existing.ro3 : (r.ro3 ?? null);
+        const nextRo4 = courseworkOnlyUnlock ? existing.ro4 : (r.ro4 ?? null);
+        const nextRo5 = courseworkOnlyUnlock ? existing.ro5 : (r.ro5 ?? null);
+        const nextWritten = courseworkOnlyUnlock ? existing.writtenScore : (r.writtenScore ?? null);
+        const nextOral = courseworkOnlyUnlock ? existing.oralScore : (r.oralScore ?? null);
+        const nextExamTotal = courseworkOnlyUnlock ? existing.examTotalScore : (r.examTotalScore ?? null);
+        const nextCoursework = courseworkApplies
+          ? (r.courseworkScore !== undefined ? r.courseworkScore : existing.courseworkScore)
+          : existing.courseworkScore;
+
         // Editors (Registrar / Dept Head / Admin) can manually edit admissionRating (РД) for archival statements
         const effectiveRd =
-          isEditor && r.admissionRating !== undefined
+          !courseworkOnlyUnlock && isEditor && r.admissionRating !== undefined
             ? r.admissionRating
             : existing.admissionRating;
 
-        let finalScore: number | null = null;
-        let roAvg: number | null = null;
-        let examTotal: number | null = r.examTotalScore ?? null;
-        let effectiveCreditScore: number | null = r.creditScore ?? null;
+        // Preserve teacher's explicit manual creditScore unless auto-filled
+        const rawCreditInput = courseworkOnlyUnlock
+          ? (existing.creditScore !== existing.roAvg ? existing.creditScore : null)
+          : (r.creditScore ?? null);
 
-        if (stmt.type === 'EXAM') {
-          if (
-            r.writtenScore !== null &&
-            r.writtenScore !== undefined &&
-            r.oralScore !== null &&
-            r.oralScore !== undefined
-          ) {
-            examTotal = round2((r.writtenScore + r.oralScore) / 2);
-          } else if (r.writtenScore !== null && r.writtenScore !== undefined) {
-            examTotal = round2(r.writtenScore);
-          } else if (r.oralScore !== null && r.oralScore !== undefined) {
-            examTotal = round2(r.oralScore);
-          } else {
-            examTotal = null;
-          }
-          if (effectiveRd !== null && examTotal !== null) {
-            finalScore =
-              effectiveRd < 50
-                ? round2(effectiveRd * 0.6)
-                : round2(effectiveRd * 0.6 + examTotal * 0.4);
-          } else if (examTotal !== null) {
-            finalScore = round2(examTotal);
-          } else if (effectiveRd !== null) {
-            finalScore = round2(effectiveRd);
-          }
-        } else {
-          // CREDIT statement (ОН 1..5 + Зачёт):
-          // Auto-fill creditScore (Зачёт) from roAvg whenever РО grades are entered and Зачёт is empty.
-          const ros = [r.ro1, r.ro2, r.ro3, r.ro4, r.ro5].filter(
-            (v): v is number => v !== null && v !== undefined
-          );
-          if (ros.length > 0) {
-            roAvg = round2(ros.reduce((a, b) => a + b, 0) / ros.length);
-          }
-          if (effectiveCreditScore === null && roAvg !== null) {
-            effectiveCreditScore = roAvg;
-          }
-          if (effectiveCreditScore !== null && roAvg !== null) {
-            finalScore = round2(roAvg * 0.6 + effectiveCreditScore * 0.4);
-          } else if (effectiveCreditScore !== null) {
-            finalScore = round2(effectiveCreditScore);
-          } else if (roAvg !== null) {
-            finalScore = roAvg;
-          }
-        }
+        const calc = calculateStatementRowScores({
+          statementType: stmt.type === 'EXAM' ? 'EXAM' : 'CREDIT',
+          roScores: [nextRo1, nextRo2, nextRo3, nextRo4, nextRo5],
+          extraAssessmentEnabled: courseworkApplies,
+          extraAssessmentScore: nextCoursework,
+          creditScore: rawCreditInput,
+          admissionRating: effectiveRd,
+          writtenScore: nextWritten,
+          oralScore: nextOral,
+          examTotalScore: nextExamTotal,
+          preserveExistingWhenMissingExtra:
+            stmt.status === 'SUBMITTED' || stmt.status === 'APPROVED'
+              ? {
+                  roAvg: existing.roAvg,
+                  creditScore: existing.creditScore,
+                  finalScore: existing.finalScore,
+                  letter: existing.letter,
+                  gpa: existing.gpa,
+                  traditional: existing.traditional,
+                }
+              : null,
+        });
 
-        const meta = finalScore !== null ? scoreToGradeMeta(finalScore) : null;
+        const cwLabel = stmt.stream.courseworkLabelRu || 'Курсовая';
 
-        // Track per-cell grade changes for AuditLog
+        // Track per-cell grade changes for AuditLog (including old -> new final score!)
         const audits: Array<{ studentName: string; fieldLabel: string; oldVal: unknown; newVal: unknown }> = [];
         const tracked: Array<[string, unknown, unknown]> =
           stmt.type === 'EXAM'
             ? [
                 ['РД', existing.admissionRating, effectiveRd],
-                ['Письм.', existing.writtenScore, r.writtenScore ?? null],
-                ['Устн.', existing.oralScore, r.oralScore ?? null],
+                ...(courseworkApplies ? [[cwLabel, existing.courseworkScore, nextCoursework] as [string, unknown, unknown]] : []),
+                ['Письм.', existing.writtenScore, nextWritten],
+                ['Устн.', existing.oralScore, nextOral],
+                ...(existing.finalScore !== calc.finalScore ? [['Итог', existing.finalScore, calc.finalScore] as [string, unknown, unknown]] : []),
               ]
             : [
-                ['ОН 1', existing.ro1, r.ro1 ?? null],
-                ['ОН 2', existing.ro2, r.ro2 ?? null],
-                ['ОН 3', existing.ro3, r.ro3 ?? null],
-                ['ОН 4', existing.ro4, r.ro4 ?? null],
-                ['ОН 5', existing.ro5, r.ro5 ?? null],
-                ['Зачёт', existing.creditScore, effectiveCreditScore],
+                ['ОН 1', existing.ro1, nextRo1],
+                ['ОН 2', existing.ro2, nextRo2],
+                ['ОН 3', existing.ro3, nextRo3],
+                ['ОН 4', existing.ro4, nextRo4],
+                ['ОН 5', existing.ro5, nextRo5],
+                ...(courseworkApplies ? [[cwLabel, existing.courseworkScore, nextCoursework] as [string, unknown, unknown]] : []),
+                ['Зачёт', existing.creditScore, calc.creditScore],
+                ...(existing.finalScore !== calc.finalScore ? [['Итог', existing.finalScore, calc.finalScore] as [string, unknown, unknown]] : []),
               ];
         for (const [label, oldV, newV] of tracked) {
           if (oldV !== newV) {
@@ -1478,27 +1548,54 @@ export async function PATCH(req: Request) {
           id: existing.id,
           data: {
             admissionRating: effectiveRd,
-            ticketNumber: r.ticketNumber ?? null,
-            writtenScore: r.writtenScore ?? null,
-            oralScore: r.oralScore ?? null,
-            examTotalScore: examTotal,
-            ro1: r.ro1 ?? null,
-            ro2: r.ro2 ?? null,
-            ro3: r.ro3 ?? null,
-            ro4: r.ro4 ?? null,
-            ro5: r.ro5 ?? null,
-            roAvg,
-            creditScore: effectiveCreditScore,
-            finalScore,
-            letter: meta?.letter ?? null,
-            gpa: meta?.gpa ?? null,
-            traditional: meta?.traditionalRu ?? null,
+            ticketNumber: courseworkOnlyUnlock ? existing.ticketNumber : (r.ticketNumber ?? null),
+            writtenScore: nextWritten,
+            oralScore: nextOral,
+            examTotalScore: calc.examTotalScore,
+            ro1: nextRo1,
+            ro2: nextRo2,
+            ro3: nextRo3,
+            ro4: nextRo4,
+            ro5: nextRo5,
+            courseworkScore: nextCoursework,
+            roAvg: calc.roAvg,
+            creditScore: calc.creditScore,
+            finalScore: calc.finalScore,
+            letter: calc.letter,
+            gpa: calc.gpa,
+            traditional: calc.traditional,
             blockedByDebt: isDebtBlocked,
           },
           audits,
         });
       }
     }
+
+    // Block SUBMIT if coursework applies and ANY student still has empty courseworkScore (0 is valid, null is missing!)
+    if (parsed.action === 'SUBMIT' && courseworkApplies) {
+      const updatedCwById = new Map(
+        rowUpdates.map((u) => [u.id, u.data.courseworkScore as number | null])
+      );
+      const missingCount = stmt.rows.filter((row) => {
+        const val = updatedCwById.has(row.id)
+          ? updatedCwById.get(row.id)
+          : row.courseworkScore;
+        return val === null || val === undefined;
+      }).length;
+      if (missingCount > 0) {
+        return NextResponse.json(
+          {
+            error: `Нельзя сдать ведомость: нет оценки за курсовую у ${missingCount} студентов.`,
+            missingCourseworkCount: missingCount,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const courseworkScoresChangedInUnlock =
+      courseworkOnlyUnlock &&
+      rowUpdates.some((u) => u.audits.some((a) => a.fieldLabel === (stmt.stream.courseworkLabelRu || 'Курсовая')));
 
     const updatedStmt = await prisma.$transaction(async (tx) => {
       for (const u of rowUpdates) {
@@ -1520,6 +1617,12 @@ export async function PATCH(req: Request) {
       if (auditCreates.length > 0) {
         await tx.auditLog.createMany({ data: auditCreates });
       }
+      if (courseworkScoresChangedInUnlock) {
+        await tx.stream.update({
+          where: { id: stmt.streamId },
+          data: { courseworkOpenForGrading: false },
+        });
+      }
       return tx.gradeStatement.update({
         where: { id: stmt.id },
         data: {
@@ -1536,6 +1639,12 @@ export async function PATCH(req: Request) {
                 status: 'SUBMITTED' as StatementStatus,
                 submittedAt: new Date(),
                 submittedBy: user.id,
+              }
+            : courseworkScoresChangedInUnlock
+            ? {
+                // After coursework is entered on a previously APPROVED/SUBMITTED statement,
+                // return to DRAFT so it is re-submitted & re-approved with updated final scores.
+                status: 'DRAFT' as StatementStatus,
               }
             : {}),
         },

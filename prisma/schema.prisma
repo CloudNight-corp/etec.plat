@@ -276,6 +276,7 @@ model Student {
   verifications   DocumentVerification[]
   serviceRequests ServiceRequest[]
   payments        PaymentRecord[]
+  subgroupAssignments SubgroupAssignment[]
 
   @@index([groupId])
   @@index([specialtyId])
@@ -349,6 +350,7 @@ model Group {
   toOrders      OrderItem[]    @relation("OrderToGroup")
   announcements Announcement[]
   mailMessages  MailMessage[]  @relation("MailGroup")
+  subgroupAssignments SubgroupAssignment[]
 
   @@map("groups")
 }
@@ -440,6 +442,22 @@ model Stream {
   pk1Deadline  DateTime? @map("pk1_deadline")
   pk2Deadline  DateTime? @map("pk2_deadline")
   examDeadline DateTime? @map("exam_deadline")
+
+  // Extra assessment inside existing subject (Б-32, e.g. Курсовая работа)
+  courseworkEnabled        Boolean @default(false) @map("coursework_enabled")
+  courseworkHours          Int?    @map("coursework_hours")
+  courseworkOpenForGrading Boolean @default(false) @map("coursework_open_for_grading")
+  courseworkLabelRu        String? @map("coursework_label_ru")
+  courseworkLabelKk        String? @map("coursework_label_kk")
+  courseworkLabelEn        String? @map("coursework_label_en")
+
+  // Per-stream metadata overrides & soft-archive dedup (Б-29, Б-30)
+  isArchived         Boolean @default(false) @map("is_archived")
+  mergedIntoStreamId String? @map("merged_into_stream_id")
+  customTitleRu      String? @map("custom_title_ru")
+  customTitleKk      String? @map("custom_title_kk")
+  customHoursTotal   Int?    @map("custom_hours_total")
+  customHoursManual  Boolean @default(false) @map("custom_hours_manual")
 
   subject       Subject          @relation(fields: [subjectId], references: [id])
   group         Group            @relation(fields: [groupId], references: [id])
@@ -768,6 +786,8 @@ model GradeStatementRow {
   ro3             Float?  @map("ro_3")
   ro4             Float?  @map("ro_4")
   ro5             Float?  @map("ro_5")
+  courseworkScore         Float?  @map("coursework_score")
+  courseworkArchivedScore Float?  @map("coursework_archived_score")
   roAvg           Float?  @map("ro_avg")
   creditScore     Float?  @map("credit_score")
   finalScore      Float?  @map("final_score")
@@ -939,4 +959,58 @@ model PaymentRecord {
 
   @@index([studentId, paidAt])
   @@map("payment_records")
+}
+
+model SubgroupRule {
+  id                   String   @id @default(cuid())
+  code                 String   @unique
+  name                 String
+  subjectMatcherJson   Json     @map("subject_matcher_json")
+  groupPrefix          String   @default("М") @map("group_prefix")
+  excludePrefixesJson  Json?    @map("exclude_prefixes_json")
+  minStudentsExclusive Int      @default(20) @map("min_students_exclusive")
+  partsCount           Int      @default(2) @map("parts_count")
+  sortOrder            String   @default("KZ_RU_ALPHA") @map("sort_order")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  assignments SubgroupAssignment[]
+  snapshots   SubgroupSnapshot[]
+
+  @@map("subgroup_rules")
+}
+
+model SubgroupAssignment {
+  id        String   @id @default(cuid())
+  ruleId    String   @map("rule_id")
+  groupId   String   @map("group_id")
+  studentId String   @map("student_id")
+  subgroup  Int
+  isManual  Boolean  @default(false) @map("is_manual")
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  rule    SubgroupRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  group   Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, studentId])
+  @@index([ruleId, groupId])
+  @@map("subgroup_assignments")
+}
+
+model SubgroupSnapshot {
+  id           String    @id @default(cuid())
+  ruleId       String    @map("rule_id")
+  label        String
+  actorId      String    @map("actor_id")
+  snapshotJson Json      @map("snapshot_json")
+  rolledBackAt DateTime? @map("rolled_back_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  rule SubgroupRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId, createdAt])
+  @@map("subgroup_snapshots")
 }

@@ -36,6 +36,7 @@ export interface StatementStudentRow {
   pk1: number | null;
   pk2: number | null;
   rd: number | null;
+  courseworkScore?: number | null;
   admittedToExam: boolean;
   exam: number | null;
   finalScore: number | null;
@@ -53,6 +54,9 @@ export interface StatementReportData {
   semester: number;
   academicYear: string;
   generatedAt: Date;
+  courseworkEnabled?: boolean;
+  courseworkHours?: number | null;
+  hoursTotal?: number | null;
   rows: StatementStudentRow[];
 }
 
@@ -83,9 +87,13 @@ export async function generateStatementPdf(
   );
   doc.moveDown(0.5);
 
+  const cwInfo =
+    data.courseworkEnabled && data.courseworkHours
+      ? `   |   ${data.hoursTotal ? `${data.hoursTotal} ч, из них курсовая ` : 'Курсовая '}${data.courseworkHours} ч`
+      : '';
   doc.font(fontRegular).fontSize(9).fillColor('#334155');
   doc.text(
-    `Дисциплина: [${data.subjectCode}] ${data.subjectName} (${data.credits} кр.)   |   Группа: ${data.groupName}   |   Поток: ${data.streamCode}`
+    `Дисциплина: [${data.subjectCode}] ${data.subjectName} (${data.credits} кр.)${cwInfo}   |   Группа: ${data.groupName}   |   Поток: ${data.streamCode}`
   );
   doc.text(
     `Преподаватель: ${data.teacherName}   |   Учебный год: ${data.academicYear}, Семестр: ${data.semester}   |   Дата: ${data.generatedAt.toLocaleDateString('ru-RU')}`
@@ -93,20 +101,37 @@ export async function generateStatementPdf(
   doc.moveDown(0.6);
 
   // Table layout (landscape A4 width ~778 usable)
+  const hasCw = Boolean(data.courseworkEnabled);
   const startX = 32;
-  const colWidths = [28, 210, 48, 48, 48, 56, 62, 52, 52, 166];
-  const headers = [
-    '№',
-    'ФИО обучающегося',
-    'РК1',
-    'РК2',
-    'РД',
-    'Экзамен',
-    'Итого балл',
-    'Буква',
-    'GPA',
-    'Подпись преподавателя',
-  ];
+  const colWidths = hasCw
+    ? [26, 194, 44, 44, 52, 46, 52, 58, 46, 46, 162]
+    : [28, 210, 48, 48, 48, 56, 62, 52, 52, 166];
+  const headers = hasCw
+    ? [
+        '№',
+        'ФИО обучающегося',
+        'РК1',
+        'РК2',
+        'Курсовая',
+        'Сред.',
+        'Зачёт/Экз.',
+        'Итого балл',
+        'Буква',
+        'GPA',
+        'Подпись преподавателя',
+      ]
+    : [
+        '№',
+        'ФИО обучающегося',
+        'РК1',
+        'РК2',
+        'РД',
+        'Экзамен',
+        'Итого балл',
+        'Буква',
+        'GPA',
+        'Подпись преподавателя',
+      ];
 
   let y = doc.y;
   const rowHeight = 22;
@@ -140,18 +165,36 @@ export async function generateStatementPdf(
   drawRow(headers, true);
 
   for (const r of data.rows) {
-    drawRow([
-      String(r.index),
-      r.fullName,
-      r.pk1 !== null ? r.pk1.toFixed(1) : '—',
-      r.pk2 !== null ? r.pk2.toFixed(1) : '—',
-      r.rd !== null ? (r.admittedToExam ? r.rd.toFixed(1) : `${r.rd.toFixed(1)} (н/д)`) : '—',
-      r.admittedToExam ? (r.exam !== null ? r.exam.toFixed(1) : '—') : 'Не доп.',
-      r.finalScore !== null ? r.finalScore.toFixed(1) : '—',
-      r.letter ?? '—',
-      r.gpa !== null ? r.gpa.toFixed(2) : '—',
-      '',
-    ]);
+    if (hasCw) {
+      drawRow([
+        String(r.index),
+        r.fullName,
+        r.pk1 !== null ? r.pk1.toFixed(1) : '—',
+        r.pk2 !== null ? r.pk2.toFixed(1) : '—',
+        r.courseworkScore !== null && r.courseworkScore !== undefined
+          ? r.courseworkScore.toFixed(1)
+          : '—',
+        r.rd !== null ? r.rd.toFixed(1) : '—',
+        r.admittedToExam ? (r.exam !== null ? r.exam.toFixed(1) : '—') : 'Не доп.',
+        r.finalScore !== null ? r.finalScore.toFixed(1) : '—',
+        r.letter ?? '—',
+        r.gpa !== null ? r.gpa.toFixed(2) : '—',
+        '',
+      ]);
+    } else {
+      drawRow([
+        String(r.index),
+        r.fullName,
+        r.pk1 !== null ? r.pk1.toFixed(1) : '—',
+        r.pk2 !== null ? r.pk2.toFixed(1) : '—',
+        r.rd !== null ? (r.admittedToExam ? r.rd.toFixed(1) : `${r.rd.toFixed(1)} (н/д)`) : '—',
+        r.admittedToExam ? (r.exam !== null ? r.exam.toFixed(1) : '—') : 'Не доп.',
+        r.finalScore !== null ? r.finalScore.toFixed(1) : '—',
+        r.letter ?? '—',
+        r.gpa !== null ? r.gpa.toFixed(2) : '—',
+        '',
+      ]);
+    }
   }
 
   doc.y = y + 18;
