@@ -593,7 +593,11 @@ export function AdminPracticesPanel({
                 <th className="px-2.5 py-3 font-bold whitespace-nowrap">Контроль</th>
                 <th className="px-3 py-3 font-bold whitespace-nowrap">Даты</th>
                 <th className="px-3 py-3 font-bold whitespace-nowrap">Преподаватель</th>
-                {canManage && <th className="px-3 py-3 font-bold text-right">Действия</th>}
+                {canManage && (
+                  <th className="sticky right-0 z-20 bg-[#1B2A41] px-3 py-3 font-bold text-right border-l border-slate-700/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.28)]">
+                    Действия
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -605,7 +609,7 @@ export function AdminPracticesPanel({
                 </tr>
               ) : (
                 filtered.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70 align-top">
+                  <tr key={p.id} className="group hover:bg-slate-50/70 align-top">
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <div className="font-bold text-[#1B2A41]">{p.groupName}</div>
                       <div className="text-[10px] font-mono text-slate-400">
@@ -639,26 +643,74 @@ export function AdminPracticesPanel({
                       <div className="text-[10px] font-normal text-slate-400">РУП {p.rupSemester}</div>
                     </td>
                     <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
-                      <span className="font-extrabold text-[#1B2A41] tabular-nums">{p.hoursTotal} ч</span>
-                      {p.hoursManual && (
-                        <div className="text-[9px] font-bold text-blue-700">Изменено вручную</div>
-                      )}
-                      {p.checkHoursFlag && (
-                        <div className="text-[9px] font-bold text-amber-700">Проверить часы</div>
+                      {canManage ? (
+                        <button
+                          type="button"
+                          title="Нажмите, чтобы открыть карточку (часы и контроль)"
+                          onClick={() => {
+                            setHoursTarget(p);
+                            setHoursInput(String(p.hoursTotal));
+                            setControlInput(p.controlRaw || '');
+                          }}
+                          className="inline-flex flex-col items-center rounded-md px-1.5 py-0.5 hover:bg-orange-50 hover:ring-1 hover:ring-[#C9511B]/40 transition cursor-pointer"
+                        >
+                          <span className="font-extrabold text-[#1B2A41] tabular-nums inline-flex items-center gap-1">
+                            {p.hoursTotal} ч
+                            <Pencil className="h-2.5 w-2.5 text-slate-400 group-hover:text-[#C9511B]" />
+                          </span>
+                          {p.hoursManual && (
+                            <span className="text-[9px] font-bold text-blue-700">Изменено вручную</span>
+                          )}
+                          {p.checkHoursFlag && (
+                            <span className="text-[9px] font-bold text-amber-700">Проверить часы</span>
+                          )}
+                        </button>
+                      ) : (
+                        <>
+                          <span className="font-extrabold text-[#1B2A41] tabular-nums">{p.hoursTotal} ч</span>
+                          {p.hoursManual && (
+                            <div className="text-[9px] font-bold text-blue-700">Изменено вручную</div>
+                          )}
+                          {p.checkHoursFlag && (
+                            <div className="text-[9px] font-bold text-amber-700">Проверить часы</div>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="px-2.5 py-2.5 whitespace-nowrap">
-                      <span
-                        className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                          p.isMixedControl
-                            ? 'bg-amber-100 text-amber-900'
-                            : !p.controlRaw
-                            ? 'bg-slate-100 text-slate-500'
-                            : 'bg-slate-100 text-[#1B2A41]'
-                        }`}
-                      >
-                        {p.controlLabel}
-                      </span>
+                      {canManage ? (
+                        <button
+                          type="button"
+                          title="Нажмите, чтобы изменить вид контроля"
+                          onClick={() => {
+                            setHoursTarget(p);
+                            setHoursInput(String(p.hoursTotal));
+                            setControlInput(p.controlRaw || '');
+                          }}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold transition cursor-pointer hover:ring-1 hover:ring-[#C9511B]/50 ${
+                            p.isMixedControl
+                              ? 'bg-amber-100 text-amber-900'
+                              : !p.controlRaw
+                              ? 'bg-slate-100 text-slate-500'
+                              : 'bg-slate-100 text-[#1B2A41]'
+                          }`}
+                        >
+                          {p.controlLabel}
+                          <Pencil className="h-2.5 w-2.5 opacity-60" />
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                            p.isMixedControl
+                              ? 'bg-amber-100 text-amber-900'
+                              : !p.controlRaw
+                              ? 'bg-slate-100 text-slate-500'
+                              : 'bg-slate-100 text-[#1B2A41]'
+                          }`}
+                        >
+                          {p.controlLabel}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
                       {p.dateRange || <span className="text-slate-400">—</span>}
@@ -671,7 +723,7 @@ export function AdminPracticesPanel({
                       )}
                     </td>
                     {canManage && (
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      <td className="sticky right-0 z-10 bg-white group-hover:bg-slate-50 px-3 py-2.5 text-right whitespace-nowrap border-l border-slate-200/80 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.1)]">
                         <div className="inline-flex items-center gap-1">
                           <Button
                             type="button"
