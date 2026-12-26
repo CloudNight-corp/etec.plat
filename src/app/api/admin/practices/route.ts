@@ -751,13 +751,21 @@ export async function POST(req: Request) {
           },
         });
         if (practice.streamId) {
-          await tx.stream.update({
+          const updatedStream = await tx.stream.update({
             where: { id: practice.streamId },
             data: {
               customHoursTotal: parsed.hoursTotal,
               customHoursManual: true,
             },
+            select: { subjectId: true },
           });
+          if (parsed.controlRaw !== undefined && updatedStream.subjectId) {
+            const { controlForm } = mapPracticeControlToForm(parsed.controlRaw);
+            await tx.subject.update({
+              where: { id: updatedStream.subjectId },
+              data: { controlForm: controlForm as ControlForm },
+            });
+          }
         }
         await tx.auditLog.create({
           data: {

@@ -5,6 +5,7 @@ import {
   formatPracticeDateRange,
   formatPracticeDisplayTitle,
   isMixedPracticeControl,
+  mapPracticeControlToForm,
   normalizeGroupLookupKey,
   parsePracticesWorkbookBuffer,
 } from '@/lib/practices';
@@ -58,8 +59,18 @@ describe('Б-37 Практика группы (practices.ts)', () => {
 
   it('detects mixed-per-RO control and formats unspecified control cleanly', () => {
     expect(isMixedPracticeControl('13.1 экзамен, 13.4 зачёт')).toBe(true);
-    expect(isMixedPracticeControl('7.3 экзамен')).toBe(true);
+    expect(isMixedPracticeControl('13.1 зачёт, 13.4 зачёт')).toBe(false);
+    expect(isMixedPracticeControl('13.1 экзамен, 13.4 экзамен')).toBe(false);
+    expect(isMixedPracticeControl('7.3 экзамен')).toBe(false);
     expect(isMixedPracticeControl('зачёт')).toBe(false);
+    expect(mapPracticeControlToForm('13.1 зачёт, 13.4 зачёт')).toEqual({
+      controlForm: 'DIFF_CREDIT',
+      autoStatementAllowed: true,
+    });
+    expect(mapPracticeControlToForm('13.1 экзамен, 13.4 зачёт')).toEqual({
+      controlForm: 'PRACTICE',
+      autoStatementAllowed: false,
+    });
     expect(formatPracticeControlLabel('', 'ru')).toBe('Не указан');
     expect(formatPracticeControlLabel(null, 'kk')).toBe('Көрсетілмеген');
   });

@@ -901,6 +901,18 @@ export function AdminPracticesPanel({
                     placeholder="зачёт / экзамен"
                     className="h-9 w-full rounded-lg border border-slate-200 px-3 text-xs text-[#1B2A41]"
                   />
+                  <div className="flex gap-1.5 pt-0.5">
+                    {(['зачёт', 'экзамен'] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setControlInput(preset)}
+                        className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
               <div className="flex justify-end gap-2">

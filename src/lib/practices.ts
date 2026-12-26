@@ -52,7 +52,9 @@ export function normalizeGroupLookupKey(name: string): string {
 export function isMixedPracticeControl(controlRaw: string | null | undefined): boolean {
   const s = (controlRaw || '').trim().toLowerCase();
   if (!s) return false;
-  return s.includes('экзамен') && s.includes('зач') || /\d+\.\d+/.test(s);
+  const hasExam = /экзамен|емтихан/.test(s);
+  const hasCredit = /зач|сынақ/.test(s);
+  return hasExam && hasCredit;
 }
 
 export function formatPracticeControlLabel(
@@ -75,8 +77,8 @@ export function mapPracticeControlToForm(
   if (isMixedPracticeControl(s)) {
     return { controlForm: 'PRACTICE', autoStatementAllowed: false };
   }
-  if (s === 'экзамен') return { controlForm: 'EXAM', autoStatementAllowed: true };
-  if (s === 'зачёт' || s === 'зачет') return { controlForm: 'DIFF_CREDIT', autoStatementAllowed: true };
+  if (/экзамен|емтихан/.test(s)) return { controlForm: 'EXAM', autoStatementAllowed: true };
+  if (/зач|сынақ/.test(s)) return { controlForm: 'DIFF_CREDIT', autoStatementAllowed: true };
   return { controlForm: 'PRACTICE', autoStatementAllowed: true };
 }
 
