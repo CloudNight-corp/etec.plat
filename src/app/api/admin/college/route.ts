@@ -6,6 +6,12 @@ import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStatementRowScores } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
+import {
+  formatPracticeControlLabel,
+  formatPracticeDateRange,
+  formatPracticeDisplayTitle,
+  isMixedPracticeControl,
+} from '@/lib/practices';
 import { prisma } from '@/lib/prisma';
 import { evaluateGroupEligibility } from '@/lib/subgroups';
 import {
@@ -124,6 +130,7 @@ export async function GET() {
     settingsRaw,
     timeSlots,
     allSchedules,
+    practicesRaw,
   ] = await Promise.all([
     prisma.user.findMany({
       where: {
@@ -141,10 +148,13 @@ export async function GET() {
         widgetConfigJson: true,
         curatedGroups: { select: { id: true, name: true } },
         teachingStreams: {
+          where: { isArchived: false },
           select: {
             id: true,
             semester: true,
             academicYear: true,
+            isPractice: true,
+            customHoursTotal: true,
             subject: { select: { hoursTotal: true, nameRu: true } },
             group: { select: { id: true, name: true } },
           },
@@ -228,6 +238,13 @@ export async function GET() {
     prisma.schedule.findMany({
       select: { dayOfWeek: true, pairNumber: true, stream: { select: { teacherId: true } } },
     }),
+    prisma.practiceRecord.findMany({
+      include: {
+        group: { select: { id: true, name: true, course: true, language: true } },
+        teacher: { select: { id: true, fullName: true } },
+      },
+      orderBy: [{ group: { name: 'asc' } }, { semester: 'asc' }, { moduleNum: 'asc' }],
+    }),
   ]);
 
   const settingsMap: Record<string, string> = {};
@@ -250,7 +267,13 @@ export async function GET() {
     .sort((a, b) => compareKzRu(a.fullName, b.fullName))
     .map((t) => {
     const hr = extractHrMeta(t.widgetConfigJson, t.isActive, t.role);
-    const annualHours = t.teachingStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 0), 0);
+    // Practice hours are displayed on a separate "Практика" line and NOT added to rate (ставка) per Б-37!
+    const annualHours = t.teachingStreams
+      .filter((st) => !st.isPractice)
+      .reduce((acc, st) => acc + (st.customHoursTotal ?? st.subject.hoursTotal ?? 0), 0);
+    const practiceHours = t.teachingStreams
+      .filter((st) => st.isPractice)
+      .reduce((acc, st) => acc + (st.customHoursTotal ?? st.subject.hoursTotal ?? 0), 0);
     const rate = Math.round((annualHours / hoursPerRate) * 100) / 100;
     return {
       id: t.id,
@@ -267,10 +290,48 @@ export async function GET() {
       hrOrderNo: hr.hrOrderNo || '',
       hrEffectiveDate: hr.hrEffectiveDate || '',
       annualHours,
+      practiceHours,
       rate,
       curatedGroups: t.curatedGroups,
       scheduleSlots: teacherSlotsMap.get(t.id) || [],
       _count: t._count,
+    };
+  });
+
+  const practices = practicesRaw.map((p) => {
+    const lang = (p.group.language || 'ru') as 'kk' | 'ru';
+    const disp = formatPracticeDisplayTitle({
+      titleKk: p.titleKk,
+      titleRu: p.titleRu,
+      moduleNum: p.moduleNum,
+      kind: p.kind,
+      roCodesText: p.roCodesText,
+      groupLanguage: lang,
+    });
+    return {
+      id: p.id,
+      code: p.code,
+      kind: p.kind,
+      groupId: p.groupId,
+      groupName: p.group.name,
+      groupLanguage: lang,
+      semester: p.semester,
+      moduleNum: p.moduleNum,
+      moduleCode: disp.moduleCode,
+      title: disp.title,
+      roLabel: disp.roLabel,
+      hoursTotal: p.hoursTotal,
+      controlRaw: p.controlRaw,
+      controlLabel: formatPracticeControlLabel(p.controlRaw, lang),
+      isMixedControl: isMixedPracticeControl(p.controlRaw),
+      dateRange: formatPracticeDateRange({
+        startDate: p.startDate,
+        endDate: p.endDate,
+        dateAccuracy: p.dateAccuracy,
+      }),
+      teacherId: p.teacherId,
+      teacherName: p.teacher?.fullName || null,
+      streamId: p.streamId,
     };
   });
 
@@ -375,6 +436,7 @@ export async function GET() {
     departments,
     subjects,
     streams,
+    practices,
     students: [...studentsRaw]
       .sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName))
       .map((s) => ({

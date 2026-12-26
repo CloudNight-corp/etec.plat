@@ -462,6 +462,7 @@ export default function StatementsPage() {
   // Staff statements state
   const [statements, setStatements] = React.useState<StatementListItem[]>([]);
   const [unsubmittedStreams, setUnsubmittedStreams] = React.useState<UnsubmittedStreamItem[]>([]);
+  const [unassignedPracticesCount, setUnassignedPracticesCount] = React.useState(0);
   const [showUnsubmitted, setShowUnsubmitted] = React.useState(false);
   const [remindingStreamId, setRemindingStreamId] = React.useState<string | null>(null);
   const [teacherDraftSummary, setTeacherDraftSummary] = React.useState<{
@@ -584,6 +585,7 @@ export default function StatementsPage() {
           const j = await res.json();
           setStatements(j.statements || []);
           setUnsubmittedStreams(j.unsubmittedStreams || []);
+          setUnassignedPracticesCount(Number(j.unassignedPracticesCount || 0));
           setTeacherDraftSummary(j.teacherDraftSummary || { draftCount: 0, fullyFilledCount: 0 });
           setEditRequests(j.editRequests || []);
           if (j.userId) setCurrentUserId(j.userId);
@@ -1991,6 +1993,9 @@ export default function StatementsPage() {
                     Не сданы ведомости ({visibleUnsubmitted.length})
                     <span className="text-[11px] font-normal text-slate-500">
                       — черновики преподавателей скрыты до сдачи
+                      {unassignedPracticesCount > 0
+                        ? ` · Практики без преподавателя: ${unassignedPracticesCount} (не считаются незакрытыми)`
+                        : ''}
                     </span>
                   </CardTitle>
                   <Button

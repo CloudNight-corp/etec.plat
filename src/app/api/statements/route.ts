@@ -8,6 +8,7 @@ import { extractContingentMeta } from '@/lib/contingent-meta';
 import { calculateStatementRowScores, calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
+import { isMixedPracticeControl } from '@/lib/practices';
 import { prisma } from '@/lib/prisma';
 import {
   canUserViewStatement,
@@ -181,12 +182,18 @@ export async function GET(req: Request) {
     const missingCourseworkCount = courseworkApplies
       ? statement.rows.filter((r) => r.courseworkScore === null).length
       : 0;
-    const [rupCatalog, manualBinding, allEditRequests] = await Promise.all([
+    const [rupCatalog, manualBinding, allEditRequests, practiceRec] = await Promise.all([
       getRupOutcomesCatalog(),
       getBindingForStatement(statement.id, statement.streamId),
       getStatementEditRequests(),
+      statement.stream.isPractice
+        ? prisma.practiceRecord.findUnique({
+            where: { streamId: statement.streamId },
+            include: { outcomes: { orderBy: { roCode: 'asc' } } },
+          })
+        : Promise.resolve(null),
     ]);
-    const linkedOutcomes = resolveOutcomesForStatement({
+    let linkedOutcomes = resolveOutcomesForStatement({
       catalog: rupCatalog,
       groupName: statement.stream.group.name,
       specialtyCode: statement.stream.group.specialty?.code,
@@ -194,6 +201,36 @@ export async function GET(req: Request) {
       subjectName: cleanSubjName,
       manualBinding,
     });
+    if (practiceRec) {
+      const isKk = statement.stream.group.language === 'kk';
+      linkedOutcomes = {
+        ...linkedOutcomes,
+        module: {
+          id: `prac_${practiceRec.code}`,
+          kind: 'PRO',
+          num: practiceRec.moduleNum,
+          code: isKk ? practiceRec.moduleCodeKk : practiceRec.moduleCodeRu,
+          altCode: isKk ? practiceRec.moduleCodeRu : practiceRec.moduleCodeKk,
+          titleRu: practiceRec.moduleTitleRu || practiceRec.titleRu,
+          titleKk: practiceRec.moduleTitleKk || practiceRec.titleKk,
+          disciplines: [practiceRec.titleRu, practiceRec.titleKk],
+          outcomes: practiceRec.outcomes.map((o) => ({
+            code: `РО ${o.roCode}`,
+            codeKk: `ОН ${o.roCode}`,
+            titleRu: o.textRu || o.textKk || '',
+            titleKk: o.textKk || o.textRu || '',
+            disciplines: [practiceRec.titleRu, practiceRec.titleKk],
+          })),
+        },
+        activeOutcomes: practiceRec.outcomes.slice(0, 5).map((o) => ({
+          code: `РО ${o.roCode}`,
+          codeKk: `ОН ${o.roCode}`,
+          titleRu: o.textRu || o.textKk || '',
+          titleKk: o.textKk || o.textRu || '',
+          disciplines: [practiceRec.titleRu, practiceRec.titleKk],
+        })),
+      };
+    }
 
     const statementEditRequests = allEditRequests.filter(
       (r) => r.statementId === statement.id
@@ -274,7 +311,7 @@ export async function GET(req: Request) {
         ],
       };
 
-  const [statementsRaw, streamsRaw, groups, teachers, allEditRequests, allStreamStatuses] = await Promise.all([
+  const [statementsRaw, streamsRaw, groups, teachers, allEditRequests, allStreamStatuses, unassignedPracticesCount] = await Promise.all([
     prisma.gradeStatement.findMany({
       where: statementWhere,
       include: {
@@ -331,6 +368,7 @@ export async function GET(req: Request) {
           select: { streamId: true, status: true, type: true },
         })
       : Promise.resolve([]),
+    prisma.practiceRecord.count({ where: { teacherId: null } }),
   ]);
 
   const statements = statementsRaw.map((st) => ({
@@ -428,6 +466,7 @@ export async function GET(req: Request) {
     statements: enrichedStatements,
     editRequests: visibleEditRequests,
     unsubmittedStreams,
+    unassignedPracticesCount,
     teacherDraftSummary,
     streams: streams.map((s) => ({
       ...s,
@@ -615,6 +654,20 @@ export async function POST(req: Request) {
 
     if (!stream) {
       return NextResponse.json({ error: 'Поток не найден' }, { status: 404 });
+    }
+    if (stream.isPractice) {
+      const prac = await prisma.practiceRecord.findUnique({
+        where: { streamId: stream.id },
+        select: { code: true, controlRaw: true },
+      });
+      if (prac && isMixedPracticeControl(prac.controlRaw)) {
+        return NextResponse.json(
+          {
+            error: `У практики ${prac.code} разный вид контроля по РО (${prac.controlRaw}). Автоматическое создание ведомости отключено — уточните вид контроля в карточке практики.`,
+          },
+          { status: 400 }
+        );
+      }
     }
     if (
       (user.role === 'TEACHER' || user.role === 'CURATOR') &&

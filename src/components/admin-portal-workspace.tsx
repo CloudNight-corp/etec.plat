@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  Briefcase,
   Building2,
   Check,
   CheckCircle2,
@@ -32,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import * as React from 'react';
+import { AdminPracticesPanel } from '@/components/admin-practices-panel';
 import { AdminRenameSubjects } from '@/components/admin-rename-subjects';
 import { AdminSubjectCatalog } from '@/components/admin-subject-catalog';
 import { StatementFixPanel } from '@/components/statement-fix-panel';
@@ -45,11 +47,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 type AdminSection =
   | 'STAFF'
   | 'SUBJECT_CATALOG'
   | 'RENAME_SUBJECTS'
+  | 'PRACTICES'
   | 'SUBJECTS'
   | 'SUBGROUPS'
   | 'STATEMENT_FIX'
@@ -76,6 +80,7 @@ interface StaffRow {
   hrOrderNo: string;
   hrEffectiveDate: string;
   annualHours: number;
+  practiceHours?: number;
   rate: number;
   curatedGroups: Array<{ id: string; name: string }>;
   scheduleSlots: string[];
@@ -196,6 +201,27 @@ interface CollegePayload {
     _count: { streams: number };
   }>;
   streams: StreamRow[];
+  practices?: Array<{
+    id: string;
+    code: string;
+    kind: 'PRODUCTION' | 'EDUCATIONAL';
+    groupId: string;
+    groupName: string;
+    groupLanguage: 'kk' | 'ru';
+    semester: number;
+    moduleNum: number;
+    moduleCode: string;
+    title: string;
+    roLabel: string;
+    hoursTotal: number;
+    controlRaw: string | null;
+    controlLabel: string;
+    isMixedControl: boolean;
+    dateRange: string;
+    teacherId: string | null;
+    teacherName: string | null;
+    streamId: string | null;
+  }>;
   students: StudentRow[];
   accounts: AccountRow[];
   auditLogs: AuditLogRow[];
@@ -348,6 +374,8 @@ export function AdminPortalWorkspace() {
   const [assignHours, setAssignHours] = React.useState(72);
   const [assignSemester, setAssignSemester] = React.useState(1);
   const [assignControlForm, setAssignControlForm] = React.useState<'EXAM' | 'DIFF_CREDIT' | 'PRACTICE'>('DIFF_CREDIT');
+  const [assignPracticeId, setAssignPracticeId] = React.useState('');
+  const [assignShowAllCatalog, setAssignShowAllCatalog] = React.useState(false);
   const [cwStreamId, setCwStreamId] = React.useState('');
   const [cwHoursInput, setCwHoursInput] = React.useState('16');
 
@@ -613,6 +641,7 @@ export function AdminPortalWorkspace() {
     { key: 'STAFF', group: 'КАДРЫ И УЧЁБА', label: 'Сотрудники', icon: Users, badge: workingCount },
     { key: 'SUBJECT_CATALOG', group: 'КАДРЫ И УЧЁБА', label: 'Справочник предметов', icon: BookOpen, badge: data?.subjects.length },
     { key: 'RENAME_SUBJECTS', group: 'КАДРЫ И УЧЁБА', label: 'Названия в группах (Б-36)', icon: Pencil },
+    { key: 'PRACTICES', group: 'КАДРЫ И УЧЁБА', label: 'Практики групп (Б-37)', icon: Briefcase, badge: data?.practices?.length },
     {
       key: 'SUBJECTS',
       group: 'КАДРЫ И УЧЁБА',
@@ -925,6 +954,14 @@ export function AdminPortalWorkspace() {
                     <strong className="text-[#1B2A41]">
                       {selectedStaff.annualHours} ч ({selectedStaff.rate.toFixed(2)} ставки)
                     </strong>
+                    {(selectedStaff.practiceHours ?? 0) > 0 && (
+                      <>
+                        {' '}· Практика:{' '}
+                        <strong className="text-[#C9511B]">
+                          {selectedStaff.practiceHours} ч (отдельно от ставки)
+                        </strong>
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -1750,6 +1787,11 @@ export function AdminPortalWorkspace() {
 
           {/* SECTION 2B2: БЕЗОПАСНОЕ ПЕРЕИМЕНОВАНИЕ ПРЕДМЕТОВ (Б-36) */}
           {section === 'RENAME_SUBJECTS' && <AdminRenameSubjects />}
+
+          {/* SECTION 2B3: ПРАКТИКИ ГРУПП (Б-37) */}
+          {section === 'PRACTICES' && (
+            <AdminPracticesPanel onAssignedChange={() => void load()} />
+          )}
 
           {/* SECTION 2C: ДУБЛИ И ПРАВКА ВЕДОМОСТЕЙ (Б-29 / Б-30) */}
           {section === 'STATEMENT_FIX' && <StatementFixPanel />}
@@ -3060,10 +3102,118 @@ export function AdminPortalWorkspace() {
             </button>
           </div>
 
-          {assignMode === 'SUBJECT' ? (
+          {assignMode === 'SUBJECT' ? (() => {
+            const groupStreams = (data?.streams || []).filter((s) => s.group.id === assignGroupId);
+            const groupPractices = (data?.practices || []).filter((p) => p.groupId === assignGroupId);
+            const selectedPractice = groupPractices.find((p) => p.id === assignPracticeId) || null;
+            const selectedValue = assignPracticeId
+              ? `PRAC:${assignPracticeId}`
+              : assignSubjectId
+              ? `SUBJ:${assignSubjectId}`
+              : '';
+
+            // Build categorized searchable options strictly for the selected group (unless "Показать весь справочник" is toggled)
+            const seenSubjIds = new Set<string>();
+            const groupSubjectOpts = groupStreams
+              .filter((s) => {
+                if (seenSubjIds.has(s.subject.id)) return false;
+                seenSubjIds.add(s.subject.id);
+                return true;
+              })
+              .map((s) => ({
+                value: `SUBJ:${s.subject.id}`,
+                label: s.subject.displayName,
+                group: 'Предметы группы',
+                badge: `${s.subject.hoursTotal} ч`,
+                subtitle: `${s.semester} сем. · ${s.teacher.fullName}`,
+                keywords: `${s.subject.nameRu} ${s.subject.nameKk} ${s.teacher.fullName}`,
+              }));
+
+            const prodPracticeOpts = groupPractices
+              .filter((p) => p.kind === 'PRODUCTION')
+              .map((p) => ({
+                value: `PRAC:${p.id}`,
+                label: p.title,
+                group: 'Производственная практика',
+                badge: `${p.hoursTotal} ч · ${p.semester} сем.`,
+                subtitle: `${p.roLabel || p.moduleCode}${p.dateRange ? ` · ${p.dateRange}` : ''} · ${
+                  p.teacherName ? `Назначен: ${p.teacherName}` : 'Не назначен'
+                }`,
+                keywords: `практика производственная өндірістік тәжірибе ${p.code} ${p.moduleCode} ${p.roLabel} ${p.title}`,
+              }));
+
+            const eduPracticeOpts = groupPractices
+              .filter((p) => p.kind === 'EDUCATIONAL')
+              .map((p) => ({
+                value: `PRAC:${p.id}`,
+                label: p.title,
+                group: 'Учебная практика',
+                badge: `${p.hoursTotal} ч · ${p.semester} сем.`,
+                subtitle: `${p.roLabel || p.moduleCode}${p.dateRange ? ` · ${p.dateRange}` : ''} · ${
+                  p.teacherName ? `Назначен: ${p.teacherName}` : 'Не назначен'
+                }`,
+                keywords: `практика учебная оқу тәжірибе ${p.code} ${p.moduleCode} ${p.roLabel} ${p.title}`,
+              }));
+
+            const allCatalogOpts = assignShowAllCatalog
+              ? (data?.subjects || [])
+                  .filter((s) => !seenSubjIds.has(s.id))
+                  .map((s) => ({
+                    value: `SUBJ:${s.id}`,
+                    label: s.displayName,
+                    group: 'Весь справочник колледжа',
+                    badge: `${s.hoursTotal} ч`,
+                    keywords: `${s.nameRu} ${s.nameKk} ${s.code}`,
+                  }))
+              : [];
+
+            const combinedOpts = [
+              ...groupSubjectOpts,
+              ...prodPracticeOpts,
+              ...eduPracticeOpts,
+              ...allCatalogOpts,
+            ];
+
+            const isPracticeTransfer = Boolean(
+              selectedPractice?.teacherId && selectedPractice.teacherId !== assignTeacherId
+            );
+            const newNameLooksLikePractice = /(?:практик|тәжірибе)/i.test(assignNewSubjectName);
+
+            return (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (!assignNewSubjectName.trim() && selectedPractice) {
+                  setBusy(true);
+                  setError('');
+                  try {
+                    const res = await fetch('/api/admin/practices', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        action: 'ASSIGN_TEACHER',
+                        practiceId: selectedPractice.id,
+                        teacherId: assignTeacherId,
+                        transfer: isPracticeTransfer,
+                      }),
+                    });
+                    const j = await res.json();
+                    if (!res.ok) {
+                      setError(j.error || 'Не удалось назначить практику');
+                      return;
+                    }
+                    setNotice(
+                      `${isPracticeTransfer ? 'Практика передана' : 'Практика назначена'}: ${selectedPractice.title} (${selectedPractice.groupName}) → ${j.teacherName}`
+                    );
+                    setAssignPracticeId('');
+                    setAssignOpen(false);
+                    await load();
+                  } finally {
+                    setBusy(false);
+                  }
+                  return;
+                }
+
                 const res = await runAction({
                   action: 'ASSIGN_STREAM',
                   teacherId: assignTeacherId,
@@ -3098,34 +3248,104 @@ export function AdminPortalWorkspace() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Группа</label>
-                <select
+                <label className="text-xs font-semibold text-slate-600">1. Сначала выберите группу</label>
+                <SearchableSelect
                   value={assignGroupId}
-                  onChange={(e) => setAssignGroupId(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
-                  required
-                >
-                  {(data?.groups || []).map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.course} курс)
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    setAssignGroupId(val);
+                    setAssignPracticeId('');
+                    setAssignSubjectId('');
+                  }}
+                  options={(data?.groups || []).map((g) => ({
+                    value: g.id,
+                    label: g.name,
+                    group: `${g.course} курс`,
+                    badge: `${g.course} к.`,
+                  }))}
+                  groupOrder={['1 курс', '2 курс', '3 курс', '4 курс']}
+                  placeholder="Выберите группу..."
+                  searchPlaceholder="Поиск группы..."
+                  buttonClassName="h-10 text-xs"
+                />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Существующий предмет</label>
-                <select
-                  value={assignSubjectId}
-                  onChange={(e) => setAssignSubjectId(e.target.value)}
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-600">
+                    2. Существующий предмет или практика группы
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setAssignShowAllCatalog((v) => !v)}
+                    className="text-[11px] font-semibold text-[#C9511B] hover:underline"
+                  >
+                    {assignShowAllCatalog ? 'Только предметы группы' : 'Показать весь справочник'}
+                  </button>
+                </div>
+                <SearchableSelect
+                  value={selectedValue}
                   disabled={Boolean(assignNewSubjectName.trim())}
-                  className="h-10 w-full rounded-lg border border-input bg-white px-2.5 text-xs"
-                >
-                  {(data?.subjects || []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.displayName} ({s.hoursTotal} ч)
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    if (val.startsWith('PRAC:')) {
+                      const pid = val.slice(5);
+                      setAssignPracticeId(pid);
+                      setAssignSubjectId('');
+                      const pr = groupPractices.find((x) => x.id === pid);
+                      if (pr) {
+                        setAssignHours(pr.hoursTotal);
+                        setAssignSemester(pr.semester);
+                        const low = (pr.controlRaw || '').toLowerCase();
+                        setAssignControlForm(
+                          low === 'экзамен'
+                            ? 'EXAM'
+                            : low === 'зачёт' || low === 'зачет'
+                            ? 'DIFF_CREDIT'
+                            : 'PRACTICE'
+                        );
+                      }
+                    } else if (val.startsWith('SUBJ:')) {
+                      const sid = val.slice(5);
+                      setAssignPracticeId('');
+                      setAssignSubjectId(sid);
+                      const sb = (data?.subjects || []).find((x) => x.id === sid);
+                      if (sb) {
+                        setAssignHours(sb.hoursTotal);
+                      }
+                    }
+                  }}
+                  options={combinedOpts}
+                  groupOrder={[
+                    'Предметы группы',
+                    'Производственная практика',
+                    'Учебная практика',
+                    'Весь справочник колледжа',
+                  ]}
+                  placeholder="Выберите предмет или практику..."
+                  searchPlaceholder="Поиск: практика, тәжірибе, КМ 2, ОН 2.5..."
+                  emptyText="В этой группе нет подходящих предметов — нажмите «Показать весь справочник»"
+                  buttonClassName="h-10 text-xs"
+                />
+                {selectedPractice && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 space-y-0.5">
+                    <p className="font-bold text-[#1B2A41]">
+                      {selectedPractice.title} ({selectedPractice.code})
+                    </p>
+                    <p>
+                      {selectedPractice.moduleCode}
+                      {selectedPractice.roLabel ? ` · ${selectedPractice.roLabel}` : ''} ·{' '}
+                      {selectedPractice.semester} сем. · <strong>{selectedPractice.hoursTotal} ч</strong> ·{' '}
+                      {selectedPractice.controlLabel}
+                      {selectedPractice.dateRange ? ` · ${selectedPractice.dateRange}` : ''}
+                    </p>
+                    <p className="text-slate-500">
+                      Часы, семестр и контроль практики заполняются автоматически (менять их можно в разделе «Практики групп»).
+                    </p>
+                    {isPracticeTransfer && (
+                      <p className="font-bold text-amber-800 pt-0.5">
+                        Уже назначена преподавателю: {selectedPractice.teacherName}. Нажмите «Передать практику» — дубль не создастся.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-600">
@@ -3133,9 +3353,17 @@ export function AdminPortalWorkspace() {
                 </label>
                 <Input
                   value={assignNewSubjectName}
-                  onChange={(e) => setAssignNewSubjectName(e.target.value)}
+                  onChange={(e) => {
+                    setAssignNewSubjectName(e.target.value);
+                    if (e.target.value.trim()) setAssignPracticeId('');
+                  }}
                   placeholder="Например: Базы данных и SQL"
                 />
+                {newNameLooksLikePractice && groupPractices.length > 0 && (
+                  <p className="text-[11px] font-bold text-[#C9511B]">
+                    Практики этой группы ({groupPractices.length}) уже есть в списке выше — выберите нужную из раздела «Производственная / Учебная практика».
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
@@ -3143,6 +3371,7 @@ export function AdminPortalWorkspace() {
                   <Input
                     type="text"
                     inputMode="numeric"
+                    disabled={Boolean(selectedPractice)}
                     value={assignHours}
                     onChange={(e) => setAssignHours(Number(e.target.value.replace(/[^\d]/g, '')) || 72)}
                   />
@@ -3151,8 +3380,9 @@ export function AdminPortalWorkspace() {
                   <label className="text-xs font-semibold text-slate-600">Семестр</label>
                   <select
                     value={assignSemester}
+                    disabled={Boolean(selectedPractice)}
                     onChange={(e) => setAssignSemester(Number(e.target.value))}
-                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
+                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs disabled:bg-slate-100"
                   >
                     <option value={1}>1 сем.</option>
                     <option value={2}>2 сем.</option>
@@ -3162,8 +3392,9 @@ export function AdminPortalWorkspace() {
                   <label className="text-xs font-semibold text-slate-600">Контроль</label>
                   <select
                     value={assignControlForm}
+                    disabled={Boolean(selectedPractice)}
                     onChange={(e) => setAssignControlForm(e.target.value as typeof assignControlForm)}
-                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs"
+                    className="h-10 w-full rounded-lg border border-input bg-white px-2 text-xs disabled:bg-slate-100"
                   >
                     <option value="DIFF_CREDIT">Зачёт</option>
                     <option value="EXAM">Экзамен</option>
@@ -3177,14 +3408,15 @@ export function AdminPortalWorkspace() {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || (!assignNewSubjectName.trim() && !selectedPractice && !assignSubjectId)}
                   className="bg-[#C9511B] hover:bg-[#B24414] text-white font-bold"
                 >
-                  Назначить
+                  {isPracticeTransfer ? 'Передать практику' : 'Назначить'}
                 </Button>
               </div>
             </form>
-          ) : (() => {
+            );
+          })() : (() => {
             const teacherStreams = (data?.streams || []).filter((s) => s.teacher.id === assignTeacherId);
             const teacherGroupIds = Array.from(new Set(teacherStreams.map((s) => s.group.id)));
             const teacherGroups = (data?.groups || []).filter((g) => teacherGroupIds.includes(g.id));

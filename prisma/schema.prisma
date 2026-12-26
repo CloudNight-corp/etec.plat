@@ -116,6 +116,11 @@ enum ControlForm {
   PRACTICE
 }
 
+enum PracticeKind {
+  PRODUCTION
+  EDUCATIONAL
+}
+
 enum WeekType {
   ALL
   NUMERATOR
@@ -217,6 +222,7 @@ model User {
   handledServiceRequests ServiceRequest[]       @relation("ServiceHandler")
   uploadedBooks          LibraryBook[]
   recordedPayments       PaymentRecord[]        @relation("PaymentRecorder")
+  practiceRecords        PracticeRecord[]       @relation("PracticeTeacher")
 
   @@map("users")
 }
@@ -351,6 +357,7 @@ model Group {
   announcements Announcement[]
   mailMessages  MailMessage[]  @relation("MailGroup")
   subgroupAssignments SubgroupAssignment[]
+  practiceRecords     PracticeRecord[]
 
   @@map("groups")
 }
@@ -458,6 +465,8 @@ model Stream {
   customTitleKk      String? @map("custom_title_kk")
   customHoursTotal   Int?    @map("custom_hours_total")
   customHoursManual  Boolean @default(false) @map("custom_hours_manual")
+  isPractice         Boolean @default(false) @map("is_practice")
+  practiceRecord     PracticeRecord?
 
   subject       Subject          @relation(fields: [subjectId], references: [id])
   group         Group            @relation(fields: [groupId], references: [id])
@@ -1013,4 +1022,61 @@ model SubgroupSnapshot {
 
   @@index([ruleId, createdAt])
   @@map("subgroup_snapshots")
+}
+
+model PracticeRecord {
+  id             String       @id @default(cuid())
+  code           String       @unique
+  kind           PracticeKind
+  groupId        String       @map("group_id")
+  course         Int
+  academicYear   String       @default("2026-2027") @map("academic_year")
+  semester       Int
+  rupSemester    Int          @map("rup_semester")
+  moduleNum      Int          @map("module_num")
+  moduleCodeRu   String       @map("module_code_ru")
+  moduleCodeKk   String       @map("module_code_kk")
+  moduleTitleRu  String?      @map("module_title_ru")
+  moduleTitleKk  String?      @map("module_title_kk")
+  titleRu        String       @map("title_ru")
+  titleKk        String       @map("title_kk")
+  roCodesText    String       @map("ro_codes_text")
+  hoursTotal     Int          @map("hours_total")
+  hoursManual    Boolean      @default(false) @map("hours_manual")
+  checkHoursFlag Boolean      @default(false) @map("check_hours_flag")
+  controlRaw     String?      @map("control_raw")
+  startDate      String?      @map("start_date")
+  endDate        String?      @map("end_date")
+  dateAccuracy   String?      @map("date_accuracy")
+  note           String?
+  teacherId      String?      @map("teacher_id")
+  streamId       String?      @unique @map("stream_id")
+  importBatchId  String?      @map("import_batch_id")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  group    Group             @relation(fields: [groupId], references: [id])
+  teacher  User?             @relation("PracticeTeacher", fields: [teacherId], references: [id])
+  stream   Stream?           @relation(fields: [streamId], references: [id])
+  outcomes PracticeOutcome[]
+
+  @@unique([groupId, academicYear, semester, kind, moduleNum])
+  @@index([groupId, semester])
+  @@index([teacherId])
+  @@map("practice_records")
+}
+
+model PracticeOutcome {
+  id         String  @id @default(cuid())
+  practiceId String  @map("practice_id")
+  roCode     String  @map("ro_code")
+  hours      Int?
+  textKk     String? @map("text_kk")
+  textRu     String? @map("text_ru")
+  note       String?
+
+  practice PracticeRecord @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([practiceId])
+  @@map("practice_outcomes")
 }
