@@ -13,6 +13,7 @@ import {
   isMixedPracticeControl,
 } from '@/lib/practices';
 import { prisma } from '@/lib/prisma';
+import { sanitizeVerificationCode } from '@/lib/seo';
 import { evaluateGroupEligibility } from '@/lib/subgroups';
 import {
   ensureDefaultPeSubgroupRule,
@@ -1597,7 +1598,13 @@ export async function POST(req: Request) {
     }
 
     if (parsed.action === 'SAVE_COLLEGE_SETTINGS') {
-      for (const [key, value] of Object.entries(parsed.settings)) {
+      for (const [key, rawValue] of Object.entries(parsed.settings)) {
+        let value = rawValue;
+        if (key === 'seo_google_verification') {
+          value = sanitizeVerificationCode(rawValue, 'google') || '';
+        } else if (key === 'seo_yandex_verification') {
+          value = sanitizeVerificationCode(rawValue, 'yandex') || '';
+        }
         await prisma.systemSetting.upsert({
           where: { key },
           update: { value },

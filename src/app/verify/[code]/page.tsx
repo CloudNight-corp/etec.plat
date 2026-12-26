@@ -1,4 +1,5 @@
 import { CheckCircle2, FileCheck2, ShieldAlert, ShieldCheck } from 'lucide-react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { EtecSpaceLogo } from '@/components/etecspace-logo';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +11,22 @@ import {
   type SignedDocumentPayload,
 } from '@/lib/document-signing';
 import { prisma } from '@/lib/prisma';
+import { buildPageMetadata } from '@/lib/seo';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ code: string }>;
+}): Promise<Metadata> {
+  const { code } = await params;
+  return buildPageMetadata({
+    path: `/verify/${encodeURIComponent(code)}`,
+    title: 'Проверка электронного документа',
+    description:
+      'Проверка подлинности электронного документа ЕТЭК по QR-коду и ЭЦП.',
+    noIndex: true,
+  });
+}
 
 const PURPOSE_RU: Record<string, string> = {
   PSC: 'Для предъявления в ЦОН (НАО «Правительство для граждан»)',
