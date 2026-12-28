@@ -1,5 +1,6 @@
 import { Award, Download } from 'lucide-react';
 import { cookies } from 'next/headers';
+import { StudentTranscriptMobile } from '@/components/student-transcript-mobile';
 import {
   RegistrarTranscriptPicker,
   StudentTranscriptPdfRequest,
@@ -78,6 +79,7 @@ export default async function TranscriptPage({
         },
         include: {
           subject: true,
+          teacher: { select: { fullName: true } },
           grades: { where: { studentId: student.id } },
           statements: {
             where: { status: { in: ['SUBMITTED', 'APPROVED'] } },
@@ -96,6 +98,9 @@ export default async function TranscriptPage({
       semester: number;
       name: string;
       credits: number;
+      isPractice: boolean;
+      isElective: boolean;
+      teacherName: string;
       courseworkScore: number | null;
       courseworkEnabled: boolean;
       summary: ReturnType<typeof calculateStreamSummary>;
@@ -152,6 +157,9 @@ export default async function TranscriptPage({
         semester: s.semester,
         name: cleanName,
         credits: s.subject.credits,
+        isPractice: Boolean(s.isPractice) || s.subject.controlForm === 'PRACTICE',
+        isElective: /факультатив/i.test(cleanName),
+        teacherName: s.teacher.fullName,
         courseworkScore: cwScore,
         courseworkEnabled: s.courseworkEnabled,
         summary,
@@ -167,9 +175,47 @@ export default async function TranscriptPage({
   );
 
   const isStaff = ['REGISTRAR', 'ADMIN'].includes(user.role);
+  const earnedCredits = rows
+    .filter((r) => r.summary.finalScore !== null && r.summary.finalScore >= 50)
+    .reduce((a, b) => a + b.credits, 0);
+  const plannedCredits = rows.reduce((a, b) => a + b.credits, 0);
+  const courseNum = student ? computeCourseFromGroupCode(student.group.name, student.course) : 1;
 
   return (
     <div className="space-y-6">
+      {/* MOBILE STUDENT TRANSCRIPT (< 768px, Stage 2.1 mockups 5-6) */}
+      {student && !isStaff && (
+        <div className="md:hidden">
+          <StudentTranscriptMobile
+            fullName={student.user.fullName}
+            groupName={student.group.name}
+            course={courseNum}
+            iin={student.user.iin}
+            specialtyText={`${student.specialty.code} — ${pickLocalized(student.specialty, locale)}`}
+            cumulativeGpa={hasAnyGrades ? cumulativeGpa : 0}
+            earnedCredits={earnedCredits}
+            plannedCredits={plannedCredits}
+            pdfRequestHref="/services"
+            rows={rows.map((r) => ({
+              id: r.id,
+              academicYear: r.academicYear,
+              semester: r.semester,
+              name: r.name,
+              credits: r.credits,
+              isPractice: r.isPractice,
+              isElective: r.isElective,
+              teacherName: r.teacherName,
+              finalScore: r.summary.finalScore,
+              letter: r.summary.letter,
+              gpa: r.summary.gpa,
+              traditional: r.summary.traditionalRu,
+            }))}
+          />
+        </div>
+      )}
+
+      {/* DESKTOP VIEW (>= 768px for students; all sizes for staff) */}
+      <div className={!isStaff ? 'hidden md:block space-y-6' : 'space-y-6'}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-[#182840] flex items-center gap-2">
@@ -318,6 +364,7 @@ export default async function TranscriptPage({
           </CardContent>
         </Card>
       )}
+      </div>
     </div>
   );
 }

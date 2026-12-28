@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import * as React from 'react';
+import { ArchiveStreamModal } from '@/components/archive-stream-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -115,6 +116,7 @@ export function AdminCollegeManager({
 
   // Inline edit stream
   const [editingStreamId, setEditingStreamId] = React.useState<string | null>(null);
+  const [archiveModalStreamIds, setArchiveModalStreamIds] = React.useState<string[]>([]);
   const [editStreamName, setEditStreamName] = React.useState('');
   const [editStreamTeacherId, setEditStreamTeacherId] = React.useState('');
   const [editStreamGroupId, setEditStreamGroupId] = React.useState('');
@@ -237,21 +239,16 @@ export function AdminCollegeManager({
     if (res.ok) setEditingStreamId(null);
   }
 
-  async function deleteStream(st: CollegeStream) {
-    const hasData = st._count.statements > 0 || st._count.grades > 0;
-    const msg = hasData
-      ? `ВНИМАНИЕ! У потока «${st.subject.displayName}» (${st.group.name}) уже есть ведомостей: ${st._count.statements}, оценок: ${st._count.grades}. Точно удалить поток и все его ведомости?`
-      : `Удалить предмет «${st.subject.displayName}» (${st.group.name}) у преподавателя ${st.teacher.fullName}?`;
-    if (!window.confirm(msg)) return;
-    await postAction({
-      action: 'DELETE_STREAM',
-      streamId: st.id,
-      force: hasData,
-    });
+  function openArchiveStream(st: CollegeStream) {
+    setArchiveModalStreamIds([st.id]);
   }
 
   async function handleCreateSubject(e: React.FormEvent) {
     e.preventDefault();
+    if (/^\s*(?:ООМ|ЖММ|ПМ|КМ|БМ|РО|ОН)\s*\d+/i.test(newSubjName.trim())) {
+      setError('Модуль и РО укажите в своих полях — в названии предмета пишите только название дисциплины.');
+      return;
+    }
     const res = await postAction({
       action: 'CREATE_SUBJECT',
       nameRu: newSubjName.trim(),
@@ -742,12 +739,12 @@ export function AdminCollegeManager({
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="h-7 px-2 text-xs text-red-600 border-red-200 hover:bg-red-50"
-                                  title="Удалить предмет у преподавателя"
+                                  className="h-7 px-2 text-xs text-red-700 border-red-200 hover:bg-red-50 font-semibold"
+                                  title="Убрать предмет в архив (с проверкой связей)"
                                   disabled={busy}
-                                  onClick={() => void deleteStream(st)}
+                                  onClick={() => openArchiveStream(st)}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Убрать предмет
                                 </Button>
                               </div>
                             </div>
@@ -907,6 +904,16 @@ export function AdminCollegeManager({
             </CardContent>
           </Card>
         </div>
+      )}
+      {archiveModalStreamIds.length > 0 && (
+        <ArchiveStreamModal
+          streamIds={archiveModalStreamIds}
+          onClose={() => setArchiveModalStreamIds([])}
+          onCompleted={(msg) => {
+            setNotice(msg);
+            void load();
+          }}
+        />
       )}
     </div>
   );

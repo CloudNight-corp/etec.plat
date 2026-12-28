@@ -47,7 +47,7 @@ interface SnapshotItem {
  * Superadmin-only UI with grade snapshot export, side-by-side duplicate merge, and 1-click rollback.
  */
 export function StatementFixPanel() {
-  const [groupFilter, setGroupFilter] = React.useState('МОПУАТО 9-25-1, МОПУАТО 9-25-2, МТОРАЭ 9-25-1');
+  const [groupFilter, setGroupFilter] = React.useState('');
   const [duplicates, setDuplicates] = React.useState<DuplicateGroupItem[]>([]);
   const [snapshots, setSnapshots] = React.useState<SnapshotItem[]>([]);
   const [loading, setLoading] = React.useState(true);

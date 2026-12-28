@@ -175,6 +175,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     roles: ['DIRECTOR', 'ADMIN'],
   },
   {
+    href: '/stipend',
+    group: 'statements',
+    labelKey: 'stipend',
+    shortLabel: () => 'Стипендия',
+    description: 'Назначение стипендии по ПП РК № 116: готовность групп, фиксация и выгрузка приказов',
+    icon: 'Award',
+    roles: ['ADMIN', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR'],
+  },
+  {
     href: '/finance',
     group: 'statements',
     labelKey: 'finance',
@@ -316,7 +325,7 @@ export function isPathAllowedForRole(
   ctx: NavVisibilityContext = {}
 ): boolean {
   const clean = pathname.split('?')[0].replace(/\/+$/, '') || '/';
-  if (clean === '/' || clean === '/dashboard' || clean === '/security') return true;
+  if (clean === '/' || clean === '/dashboard' || clean === '/security' || clean === '/profile') return true;
   if (role === 'ADMIN') return true;
 
   // Globally removed legacy routes

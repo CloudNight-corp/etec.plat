@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
 import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
+import { calculateExamFinal6040 } from '@/lib/grade-scale';
 import { calculateStatementRowScores, calculateStreamSummary, round2, scoreToGradeMeta } from '@/lib/grading';
+import { isPeTitle } from '@/lib/rup-readiness';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { notifyRoleGroup } from '@/lib/notifications';
 import { isMixedPracticeControl } from '@/lib/practices';
@@ -60,6 +62,43 @@ async function getPoliciesAndDeadlines() {
       examDefault: examDlSetting?.value || null,
     },
   };
+}
+
+/**
+ * Allocates the next guaranteed-free statement number using a Postgres transaction-scoped
+ * advisory lock so two concurrent creates can never receive the same number (section 1.7).
+ */
+async function allocateUniqueStatementNumber(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  type: 'CREDIT' | 'EXAM',
+  yearPrefix: string
+): Promise<string> {
+  const prefix = type === 'EXAM' ? 'ВЭ' : 'ВЗ';
+  const base = `${prefix}-${yearPrefix}-`;
+  try {
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(7390261)');
+  } catch {
+    // Non-Postgres fallback (unit test mock)
+  }
+  const existing = await tx.gradeStatement.findMany({
+    where: { number: { startsWith: base } },
+    select: { number: true },
+  });
+  let maxSeq = 0;
+  const used = new Set<string>();
+  for (const row of existing) {
+    used.add(row.number);
+    const m = row.number.match(/(\d+)$/);
+    if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+  }
+  let candidate = `${base}${String(maxSeq + 1).padStart(3, '0')}`;
+  let guard = 0;
+  while (used.has(candidate) && guard < 1000) {
+    maxSeq++;
+    guard++;
+    candidate = `${base}${String(maxSeq + 1).padStart(3, '0')}`;
+  }
+  return candidate;
 }
 
 export async function GET(req: Request) {
@@ -121,6 +160,8 @@ export async function GET(req: Request) {
     const statement = await prisma.gradeStatement.findUnique({
       where: { id: statementId },
       include: {
+        submitter: { select: { id: true, fullName: true } },
+        approver: { select: { id: true, fullName: true } },
         stream: {
           include: {
             subject: true,
@@ -246,6 +287,11 @@ export async function GET(req: Request) {
     return NextResponse.json({
       statement: {
         ...statement,
+        submitterName: statement.submitter?.fullName || null,
+        approverName: statement.approver?.fullName || null,
+        submittedOnBehalfOfTeacher: Boolean(
+          statement.submittedBy && statement.submittedBy !== statement.stream.teacherId
+        ),
         courseworkApplies,
         missingCourseworkCount,
         isSupportDraftView: vis.isSupportDraftView,
@@ -566,15 +612,25 @@ export async function POST(req: Request) {
       const subjectCode = `MAN-${startYear}-${rand}`;
       const streamCode = `MAN-${parsed.academicYear}-S${parsed.semester}-${group.name.replace(/\s+/g, '')}-${rand}`;
 
-      const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
-      const existingCount = await prisma.gradeStatement.count();
-      const autoNumber = `${prefix}-${startYear}-${String(existingCount + 1).padStart(3, '0')}`;
-      const statementNumber =
-        parsed.statementNumber && parsed.statementNumber.length > 0
-          ? parsed.statementNumber
-          : autoNumber;
-
       const created = await prisma.$transaction(async (tx) => {
+        let statementNumber: string;
+        if (parsed.statementNumber && parsed.statementNumber.length > 0) {
+          const dup = await tx.gradeStatement.findFirst({
+            where: { number: parsed.statementNumber },
+            select: { id: true },
+          });
+          if (dup) {
+            throw new Error(`DUPLICATE_NUMBER:${parsed.statementNumber}`);
+          }
+          statementNumber = parsed.statementNumber;
+        } else {
+          statementNumber = await allocateUniqueStatementNumber(
+            tx,
+            parsed.type === 'EXAM' ? 'EXAM' : 'CREDIT',
+            startYear
+          );
+        }
+
         const subject = await tx.subject.create({
           data: {
             departmentId: group.specialty.departmentId,
@@ -679,34 +735,87 @@ export async function POST(req: Request) {
     // Flexible creation: teacher can create Credit and/or Exam statement independently
     // (if Credit statement already exists, its scores still prefill admissionRating below).
     const existingCredit = stream.statements.find((s) => s.type === 'CREDIT');
+    const existingSameTypeOnStream = stream.statements.find((s) => s.type === parsed.type);
+
+    // Section 1.4: Block creating a SECOND statement of the same type for the same
+    // (group, subject/PE, subgroup, semester) on another duplicate stream!
+    if (!existingSameTypeOnStream) {
+      const sameGroupStreams = await prisma.stream.findMany({
+        where: {
+          groupId: stream.groupId,
+          semester: stream.semester,
+          academicYear: stream.academicYear,
+          isArchived: false,
+          id: { not: stream.id },
+        },
+        include: {
+          subject: { select: { id: true, nameRu: true, nameKk: true } },
+          statements: {
+            where: { type: parsed.type as StatementType },
+            select: { id: true, number: true, status: true },
+          },
+        },
+      });
+      const thisIsPe = isPeTitle(`${stream.customTitleRu || ''} ${stream.subject.nameRu} ${stream.subject.nameKk}`);
+      const dupOther = sameGroupStreams.find((other) => {
+        if (other.statements.length === 0) return false;
+        const otherIsPe = isPeTitle(`${other.customTitleRu || ''} ${other.subject.nameRu} ${other.subject.nameKk}`);
+        if (thisIsPe && otherIsPe) {
+          // Same subgroup (or one covers whole group sub=0)
+          return other.subgroup === stream.subgroup || other.subgroup === 0 || stream.subgroup === 0;
+        }
+        return other.subjectId === stream.subjectId && other.subgroup === stream.subgroup;
+      });
+      if (dupOther) {
+        const existingNum = dupOther.statements[0].number;
+        return NextResponse.json(
+          {
+            error: `Для этой группы, предмета и подгруппы в ${stream.semester} семестре уже существует ведомость того же вида (№ ${existingNum}). Вторую ведомость создать нельзя.`,
+            existingStatementNumber: existingNum,
+          },
+          { status: 409 }
+        );
+      }
+    }
 
     // PE & Subgroup Policy (Б-28): resolve active students on server using SubgroupRule / Student.subgroup
     const { studentIds: allowedStudentIds } = await getAllowedActiveStudentsForStream(stream);
     const allowedSet = new Set(allowedStudentIds);
     const students = stream.group.students.filter((s) => allowedSet.has(s.id));
 
-    const prefix = parsed.type === 'EXAM' ? 'ВЭ' : 'ВЗ';
-    const count = await prisma.gradeStatement.count();
     const yearPrefix = stream.academicYear.slice(0, 4) || String(new Date().getFullYear());
-    const number = `${prefix}-${yearPrefix}-${String(count + 1).padStart(3, '0')}`;
 
-    const statement = await prisma.gradeStatement.upsert({
-      where: {
-        streamId_type: {
+    const statement = await prisma.$transaction(async (tx) => {
+      const already = await tx.gradeStatement.findUnique({
+        where: {
+          streamId_type: {
+            streamId: stream.id,
+            type: parsed.type as StatementType,
+          },
+        },
+      });
+      if (already) {
+        return parsed.examDate
+          ? tx.gradeStatement.update({
+              where: { id: already.id },
+              data: { examDate: new Date(parsed.examDate) },
+            })
+          : already;
+      }
+      const uniqueNumber = await allocateUniqueStatementNumber(
+        tx,
+        parsed.type === 'EXAM' ? 'EXAM' : 'CREDIT',
+        yearPrefix
+      );
+      return tx.gradeStatement.create({
+        data: {
+          number: uniqueNumber,
           streamId: stream.id,
           type: parsed.type as StatementType,
+          status: 'DRAFT',
+          examDate: parsed.examDate ? new Date(parsed.examDate) : new Date(),
         },
-      },
-      update: {
-        ...(parsed.examDate ? { examDate: new Date(parsed.examDate) } : {}),
-      },
-      create: {
-        number,
-        streamId: stream.id,
-        type: parsed.type as StatementType,
-        status: 'DRAFT',
-        examDate: parsed.examDate ? new Date(parsed.examDate) : new Date(),
-      },
+      });
     });
 
     const creditRowByStudent = new Map(
@@ -753,6 +862,13 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ statementId: statement.id, statement }, { status: 201 });
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('DUPLICATE_NUMBER:')) {
+      const dupNum = err.message.slice('DUPLICATE_NUMBER:'.length);
+      return NextResponse.json(
+        { error: `Номер ведомости «${dupNum}» уже занят. Выберите свободный номер (п. 1.7).` },
+        { status: 409 }
+      );
+    }
     if (err instanceof z.ZodError) {
       return NextResponse.json(
         { error: err.issues[0]?.message || 'Проверьте заполненные поля ведомости' },
@@ -1260,10 +1376,26 @@ export async function PATCH(req: Request) {
       }
 
       await prisma.$transaction(async (tx) => {
-        if (parsed.statementNumber) {
+        if (parsed.statementNumber && parsed.statementNumber !== stmt.number) {
+          const dup = await tx.gradeStatement.findFirst({
+            where: { number: parsed.statementNumber, id: { not: stmt.id } },
+            select: { id: true },
+          });
+          if (dup) {
+            throw new Error(`DUPLICATE_NUMBER:${parsed.statementNumber}`);
+          }
           await tx.gradeStatement.update({
             where: { id: stmt.id },
             data: { number: parsed.statementNumber },
+          });
+          await tx.auditLog.create({
+            data: {
+              entityType: 'StatementNumber',
+              entityId: stmt.id,
+              action: `Изменён номер ведомости: ${stmt.number} → ${parsed.statementNumber}`,
+              documentRef: parsed.statementNumber,
+              actorId: user.id,
+            },
           });
         }
 
@@ -1429,6 +1561,49 @@ export async function PATCH(req: Request) {
           { status: 403 }
         );
       }
+
+      // Section 1.9: If a staff member submitted on behalf of the teacher, ANOTHER person must approve!
+      if (
+        stmt.submittedBy &&
+        stmt.submittedBy !== stmt.stream.teacherId &&
+        stmt.submittedBy === user.id
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              'Ведомость сдал сотрудник вместо преподавателя — утвердить её должен другой сотрудник (разделение ролей, п. 1.9).',
+          },
+          { status: 403 }
+        );
+      }
+
+      // Section 1.3: Block approving an EXAM statement with empty exam scores or missing CREDIT statement
+      if (stmt.type === 'EXAM' && !stmt.stream.code.startsWith('MAN-')) {
+        const hasAnyExamScore = stmt.rows.some(
+          (r) => r.examTotalScore !== null || r.writtenScore !== null || r.oralScore !== null
+        );
+        if (!hasAnyExamScore) {
+          return NextResponse.json(
+            {
+              error: `Нельзя утвердить экзаменационную ведомость № ${stmt.number}: баллы экзамена пустые (п. 1.3).`,
+            },
+            { status: 400 }
+          );
+        }
+        const creditSibling = await prisma.gradeStatement.findFirst({
+          where: { streamId: stmt.streamId, type: 'CREDIT' },
+          select: { id: true, status: true },
+        });
+        if (!creditSibling) {
+          return NextResponse.json(
+            {
+              error: `Нельзя утвердить экзаменационную ведомость № ${stmt.number}: нет зачётной ведомости, итог 60/40 невозможно рассчитать (п. 1.3).`,
+            },
+            { status: 400 }
+          );
+        }
+      }
+
       await prisma.gradeStatement.update({
         where: { id: stmt.id },
         data: {
@@ -1766,6 +1941,26 @@ export async function PATCH(req: Request) {
       }
     }
 
+    // Block SUBMIT of EXAM statement if exam scores are completely empty (section 1.3)
+    if (parsed.action === 'SUBMIT' && stmt.type === 'EXAM' && !stmt.stream.code.startsWith('MAN-')) {
+      const updatedByRowId = new Map(rowUpdates.map((u) => [u.id, u.data]));
+      const anyExamScore = stmt.rows.some((row) => {
+        const upd = updatedByRowId.get(row.id);
+        const w = upd ? (upd.writtenScore as number | null) : row.writtenScore;
+        const o = upd ? (upd.oralScore as number | null) : row.oralScore;
+        const t = upd ? (upd.examTotalScore as number | null) : row.examTotalScore;
+        return w !== null || o !== null || t !== null;
+      });
+      if (!anyExamScore) {
+        return NextResponse.json(
+          {
+            error: `Нельзя сдать экзаменационную ведомость № ${stmt.number}: не заполнены баллы экзамена (п. 1.3).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const courseworkScoresChangedInUnlock =
       courseworkOnlyUnlock &&
       rowUpdates.some((u) => u.audits.some((a) => a.fieldLabel === (stmt.stream.courseworkLabelRu || 'Курсовая')));
@@ -1789,6 +1984,77 @@ export async function PATCH(req: Request) {
       );
       if (auditCreates.length > 0) {
         await tx.auditLog.createMany({ data: auditCreates });
+      }
+
+      // Section 1.3: Whenever a CREDIT statement is updated, immediately recalculate sibling EXAM
+      // statement rows (admissionRating + 60/40 finalScore + letter/GPA) and write old->new AuditLog!
+      if (stmt.type === 'CREDIT' && rowUpdates.length > 0) {
+        const siblingExam = await tx.gradeStatement.findFirst({
+          where: { streamId: stmt.streamId, type: 'EXAM' },
+          include: {
+            rows: {
+              include: { student: { include: { user: { select: { fullName: true } } } } },
+            },
+          },
+        });
+        if (siblingExam) {
+          const updatedCreditByStudent = new Map<string, number | null>();
+          const rowIdToStuId = new Map(stmt.rows.map((r) => [r.id, r.studentId]));
+          for (const u of rowUpdates) {
+            const sid = rowIdToStuId.get(u.id);
+            if (sid) {
+              updatedCreditByStudent.set(
+                sid,
+                (u.data.finalScore as number | null) ?? (u.data.roAvg as number | null) ?? null
+              );
+            }
+          }
+          const examRecalcAudits: Array<{
+            entityType: string;
+            entityId: string;
+            action: string;
+            reason: string;
+            documentRef: string;
+            actorId: string;
+          }> = [];
+          for (const er of siblingExam.rows) {
+            if (!updatedCreditByStudent.has(er.studentId)) continue;
+            const newCredit = updatedCreditByStudent.get(er.studentId);
+            if (newCredit === null || newCredit === undefined) continue;
+            const eScore = er.examTotalScore;
+            if (eScore === null || eScore === undefined) continue;
+            const newFinal = calculateExamFinal6040(newCredit, eScore);
+            if (newFinal === null) continue;
+            if (
+              er.admissionRating !== newCredit ||
+              er.finalScore === null ||
+              Math.abs(er.finalScore - newFinal) > 0.05
+            ) {
+              const meta = scoreToGradeMeta(newFinal);
+              await tx.gradeStatementRow.update({
+                where: { id: er.id },
+                data: {
+                  admissionRating: newCredit,
+                  finalScore: newFinal,
+                  letter: meta.letter,
+                  gpa: meta.gpa,
+                  traditional: meta.traditionalRu,
+                },
+              });
+              examRecalcAudits.push({
+                entityType: 'StatementRow',
+                entityId: er.id,
+                action: `${er.student.user.fullName} · Итог 60/40: ${er.finalScore ?? '—'} → ${newFinal} (зачёт ${er.admissionRating ?? '—'} → ${newCredit}, экзамен ${eScore})`,
+                reason: 'пересчёт 60/40 после изменения зачётной ведомости',
+                documentRef: siblingExam.number,
+                actorId: user.id,
+              });
+            }
+          }
+          if (examRecalcAudits.length > 0) {
+            await tx.auditLog.createMany({ data: examRecalcAudits });
+          }
+        }
       }
       if (courseworkScoresChangedInUnlock) {
         await tx.stream.update({
@@ -1847,6 +2113,13 @@ export async function PATCH(req: Request) {
       updatedAt: updatedStmt.updatedAt.toISOString(),
     });
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('DUPLICATE_NUMBER:')) {
+      const dupNum = err.message.slice('DUPLICATE_NUMBER:'.length);
+      return NextResponse.json(
+        { error: `Номер ведомости «${dupNum}» уже занят. Выберите свободный номер (п. 1.7).` },
+        { status: 409 }
+      );
+    }
     if (err instanceof z.ZodError) {
       return NextResponse.json(
         { error: err.issues[0]?.message || 'Некорректные данные ведомости' },

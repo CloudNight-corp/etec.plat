@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { scoreToGrade5 } from './grade-scale';
 import { compareKzRu } from './kz-sort';
 import { scoreToGradeMeta } from './grading';
 
@@ -7,6 +8,7 @@ export type ScholarshipTier =
   | 'STANDARD'
   | 'LOST'
   | 'PENDING'
+  | 'EARLY'
   | 'PAID_OK'
   | 'PAID_DEBT';
 
@@ -30,6 +32,8 @@ export const SUMMARY_PERIOD_LABELS: Record<SummaryPeriod, string> = {
 export interface ScholarshipEvaluation {
   tier: ScholarshipTier;
   labelRu: string;
+  preliminaryTier?: ScholarshipTier;
+  preliminaryLabelRu?: string;
   excelBgArgb: string;
   count5: number;
   count4: number;
@@ -41,18 +45,20 @@ export interface ScholarshipEvaluation {
   debtAlert: boolean;
 }
 
-export function scoreToTraditionalNumeric(score: number | null): 5 | 4 | 3 | 2 | null {
-  if (score === null || score === undefined || Number.isNaN(score)) return null;
-  if (score >= 90) return 5;
-  if (score >= 70) return 4;
-  if (score >= 50) return 3;
-  return 2;
+export function scoreToTraditionalNumeric(
+  score: number | null,
+  roundFirst = false
+): 5 | 4 | 3 | 2 | null {
+  return scoreToGrade5(score, { roundFirst });
 }
 
 /**
  * Evaluates a student's results for Group Summary & Scholarship color coding:
+ * - When group is not yet complete (groupEarlyLabel set, section 1.1):
+ *   grant students get tier = 'EARLY' ("Рано: закрыто X из Y") while preliminaryTier
+ *   is kept separately for the "Показать предварительно" toggle.
  * - Grant (STATE_GRANT): all "5" (>=90) -> ENHANCED (green); no "3"/"2" (all >=70) -> STANDARD (white);
- *   any "3" or "2" (<70) -> LOST (brown).
+ *   any "3" or "2" (<70) -> LOST (amber).
  * - Paid (PAID): tuitionDebt > debtThreshold -> PAID_DEBT (red tint), else PAID_OK (light gray/white).
  */
 export function evaluateStudentSummary(params: {
@@ -60,6 +66,8 @@ export function evaluateStudentSummary(params: {
   tuitionDebt: number;
   debtThreshold: number;
   scores: Array<number | null>;
+  groupEarlyLabel?: string | null;
+  roundFirst?: boolean;
 }): ScholarshipEvaluation {
   const validScores = params.scores.filter(
     (s): s is number => s !== null && s !== undefined && !Number.isNaN(s)
@@ -70,7 +78,7 @@ export function evaluateStudentSummary(params: {
   let count2 = 0;
 
   for (const s of validScores) {
-    const t = scoreToTraditionalNumeric(s);
+    const t = scoreToTraditionalNumeric(s, Boolean(params.roundFirst));
     if (t === 5) count5++;
     else if (t === 4) count4++;
     else if (t === 3) count3++;
@@ -106,43 +114,31 @@ export function evaluateStudentSummary(params: {
     };
   }
 
+  let prelimTier: ScholarshipTier = 'STANDARD';
+  let prelimLabel = 'Обычная';
+  let prelimBg = 'FFFFFFFF';
+
   if (total === 0) {
-    return {
-      tier: 'PENDING',
-      labelRu: 'Обычная',
-      excelBgArgb: 'FFFFFFFF',
-      count5,
-      count4,
-      count3,
-      count2,
-      passPercent,
-      qualityPercent,
-      avgScore,
-      debtAlert: false,
-    };
+    prelimTier = 'PENDING';
+    prelimLabel = 'Нет оценок';
+    prelimBg = 'FFF8FAFC';
+  } else if (count3 > 0 || count2 > 0) {
+    prelimTier = 'LOST';
+    prelimLabel = 'Лишение';
+    prelimBg = 'FFFFF0B8';
+  } else if (count5 === total && count5 > 0) {
+    prelimTier = 'ENHANCED';
+    prelimLabel = 'Повышенная';
+    prelimBg = 'FFDCF7E6';
   }
 
-  if (count3 > 0 || count2 > 0) {
+  if (params.groupEarlyLabel) {
     return {
-      tier: 'LOST',
-      labelRu: 'Лишение',
-      excelBgArgb: 'FFFFF0B8',
-      count5,
-      count4,
-      count3,
-      count2,
-      passPercent,
-      qualityPercent,
-      avgScore,
-      debtAlert: false,
-    };
-  }
-
-  if (count5 === total && count5 > 0) {
-    return {
-      tier: 'ENHANCED',
-      labelRu: 'Повышенная',
-      excelBgArgb: 'FFDCF7E6',
+      tier: 'EARLY',
+      labelRu: params.groupEarlyLabel,
+      preliminaryTier: prelimTier,
+      preliminaryLabelRu: prelimLabel,
+      excelBgArgb: 'FFF1F5F9',
       count5,
       count4,
       count3,
@@ -155,9 +151,11 @@ export function evaluateStudentSummary(params: {
   }
 
   return {
-    tier: 'STANDARD',
-    labelRu: 'Обычная',
-    excelBgArgb: 'FFFFFFFF',
+    tier: prelimTier,
+    labelRu: prelimLabel,
+    preliminaryTier: prelimTier,
+    preliminaryLabelRu: prelimLabel,
+    excelBgArgb: prelimBg,
     count5,
     count4,
     count3,
@@ -824,6 +822,7 @@ export interface GroupSummaryExportInput {
   periodLabel?: string;
   isPreliminary?: boolean;
   reconciliationSummary?: string;
+  missingSubjectsText?: string;
   subjects: GroupSummarySubjectCol[];
   students: GroupSummaryStudentRow[];
 }
@@ -842,7 +841,7 @@ export async function generateGroupSummaryXlsx(
   wb.creator = 'etecSpace';
   const ws = wb.addWorksheet('Лист1');
 
-  const subjSlots = Math.max(15, input.subjects.length);
+  const subjSlots = Math.max(1, input.subjects.length);
   const firstSubjCol = 3; // C
   const lastSubjCol = firstSubjCol + subjSlots * 2 - 1; // 2 cols per subject (e.g. 15 -> 3..32)
   const startStatsCol = lastSubjCol + 1; // "5", "4", "3", %Үлгер, %Сапа, Орта балл
@@ -1180,7 +1179,21 @@ export async function generateGroupSummaryXlsx(
     }
   });
 
-  const sigRow = rowNum + footerLabels.length + 1;
+  let sigRow = rowNum + footerLabels.length + 1;
+  if (input.isPreliminary && input.missingSubjectsText) {
+    ws.mergeCells(sigRow, 1, sigRow, lastCol);
+    ws.getCell(sigRow, 1).value = input.missingSubjectsText;
+    ws.getCell(sigRow, 1).font = {
+      name: 'Times New Roman',
+      italic: true,
+      bold: true,
+      size: 9,
+      color: { argb: 'FF9A3412' },
+    };
+    ws.getCell(sigRow, 1).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    ws.getRow(sigRow).height = 24;
+    sigRow += 2;
+  }
   ws.getCell(sigRow, 2).value = 'Зав. отделением:';
   ws.getCell(sigRow, 2).font = { name: 'Times New Roman', bold: true, size: 10 };
   ws.mergeCells(sigRow, 3, sigRow, 8);

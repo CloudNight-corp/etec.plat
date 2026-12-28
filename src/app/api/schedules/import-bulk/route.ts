@@ -414,50 +414,17 @@ export async function POST(req: Request) {
           const aliasHit =
             renameAliases[normalizeAliasKey(item.subjectName)] ||
             renameAliases[normalizeAliasKey(cleanSubj)];
-          let subj =
+          const subj =
             (aliasHit ? subjectById.get(aliasHit.subjectId) : undefined) ||
             subjectByKey.get(subjKey);
-          if (!subj) {
-            const code = `SCH-${Date.now().toString(36).toUpperCase()}-${createdSubjects + 1}`;
-            const createdSubj = await prisma.subject.create({
-              data: {
-                code,
-                nameRu: cleanSubj,
-                nameKk: cleanSubj,
-                nameEn: cleanSubj,
-                credits: 4,
-                hoursTotal: 72,
-              },
-              select: { id: true, nameRu: true },
-            });
-            subj = createdSubj;
-            subjectByKey.set(subjKey, subj);
-            createdSubjects++;
+          if (subj) {
+            const exactKey = `${grp.id}|${subj.id}|${teacherId}|${item.subgroup}`;
+            streamId = streamByExact.get(exactKey);
           }
-
-          const exactKey = `${grp.id}|${subj.id}|${teacherId}|${item.subgroup}`;
-          streamId = streamByExact.get(exactKey);
-
+          // Rule §7.2 (prompt-subjects-and-teachers.md) & §2 #7 (prompt-remove-subjects-and-xlsx.md):
+          // Schedule import NEVER auto-creates new subjects (72h) or streams — only matches existing RUP streams!
           if (!streamId) {
-            const streamCode = `SCH-${grp.name.replace(/\s+/g, '')}-${createdStreams + 1}-${Date.now().toString(36).slice(-4)}`;
-            const createdStream = await prisma.stream.create({
-              data: {
-                code: streamCode,
-                subjectId: subj.id,
-                groupId: grp.id,
-                teacherId,
-                subgroup: item.subgroup,
-                academicYear: payload.academicYear,
-                semester: payload.semester,
-              },
-              select: { id: true },
-            });
-            streamId = createdStream.id;
-            streamByExact.set(exactKey, streamId);
-            const list = streamsByGroupTeacher.get(`${grp.id}|${teacherId}`) || [];
-            list.push({ id: streamId, subjKey, subgroup: item.subgroup });
-            streamsByGroupTeacher.set(`${grp.id}|${teacherId}`, list);
-            createdStreams++;
+            continue;
           }
         }
 

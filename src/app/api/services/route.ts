@@ -28,8 +28,12 @@ export async function GET(req: Request) {
 
   // Pre-build deterministic signing payload & DOC ID for NCALayer (НУЦ РК) signing
   if (action === 'SIGN_PAYLOAD') {
-    if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    // Rule 2.3 #9: Only REGISTRAR can sign & issue official certificates (ADMIN is blocked on server)
+    if (user.role !== 'REGISTRAR') {
+      return NextResponse.json(
+        { error: 'Подписывать и выдавать справки может только Офис-регистратор.' },
+        { status: 403 }
+      );
     }
     const id = searchParams.get('id') || '';
     const docKind = searchParams.get('docKind') === 'TRANSCRIPT' ? 'TRANSCRIPT' : 'CERTIFICATE';
@@ -225,8 +229,12 @@ const updateServiceSchema = z.object({
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['REGISTRAR', 'ADMIN'].includes(user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Rule 2.3 #9: Signing & issuing certificates is restricted strictly to REGISTRAR on the server
+  if (user.role !== 'REGISTRAR') {
+    return NextResponse.json(
+      { error: 'Подписывать и выдавать справки может только Офис-регистратор.' },
+      { status: 403 }
+    );
   }
 
   try {

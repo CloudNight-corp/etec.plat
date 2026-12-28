@@ -360,6 +360,14 @@ export function AppShell({
                     <p className="text-[11px] text-slate-500 mt-0.5">{roleSubtitle}</p>
                   </div>
                   <Link
+                    href="/profile"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-bold text-[#182840] hover:bg-[#F3F5F8] transition"
+                  >
+                    <Users className="h-3.5 w-3.5 text-[#EA580C]" />
+                    Мой профиль
+                  </Link>
+                  <Link
                     href="/security"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-[#182840] hover:bg-[#F3F5F8] transition"
@@ -505,6 +513,14 @@ export function AppShell({
 
               <div className="border-t border-slate-100 pt-3 space-y-1">
                 <Link
+                  href="/profile"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-bold text-[#EA580C] hover:bg-orange-50"
+                >
+                  <Users className="h-3.5 w-3.5 text-[#EA580C]" />
+                  Мой профиль
+                </Link>
+                <Link
                   href="/security"
                   onClick={() => setMobileMenuOpen(false)}
                   className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-[#182840] hover:bg-slate-50"
@@ -526,8 +542,8 @@ export function AppShell({
         )}
 
         {/* Main Workspace Canvas */}
-        <main className="min-w-0 flex-1 lg:ml-[256px] px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
-          <div className="mx-auto max-w-[1220px]">{children}</div>
+        <main className="min-w-0 flex-1 lg:ml-[256px] px-4 sm:px-6 lg:px-8 py-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-10">
+          <div className="mx-auto max-w-[1220px] min-w-0">{children}</div>
         </main>
       </div>
 
@@ -539,42 +555,56 @@ export function AppShell({
         />
       )}
 
-      {/* Mobile Bottom Navigation — strictly from role's own flatNav */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden">
-        <div
-          className="grid h-15 px-1"
-          style={{
-            gridTemplateColumns: `repeat(${Math.min(5, Math.max(1, flatNav.length))}, minmax(0, 1fr))`,
-          }}
-        >
-          {flatNav.slice(0, 5).map((item) => {
-            const Icon = ICON_MAP[item.icon];
-            const active =
-              pathname === item.href || pathname.startsWith(`${item.href}/`);
-            const alert = sidebarAlerts[item.href];
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  'relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors',
-                  active ? 'text-[#EA580C]' : 'text-slate-400 hover:text-[#182840]'
-                )}
-              >
-                <div className="relative">
-                  <Icon className="h-4.5 w-4.5" />
-                  {alert && (
-                    <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#EA580C] px-0.5 text-[8px] font-bold text-white">
-                      {alert.badgeText && alert.badgeText.length <= 2 ? alert.badgeText : '!'}
-                    </span>
-                  )}
-                </div>
-                <span className="truncate max-w-[68px]">{item.mobileLabel}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Mobile Bottom Navigation — configurable per role (Student: Главная, Расписание, Журнал, Транскрипт, Справки) */}
+      {(() => {
+        const studentBottomHrefs = ['/dashboard', '/schedule', '/journal', '/transcript', '/services'];
+        const mobileNavItems =
+          user.role === 'STUDENT'
+            ? studentBottomHrefs
+                .map((href) => flatNav.find((i) => i.href === href))
+                .filter((i): i is NonNullable<typeof i> => Boolean(i))
+            : flatNav.slice(0, 5);
+        return (
+          <nav
+            className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
+            <div
+              className="grid min-h-[58px] px-1"
+              style={{
+                gridTemplateColumns: `repeat(${Math.min(5, Math.max(1, mobileNavItems.length))}, minmax(0, 1fr))`,
+              }}
+            >
+              {mobileNavItems.map((item) => {
+                const Icon = ICON_MAP[item.icon];
+                const active =
+                  pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const alert = sidebarAlerts[item.href];
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      'relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors',
+                      active ? 'text-[#EA580C]' : 'text-slate-400 hover:text-[#182840]'
+                    )}
+                  >
+                    <div className="relative">
+                      <Icon className="h-5 w-5" />
+                      {alert && (
+                        <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#EA580C] px-0.5 text-[8px] font-bold text-white">
+                          {alert.badgeText && alert.badgeText.length <= 2 ? alert.badgeText : '!'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="truncate max-w-[68px]">{item.mobileLabel}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+        );
+      })()}
     </div>
   );
 }

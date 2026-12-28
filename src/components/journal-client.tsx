@@ -150,6 +150,7 @@ export function JournalClient({
 
   // Student state
   const [studentStreams, setStudentStreams] = React.useState<StudentStream[]>([]);
+  const [expandedStudentStreamId, setExpandedStudentStreamId] = React.useState<string | null>(null);
 
   // Cell editor / Unlock dialog state
   const [editingCell, setEditingCell] = React.useState<{
@@ -532,7 +533,9 @@ export function JournalClient({
             Электронный журнал
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            100-балльная система ТиПО РК · свободный ввод (дедлайны действуют только для ведомостей)
+            {isStudentOrParent
+              ? '100-балльная система ТиПО РК · оценки по дисциплинам и датам'
+              : '100-балльная система ТиПО РК · свободный ввод (дедлайны действуют только для ведомостей)'}
           </p>
         </div>
 
@@ -631,12 +634,120 @@ export function JournalClient({
                 </CardContent>
               </Card>
             ) : (
-              studentStreams.map((s) => (
+              studentStreams.map((s) => {
+                const stSlots = s.lessonDates && s.lessonDates.length > 0 ? s.lessonDates : fallbackDates;
+                const filledDateEntries = stSlots
+                  .map((slot) => {
+                    const g = s.grades.find(
+                      (x) => x.gradeType === 'CURRENT' && x.weekNumber === slot.slotIndex
+                    );
+                    return g ? { slot, g } : null;
+                  })
+                  .filter((x): x is { slot: (typeof stSlots)[number]; g: (typeof s.grades)[number] } => Boolean(x))
+                  .reverse();
+                const isExpanded = expandedStudentStreamId === s.id;
+                const subjTitle = cleanSubjectDisplayName(pickLocalized(s.subject, locale));
+                return (
                 <Card key={s.id} className="overflow-hidden">
+                  {/* MOBILE CARD (< 768px, mockup pages 3-4) */}
+                  <div className="md:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedStudentStreamId(isExpanded ? null : s.id)}
+                      className="w-full p-4 text-left space-y-3 min-h-[44px]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-extrabold text-sm text-[#182840] leading-snug">
+                            {subjTitle}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {s.teacherName} · {s.subject.credits} кр.
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-[#EA580C] shrink-0">
+                          {isExpanded ? 'Скрыть' : 'По датам'}
+                        </span>
+                      </div>
+                      {s.summary.pk1 === null &&
+                      s.summary.pk2 === null &&
+                      s.summary.rd === null &&
+                      s.summary.finalScore === null &&
+                      filledDateEntries.length === 0 ? (
+                        <p className="text-xs text-slate-400">Оценок пока нет</p>
+                      ) : (
+                        <div className="grid grid-cols-4 gap-2 pt-1 border-t border-slate-100">
+                          <div>
+                            <p className="text-[10px] text-slate-400">РК1</p>
+                            <p className="text-sm font-extrabold text-[#182840] tabular-nums">
+                              {s.summary.pk1 ?? '—'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400">РК2</p>
+                            <p className="text-sm font-extrabold text-[#182840] tabular-nums">
+                              {s.summary.pk2 ?? '—'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400">РД</p>
+                            <p className="text-sm font-extrabold text-[#182840] tabular-nums">
+                              {s.summary.rd ?? '—'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400">Итог</p>
+                            <p className="text-sm font-extrabold text-[#EA580C] tabular-nums">
+                              {s.summary.finalScore ?? '—'}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </button>
+                    {isExpanded && (
+                      <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-3 space-y-1.5">
+                        {filledDateEntries.length === 0 ? (
+                          <p className="text-xs text-slate-400">Оценок пока нет</p>
+                        ) : (
+                          filledDateEntries.map(({ slot, g }) => (
+                            <div
+                              key={slot.slotIndex}
+                              className="flex items-center justify-between rounded-lg bg-white border border-slate-200/80 px-3 py-2 text-xs"
+                            >
+                              <span className="font-semibold text-slate-700">
+                                {slot.label}
+                                {slot.weekdayShort ? ` · ${slot.weekdayShort}` : ''}
+                              </span>
+                              {g.attendance === 'NP' ? (
+                                <span className="rounded bg-[#EBF2FC] px-2 py-0.5 font-bold text-[#2B5EA7]">
+                                  Уваж. (н/п)
+                                </span>
+                              ) : g.attendance === 'NU' ? (
+                                <span className="rounded bg-red-50 px-2 py-0.5 font-bold text-red-700">
+                                  Не был (н/у)
+                                </span>
+                              ) : (
+                                <span
+                                  className={`font-extrabold tabular-nums ${
+                                    (g.score ?? 100) < 50 ? 'text-red-600' : 'text-[#182840]'
+                                  }`}
+                                >
+                                  {renderCellText(g)}
+                                </span>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* DESKTOP TABLE (>= 768px, unchanged) */}
+                  <div className="hidden md:block">
                   <CardHeader className="bg-[#F7F9FC] py-3.5 border-b border-slate-100 flex flex-row flex-wrap items-center justify-between gap-2">
                     <div>
                       <CardTitle className="text-sm">
-                        {cleanSubjectDisplayName(pickLocalized(s.subject, locale))}
+                        {subjTitle}
                       </CardTitle>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {s.teacherName} · {s.subject.credits} кр. · {s.academicYear} ({s.semester} сем.)
@@ -656,7 +767,6 @@ export function JournalClient({
                   </CardHeader>
                   <CardContent className="p-0 overflow-x-auto">
                     {(() => {
-                      const stSlots = s.lessonDates && s.lessonDates.length > 0 ? s.lessonDates : fallbackDates;
                       return (
                     <table className="w-full text-xs text-center border-collapse">
                       <thead>
@@ -732,8 +842,10 @@ export function JournalClient({
                       );
                     })()}
                   </CardContent>
+                  </div>
                 </Card>
-              ))
+                );
+              })
             )}
           </div>
         ) : (

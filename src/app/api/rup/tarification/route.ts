@@ -509,85 +509,30 @@ async function commitTeachersBatch(params: {
         if (!subject) {
           const code = makeSubjectCode(cleanSubjectName);
           subject = subjectsByCode.get(code.toUpperCase());
-          if (!subject) {
-            const totalH = Math.max(12, Math.round(item.totalHours));
-            const theoryH = Math.round(item.sem1Theory + item.sem2Theory);
-            const labH = Math.round(item.sem1Practice + item.sem2Practice);
-            const srspH = Math.round(item.sem1Srsp + item.sem2Srsp);
-            const examH = Math.round(item.sem1Exam + item.sem2Exam);
-            const credits = Math.max(1, Math.min(12, Math.round(totalH / 24) || 2));
-            const controlForm: ControlForm =
-              examH > 0
-                ? 'EXAM'
-                : /практик/i.test(cleanSubjectName)
-                ? 'PRACTICE'
-                : 'DIFF_CREDIT';
-
-            const createdSub = await prisma.subject.upsert({
-              where: { code },
-              update: {},
-              create: {
-                code,
-                nameRu: cleanSubjectName,
-                nameKk: cleanSubjectName,
-                nameEn: cleanSubjectName,
-                credits,
-                hoursTotal: totalH,
-                hoursTheory: theoryH,
-                hoursLab: labH,
-                hoursSro: srspH,
-                hoursPractice: /практик/i.test(cleanSubjectName) ? labH : 0,
-                hoursAttestation: examH,
-                controlForm,
-              },
-            });
-            subject = {
-              id: createdSub.id,
-              code: createdSub.code,
-              nameRu: createdSub.nameRu,
-            };
-            subjectsByCode.set(subject.code.toUpperCase(), subject);
-            subjectsByNameLower.set(subNameLower, subject);
-            createdSubjects++;
-          }
         }
+        // Rule §7.2 (prompt-subjects-and-teachers.md) & §2 #7 (prompt-remove-subjects-and-xlsx.md):
+        // Tarification NEVER auto-creates subjects or streams (and never resurrects archived streams).
+        // It only binds teacher workload onto already-existing active RUP streams.
+        if (!subject) continue;
 
         const semester = item.sem1Total > 0 ? 1 : 2;
-        const streamKeyHash = crypto
-          .createHash('md5')
-          .update(`${group.id}:${subject.id}:${targetUserId}:${item.subgroup}:${semester}:${academicYear}`)
-          .digest('hex')
-          .slice(0, 5)
-          .toUpperCase();
-        const streamCode = `${group.name.replace(/\s+/g, '')}-${subject.code.split('-')[0]}-${streamKeyHash}`;
-
         const existingStream = await prisma.stream.findFirst({
           where: {
             groupId: group.id,
             subjectId: subject.id,
-            teacherId: targetUserId,
             subgroup: item.subgroup || 0,
             semester,
             academicYear,
+            isArchived: false,
           },
-          select: { id: true },
+          select: { id: true, teacherId: true },
         });
 
-        if (!existingStream) {
-          await prisma.stream.upsert({
-            where: { code: streamCode },
-            update: { teacherId: targetUserId },
-            create: {
-              code: streamCode,
-              subjectId: subject.id,
-              groupId: group.id,
-              subgroup: item.subgroup || 0,
-              teacherId: targetUserId,
-              semester,
-              academicYear,
-            },
+        if (existingStream && existingStream.teacherId !== targetUserId) {
+          await prisma.stream.update({
+            where: { id: existingStream.id },
+            data: { teacherId: targetUserId },
           });
-          createdStreams++;
         }
       }
     }

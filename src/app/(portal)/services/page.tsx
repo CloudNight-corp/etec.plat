@@ -17,6 +17,7 @@ import {
   CertificatePreviewModal,
   CertificatePurpose,
 } from '@/components/certificate-preview-modal';
+import { StudentServicesMobile } from '@/components/student-services-mobile';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -222,6 +223,14 @@ export default function ServicesPage() {
   const isStaff = ['REGISTRAR', 'ADMIN'].includes(role);
   const filtered = requests.filter((r) => !statusFilter || r.status === statusFilter);
 
+  if (role === 'STUDENT') {
+    return (
+      <div className="max-w-2xl mx-auto">
+        <StudentServicesMobile requests={requests} onSubmitted={load} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -260,12 +269,12 @@ export default function ServicesPage() {
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Подать заявку на справку / документ</CardTitle>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={submitRequest} className="grid gap-3 sm:grid-cols-3">
+          <CardContent className="min-w-0">
+            <form onSubmit={submitRequest} className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
               <select
                 value={selectedIdx}
                 onChange={(e) => setSelectedIdx(Number(e.target.value))}
-                className="h-10 rounded-lg border border-input bg-white px-3 text-sm sm:col-span-2"
+                className="min-h-[44px] w-full max-w-full min-w-0 rounded-lg border border-input bg-white px-3 text-base sm:text-sm sm:col-span-2"
               >
                 {SERVICE_CATALOG.map((s, idx) => (
                   <option key={s.name} value={idx}>
@@ -273,15 +282,15 @@ export default function ServicesPage() {
                   </option>
                 ))}
               </select>
-              <Button type="submit">
-                <Plus className="h-4 w-4 mr-1" />
+              <Button type="submit" className="min-h-[44px] w-full">
+                <Plus className="h-4 w-4 mr-1 shrink-0" />
                 Подать заявку
               </Button>
               <Input
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 placeholder="Примечание (язык документа, место предъявления...)"
-                className="sm:col-span-3"
+                className="min-h-[44px] w-full max-w-full min-w-0 text-base sm:text-sm sm:col-span-3"
               />
             </form>
           </CardContent>

@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildScoreBreakdown, type ScoreBreakdown } from '@/lib/grade-scale';
 import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStreamSummary } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
+import {
+  evaluateGroupRupReadiness,
+  GRADING_ROUND_SETTING_KEY,
+  parseRupReadinessRules,
+  RUP_READINESS_RULES_SETTING_KEY,
+  type StreamForReadiness,
+} from '@/lib/rup-readiness';
 import {
   resolveOutcomesForStatement,
   type ResolvedStatementOutcomes,
@@ -119,6 +127,17 @@ function formatModuleCodeForLang(
   return raw.replace(/\bКМ\b/gi, 'ПМ').replace(/\bЖММ\b/gi, 'ООМ');
 }
 
+function stripLeadingModuleAndRo(text: string): string {
+  return String(text || '')
+    .replace(/^(?:(?:жмм|оом|бм|км|пм)\s*0?\d+\.?\s*[,;:\-–·]*\s*)+/i, '')
+    .replace(/^(?:(?:о\.?\s*н\.?|р\.?\s*о\.?)\s*\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?\.?\s*[,;:\-–·/]*\s*)+/i, '')
+    .trim();
+}
+
+function isPracticeTitleText(text: string): boolean {
+  return /(?:практик|тәжірибе)/i.test(text || '');
+}
+
 function pickSubjectNameForGroupLang(params: {
   rawNames: string[];
   resolved: ResolvedStatementOutcomes | null;
@@ -130,43 +149,44 @@ function pickSubjectNameForGroupLang(params: {
     return preferKk ? 'Дене шынықтыру' : 'Физическая культура';
   }
 
-  const candidates = rawNames.map((n) => splitBilingualHalf(n, preferKk)).filter(Boolean);
+  const candidates = rawNames
+    .map((n) => stripLeadingModuleAndRo(splitBilingualHalf(n, preferKk)))
+    .filter(Boolean);
+  const sourceIsPractice = candidates.some((c) => isPracticeTitleText(c));
 
   // 1. Check if any stream name in this bucket already matches the group's language
   const directMatch = candidates.find((c) => (preferKk ? isKazakhText(c) : !isKazakhText(c)));
   if (directMatch) return directMatch;
 
-  // 2. Use linked RUP outcome discipline names (bilingual KK + RU stored in catalog)
+  // 2. Use linked RUP outcome discipline names (never substitute a practice title for a theory discipline!)
   if (resolved?.activeOutcomes?.length) {
     const rupDiscs = Array.from(
       new Set(resolved.activeOutcomes.flatMap((o) => o.disciplines || []))
     )
-      .map((d) => splitBilingualHalf(d, preferKk))
-      .filter(Boolean);
+      .map((d) => stripLeadingModuleAndRo(splitBilingualHalf(d, preferKk)))
+      .filter((d) => Boolean(d) && (sourceIsPractice || !isPracticeTitleText(d)));
     const rupDiscMatch = rupDiscs.find((d) => (preferKk ? isKazakhText(d) : !isKazakhText(d)));
     if (rupDiscMatch) {
-      const roPrefix = resolved.activeOutcomes
-        .map((o) => (preferKk ? o.codeKk || o.code.replace(/^РО\b/i, 'ОН') : o.code.replace(/^ОН\b/i, 'РО')))
-        .join(', ');
-      return roPrefix ? `${roPrefix}. ${rupDiscMatch}` : rupDiscMatch;
+      return rupDiscMatch;
     }
   }
 
-  // 3. Fallback to RUP module title in the group's language (always using КМ/ЖММ for KK, ПМ/ООМ for RU)
+  // 3. Fallback to RUP module title in the group's language (only if not substituting practice for theory)
   if (resolved?.module) {
-    const modTitle = preferKk
-      ? resolved.module.titleKk || resolved.module.titleRu
-      : resolved.module.titleRu || resolved.module.titleKk;
-    if (modTitle) {
+    const modTitle = stripLeadingModuleAndRo(
+      preferKk
+        ? resolved.module.titleKk || resolved.module.titleRu
+        : resolved.module.titleRu || resolved.module.titleKk
+    );
+    if (modTitle && (sourceIsPractice || !isPracticeTitleText(modTitle))) {
       const modMatch = preferKk ? isKazakhText(modTitle) : !isKazakhText(modTitle);
       if (modMatch) {
-        const modCode = formatModuleCodeForLang(resolved.module, preferKk);
-        return `${modCode}. ${modTitle}`;
+        return modTitle;
       }
     }
   }
 
-  return candidates[0] || rawNames[0] || 'Дисциплина';
+  return candidates[0] || stripLeadingModuleAndRo(rawNames[0] || '') || 'Дисциплина';
 }
 
 export async function GET(req: Request) {
@@ -239,7 +259,7 @@ export async function GET(req: Request) {
       : {}),
   };
 
-  const [group, thresholdSetting, rupCatalog, subjectCardsSetting, roBindings] = await Promise.all([
+  const [group, thresholdSetting, rupCatalog, subjectCardsSetting, roBindings, readinessRulesSetting, roundSetting] = await Promise.all([
     prisma.group.findUnique({
       where: { id: groupId },
       include: {
@@ -269,11 +289,34 @@ export async function GET(req: Request) {
     getRupOutcomesCatalog(),
     prisma.systemSetting.findUnique({ where: { key: 'subject_catalog_configs_json' } }),
     getAllStreamRoBindings(),
+    prisma.systemSetting.findUnique({ where: { key: RUP_READINESS_RULES_SETTING_KEY } }),
+    prisma.systemSetting.findUnique({ where: { key: GRADING_ROUND_SETTING_KEY } }),
   ]);
 
   if (!group) {
     return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
   }
+
+  const readinessRules = parseRupReadinessRules(readinessRulesSetting?.value);
+  const roundFirst = roundSetting?.value === 'true';
+  const studentNamesById: Record<string, string> = Object.fromEntries(
+    group.students.map((st) => [st.id, st.user.fullName])
+  );
+  const rupReadiness =
+    period === 'SEM1' || period === 'SEM2'
+      ? evaluateGroupRupReadiness({
+          groupName: group.name,
+          groupLanguage: group.language,
+          semester,
+          streams: group.streams as unknown as StreamForReadiness[],
+          rules: readinessRules,
+          studentNamesById,
+        })
+      : null;
+  const ignoredStatementIdSet = new Set(rupReadiness?.ignoredStatementIds || []);
+  const emptyExamIdSet = new Set((rupReadiness?.emptyExamStatements || []).map((e) => e.statementId));
+  const examNoCreditIdSet = new Set((rupReadiness?.examWithoutCredit || []).map((e) => e.statementId));
+  const groupEarlyLabel = rupReadiness?.earlyLabel || null;
 
   let subjectCardConfigs: Record<string, StoredSubjectCatalogRecord> = {};
   try {
@@ -479,7 +522,9 @@ export async function GET(req: Request) {
   }
 
   const subjects = mergedBuckets.map((b) => {
-    const allBucketStmts = b.streams.flatMap((s) => s.statements);
+    const allBucketStmts = b.streams
+      .flatMap((s) => s.statements)
+      .filter((sm) => !ignoredStatementIdSet.has(sm.id));
     const publishedBucketStmts = allBucketStmts.filter((sm) => isStatusPublished(sm.status));
     const approvedBucketStmts = allBucketStmts.filter((sm) => sm.status === 'APPROVED');
     const draftBucketStmts = allBucketStmts.filter((sm) => sm.status === 'DRAFT');
@@ -493,20 +538,20 @@ export async function GET(req: Request) {
         ? 'DRAFT'
         : 'NOT_CREATED';
 
-    const hasExamStmt = publishedBucketStmts.some((sm) => sm.type === 'EXAM') ||
-      allBucketStmts.some((sm) => sm.type === 'EXAM');
-    const hasCreditStmt = publishedBucketStmts.some((sm) => sm.type === 'CREDIT') ||
-      allBucketStmts.some((sm) => sm.type === 'CREDIT');
-    const tarificationStreams = b.streams.filter((s) => !s.code.startsWith('SCH-'));
-    const hasExamAttestation = tarificationStreams.some(
-      (s) => s.subject.hoursAttestation > 0 && s.subject.hoursAttestation <= 16
+    // Section 1.5: Accurate "Экзамен" vs "Зачёт" badge strictly from RUP / actual exam statement!
+    // Never label a column "Экзамен" if only a Credit statement exists and RUP does not require Exam,
+    // and PE NEVER has an exam!
+    const validPublishedExamStmt = publishedBucketStmts.find(
+      (sm) => sm.type === 'EXAM' && !emptyExamIdSet.has(sm.id)
     );
-    const hasExamControl =
-      tarificationStreams.length > 0
-        ? tarificationStreams.some((s) => s.subject.controlForm === 'EXAM')
-        : !b.isPe && b.streams.some((s) => s.subject.controlForm === 'EXAM');
-    const hasDiffCredit = b.streams.some((s) => s.subject.controlForm === 'DIFF_CREDIT');
-    const isExam = b.isPe ? false : hasExamStmt || hasExamAttestation || hasExamControl;
+    const hasCreditStmt = publishedBucketStmts.some((sm) => sm.type === 'CREDIT');
+    const bucketStreamIds = new Set(b.streams.map((s) => s.id));
+    const rupSubjMatch = rupReadiness?.subjects.find((rs) =>
+      rs.matchedStreamIds.some((id) => bucketStreamIds.has(id))
+    );
+    const rupRequiresExam = rupSubjMatch ? rupSubjMatch.requiresExam : false;
+    const isExam = b.isPe ? false : Boolean(validPublishedExamStmt || rupRequiresExam);
+    const missingRequiredExam = Boolean(rupRequiresExam && !validPublishedExamStmt);
     const studyHours = computeRupStudyHours(b);
 
     const langTitle = pickSubjectNameForGroupLang({
@@ -516,19 +561,21 @@ export async function GET(req: Request) {
       isPe: b.isPe,
     });
 
-    const controlFormLabel = isExam
-      ? 'Э'
-      : hasCreditStmt
+    const controlFormLabel = validPublishedExamStmt
+      ? preferKk
+        ? 'Емтихан'
+        : 'Экзамен'
+      : missingRequiredExam
+      ? preferKk
+        ? 'Емтихан (жоқ)'
+        : 'Экзамен (нет ведомости)'
+      : hasCreditStmt || b.isPe
       ? preferKk
         ? 'Сынақ'
         : 'Зачёт'
-      : hasDiffCredit
-      ? preferKk
-        ? 'Диф. сынақ'
-        : 'Диф. зачёт'
       : preferKk
-      ? 'Тәжірибе'
-      : 'Практика';
+      ? 'Сынақ'
+      : 'Зачёт';
 
     const courseworkStream = b.streams.find((s) => s.courseworkEnabled);
     const moduleCode = b.resolved?.module
@@ -554,6 +601,7 @@ export async function GET(req: Request) {
       academicYear: b.academicYear,
       semester: b.semester,
       isExam,
+      missingRequiredExam,
       controlFormLabel,
       submissionStatus,
       statementNumbers: publishedBucketStmts.map((sm) => sm.number),
@@ -590,49 +638,40 @@ export async function GET(req: Request) {
         trad5: number | null;
         courseworkScore?: number | null;
         roScores?: Array<number | null>;
+        breakdown?: ScoreBreakdown;
       }
     > = {};
     const scoresArray: Array<number | null> = [];
 
     for (const bucket of mergedBuckets) {
-      // Strict single-final-grade priority across ALL merged streams in this subject bucket:
-      // 1) EXAM statement finalScore (overall final grade when exam exists)
-      // 2) CREDIT statement finalScore
-      // 3) Live Journal calculation fallback
       let bestExam: {
         score: number;
         letter: string | null;
+        examScore: number | null;
+        creditScore: number | null;
+        examNumber: string;
+        creditNumber: string | null;
+        isEmptyExam: boolean;
+        isNoCredit: boolean;
         courseworkScore?: number | null;
         roScores?: Array<number | null>;
       } | null = null;
       let bestCredit: {
         score: number;
         letter: string | null;
+        creditNumber: string;
         courseworkScore?: number | null;
         roScores?: Array<number | null>;
       } | null = null;
       let bestJournal: { score: number; letter: string | null } | null = null;
 
       for (const stream of bucket.streams) {
-        // Б-33 «Видимость по статусу»: ONLY SUBMITTED and APPROVED statements enter Summary!
-        // DRAFT statements belong strictly to their author teacher and NEVER affect Summary/GPA/Scholarship.
-        const publishedStmts = stream.statements.filter((sm) => isStatusPublished(sm.status));
+        // Б-33 & 1.4: ONLY published statements NOT marked "не учитывается" enter Summary!
+        const publishedStmts = stream.statements.filter(
+          (sm) => isStatusPublished(sm.status) && !ignoredStatementIdSet.has(sm.id)
+        );
         const examStmt = publishedStmts.find((sm) => sm.type === 'EXAM');
         const creditStmt = publishedStmts.find((sm) => sm.type === 'CREDIT');
-
-        const examRow = examStmt?.rows.find(
-          (r) => r.studentId === st.id && r.finalScore !== null
-        );
-        if (examRow && examRow.finalScore !== null) {
-          if (!bestExam || examRow.finalScore > bestExam.score) {
-            bestExam = {
-              score: examRow.finalScore,
-              letter: examRow.letter,
-              courseworkScore: examRow.courseworkScore,
-              roScores: [examRow.ro1, examRow.ro2, examRow.ro3, examRow.ro4, examRow.ro5],
-            };
-          }
-        }
 
         const creditRow = creditStmt?.rows.find(
           (r) => r.studentId === st.id && r.finalScore !== null
@@ -642,8 +681,32 @@ export async function GET(req: Request) {
             bestCredit = {
               score: creditRow.finalScore,
               letter: creditRow.letter,
+              creditNumber: creditStmt!.number,
               courseworkScore: creditRow.courseworkScore,
               roScores: [creditRow.ro1, creditRow.ro2, creditRow.ro3, creditRow.ro4, creditRow.ro5],
+            };
+          }
+        }
+
+        const examRow = examStmt?.rows.find(
+          (r) => r.studentId === st.id && (r.finalScore !== null || r.examTotalScore !== null)
+        );
+        if (examRow && examStmt) {
+          const isEmptyExam = emptyExamIdSet.has(examStmt.id) || (examRow.examTotalScore === null && examRow.writtenScore === null && examRow.oralScore === null);
+          const isNoCredit = examNoCreditIdSet.has(examStmt.id) && !creditRow;
+          const scVal = examRow.finalScore ?? examRow.examTotalScore ?? 0;
+          if (!bestExam || scVal > bestExam.score) {
+            bestExam = {
+              score: scVal,
+              letter: examRow.letter,
+              examScore: examRow.examTotalScore,
+              creditScore: creditRow?.finalScore ?? examRow.admissionRating ?? null,
+              examNumber: examStmt.number,
+              creditNumber: creditStmt?.number || null,
+              isEmptyExam,
+              isNoCredit,
+              courseworkScore: examRow.courseworkScore,
+              roScores: [examRow.ro1, examRow.ro2, examRow.ro3, examRow.ro4, examRow.ro5],
             };
           }
         }
@@ -662,17 +725,66 @@ export async function GET(req: Request) {
         }
       }
 
-      const chosen = bestExam ?? bestCredit ?? bestJournal;
-      const score = chosen?.score ?? null;
-      const letter = chosen?.letter ?? null;
+      let score: number | null = null;
+      let letter: string | null = null;
+      let breakdown: ScoreBreakdown | undefined;
 
-      const trad5 = scoreToTraditionalNumeric(score);
+      if (bestExam) {
+        if (bestExam.isEmptyExam) {
+          score = null;
+          letter = null;
+          breakdown = buildScoreBreakdown({
+            source: 'EXAM_EMPTY',
+            creditScore: bestExam.creditScore,
+            creditNumber: bestExam.creditNumber,
+            examNumber: bestExam.examNumber,
+          });
+        } else if (bestExam.isNoCredit && !bestCredit) {
+          score = null;
+          letter = null;
+          breakdown = buildScoreBreakdown({
+            source: 'EXAM_NO_CREDIT',
+            examScore: bestExam.examScore,
+            examNumber: bestExam.examNumber,
+          });
+        } else {
+          score = bestExam.score;
+          letter = bestExam.letter;
+          breakdown = buildScoreBreakdown({
+            source: 'EXAM_60_40',
+            creditScore: bestExam.creditScore ?? bestCredit?.score ?? null,
+            creditNumber: bestExam.creditNumber ?? bestCredit?.creditNumber ?? null,
+            examScore: bestExam.examScore,
+            examNumber: bestExam.examNumber,
+            finalScore: bestExam.score,
+          });
+        }
+      } else if (bestCredit) {
+        score = bestCredit.score;
+        letter = bestCredit.letter;
+        breakdown = buildScoreBreakdown({
+          source: 'CREDIT_ONLY',
+          creditScore: bestCredit.score,
+          creditNumber: bestCredit.creditNumber,
+          finalScore: bestCredit.score,
+        });
+      } else if (bestJournal) {
+        score = bestJournal.score;
+        letter = bestJournal.letter;
+        breakdown = buildScoreBreakdown({
+          source: 'JOURNAL',
+          finalScore: bestJournal.score,
+        });
+      }
+
+      const trad5 = scoreToTraditionalNumeric(score, roundFirst);
       scoresByStream[bucket.primaryStreamId] = {
         score,
         letter,
         trad5,
         courseworkScore: bestCredit?.courseworkScore ?? bestExam?.courseworkScore ?? null,
         roScores: bestCredit?.roScores ?? bestExam?.roScores,
+        breakdown,
       };
       scoresArray.push(score);
     }
@@ -682,6 +794,8 @@ export async function GET(req: Request) {
       tuitionDebt: st.tuitionDebt,
       debtThreshold,
       scores: scoresArray,
+      groupEarlyLabel,
+      roundFirst,
     });
 
     return {
@@ -740,13 +854,14 @@ export async function GET(req: Request) {
   const notCreatedSubjectsCount = subjectsWithActivity.filter(
     (s) => s.submissionStatus === 'NOT_CREATED'
   ).length;
-  const isPreliminary =
-    subjectsWithActivity.length > 0 && approvedSubjectsCount < subjectsWithActivity.length;
+  const isPreliminary = rupReadiness?.hasRupCatalog
+    ? rupReadiness.status !== 'READY'
+    : subjectsWithActivity.length > 0 && approvedSubjectsCount < subjectsWithActivity.length;
 
   const reconciliation = {
-    totalSubjects: subjectsWithActivity.length,
+    totalSubjects: rupReadiness?.hasRupCatalog ? rupReadiness.requiredCount : subjectsWithActivity.length,
     submittedCount: submittedSubjectsCount,
-    approvedCount: approvedSubjectsCount,
+    approvedCount: rupReadiness?.hasRupCatalog ? rupReadiness.closedCount : approvedSubjectsCount,
     draftCount: draftSubjectsCount,
     notCreatedCount: notCreatedSubjectsCount,
     isPreliminary,
@@ -757,6 +872,18 @@ export async function GET(req: Request) {
   };
 
   if (format === 'xlsx') {
+    const showEmpty = searchParams.get('showEmpty') === '1';
+    const populatedSubjects = subjectsWithActivity.filter((s) => s.hasAnyScore);
+    const excelSubjects =
+      showEmpty || populatedSubjects.length === 0 ? subjectsWithActivity : populatedSubjects;
+    const missingNames = rupReadiness?.missingStatements?.length
+      ? Array.from(new Set(rupReadiness.missingStatements.map((m) => m.subjectName)))
+      : subjectsWithActivity.filter((s) => !s.hasAnyScore).map((s) => s.subjectName);
+    const missingSubjectsText =
+      isPreliminary && missingNames.length > 0
+        ? `Нет ведомости: ${missingNames.join(', ')}`
+        : undefined;
+
     const buffer = await generateGroupSummaryXlsx({
       academicYear,
       groupName: group.name,
@@ -765,9 +892,10 @@ export async function GET(req: Request) {
       periodLabel,
       isPreliminary,
       reconciliationSummary: isPreliminary
-        ? `Предварительная сводная: сдано ${submittedSubjectsCount}, утверждено ${approvedSubjectsCount} из ${subjectsWithActivity.length} предметов`
+        ? `Предварительная сводная: сдано ${submittedSubjectsCount}, утверждено ${reconciliation.approvedCount} из ${reconciliation.totalSubjects} предметов`
         : undefined,
-      subjects: subjectsWithActivity,
+      missingSubjectsText,
+      subjects: excelSubjects,
       students,
     });
     return new NextResponse(new Uint8Array(buffer), {
@@ -808,5 +936,6 @@ export async function GET(req: Request) {
     students,
     stats,
     reconciliation,
+    rupReadiness,
   });
 }

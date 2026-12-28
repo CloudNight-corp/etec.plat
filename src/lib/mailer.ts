@@ -1,54 +1,153 @@
 import nodemailer from 'nodemailer';
+import type { AppLocale } from './utils';
 
-export interface EmailSendResult {
-  deliveredViaSmtp: boolean;
-  devPreviewUrl?: string;
+/**
+ * Block Б-49: «Почтовый сервис SMTP (service@etecedu.kz)» (Stage 5)
+ * Reads credentials strictly from process.env (never hardcoded in code or git):
+ *   SMTP_HOST=pkz57.hoster.kz
+ *   SMTP_PORT=465
+ *   SMTP_SECURE=true
+ *   SMTP_USER=service@etecedu.kz
+ *   SMTP_PASS=...
+ *   MAIL_FROM="etecSpace <service@etecedu.kz>"
+ * Supports automatic fallback from port 465 (SSL) to 587 (STARTTLS) with strict TLS cert validation.
+ */
+
+const AUTO_FOOTER: Record<AppLocale, string> = {
+  ru: 'Это письмо отправлено автоматически, отвечать на него не нужно.',
+  kk: 'Бұл хат автоматты түрде жіберілді, оған жауап берудің қажеті жоқ.',
+  en: 'This email was sent automatically, please do not reply.',
+};
+
+export interface SendMailInput {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  locale?: AppLocale;
 }
 
-export async function sendPasswordResetEmail(
-  toEmail: string,
-  fullName: string,
-  resetUrl: string
-): Promise<EmailSendResult> {
-  const host = process.env.SMTP_HOST?.trim();
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASS?.trim();
-  const from = process.env.SMTP_FROM || 'etecSpace <noreply@etec.edu.kz>';
+export interface SendMailResult {
+  ok: boolean;
+  error?: string;
+}
 
-  if (!host || !user || !pass) {
-    console.info(`[MAILER DEV] Password reset link for ${toEmail}: ${resetUrl}`);
-    return {
-      deliveredViaSmtp: false,
-      devPreviewUrl: resetUrl,
-    };
-  }
+export function isSmtpConfigured(): boolean {
+  return Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+  );
+}
 
+async function trySendWithPort(params: {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+}) {
   const transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure: port === 465,
-    auth: { user, pass },
+    host: params.host,
+    port: params.port,
+    secure: params.secure,
+    auth: { user: params.user, pass: params.pass },
+    tls: { rejectUnauthorized: true },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
 
   await transporter.sendMail({
-    from,
-    to: toEmail,
-    subject: 'Сброс пароля — etecSpace',
-    html: `
-      <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; border: 1px solid #fed7aa; border-radius: 12px; padding: 24px;">
-        <h2 style="color: #ea580c; margin-top: 0;">etecSpace</h2>
-        <p>Здравствуйте, <strong>${fullName}</strong>!</p>
-        <p>Вы запросили восстановление пароля. Одноразовая ссылка действительна в течение <strong>15 минут</strong>:</p>
-        <p style="margin: 24px 0;">
-          <a href="${resetUrl}" style="background: #ea580c; color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
-            Установить новый пароль
-          </a>
-        </p>
-        <p style="color: #64748b; font-size: 13px;">Если вы не запрашивали сброс пароля, просто проигнорируйте это письмо.</p>
-      </div>
-    `,
+    from: params.from,
+    to: params.to,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
   });
+}
 
-  return { deliveredViaSmtp: true };
+export async function sendPortalEmail(input: SendMailInput): Promise<SendMailResult> {
+  if (!isSmtpConfigured()) {
+    return { ok: false, error: 'Почтовый сервер не настроен на сервере.' };
+  }
+
+  const host = process.env.SMTP_HOST!.trim();
+  const primaryPort = Number(process.env.SMTP_PORT || 465);
+  const primarySecure = process.env.SMTP_SECURE !== 'false' && primaryPort === 465;
+  const user = process.env.SMTP_USER!.trim();
+  const pass = process.env.SMTP_PASS!;
+  const from = process.env.MAIL_FROM?.trim() || `etecSpace <${user}>`;
+  const locale = input.locale || 'ru';
+  const footer = AUTO_FOOTER[locale] || AUTO_FOOTER.ru;
+
+  const fullText = `${input.text}\n\n---\n${footer}`;
+  const fullHtml = input.html
+    ? `${input.html}<hr style="margin-top:20px;border:none;border-top:1px solid #e2e8f0"/><p style="font-size:11px;color:#64748b">${footer}</p>`
+    : undefined;
+
+  try {
+    await trySendWithPort({
+      host,
+      port: primaryPort,
+      secure: primarySecure,
+      user,
+      pass,
+      from,
+      to: input.to,
+      subject: input.subject,
+      text: fullText,
+      html: fullHtml,
+    });
+    return { ok: true };
+  } catch (err1) {
+    // Fallback to port 587 STARTTLS if primary port 465 failed (Stage 5.1 #1)
+    if (primaryPort === 465) {
+      try {
+        await trySendWithPort({
+          host,
+          port: 587,
+          secure: false,
+          user,
+          pass,
+          from,
+          to: input.to,
+          subject: input.subject,
+          text: fullText,
+          html: fullHtml,
+        });
+        return { ok: true };
+      } catch (err2) {
+        const msg = err2 instanceof Error ? err2.message : 'SMTP error';
+        console.error('[SMTP fallback 587 failed]', msg);
+        return { ok: false, error: 'Письмо не отправлено, попробуйте позже.' };
+      }
+    }
+    const msg = err1 instanceof Error ? err1.message : 'SMTP error';
+    console.error('[SMTP send failed]', msg);
+    return { ok: false, error: 'Письмо не отправлено, попробуйте позже.' };
+  }
+}
+
+export async function sendPasswordResetEmail(
+  to: string | null | undefined,
+  fullName: string,
+  resetUrl: string
+): Promise<{ ok: boolean; devPreviewUrl?: string }> {
+  if (!to) return { ok: false };
+  const res = await sendPortalEmail({
+    to,
+    subject: 'Сброс пароля — etecSpace (ЕТЭК)',
+    text: `Здравствуйте, ${fullName}!\n\nДля сброса пароля в etecSpace перейдите по ссылке (действует 30 минут):\n${resetUrl}\n\nЕсли вы не запрашивали сброс пароля, просто проигнорируйте это письмо.`,
+    locale: 'ru',
+  });
+  return {
+    ok: res.ok,
+    ...(process.env.NODE_ENV !== 'production' ? { devPreviewUrl: resetUrl } : {}),
+  };
 }

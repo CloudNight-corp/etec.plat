@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { calculateCumulativeGpa, scoreToGradeMeta } from '@/lib/grading';
 
 interface CalcRow {
@@ -16,12 +17,40 @@ interface CalcRow {
 }
 
 export default function GpaCalculatorPage() {
-  const [rows, setRows] = React.useState<CalcRow[]>([
-    { id: '1', name: 'Web-программирование', credits: 5, score: 94 },
-    { id: '2', name: 'Алгоритмы и структуры данных', credits: 4, score: 86 },
-    { id: '3', name: 'Базы данных PostgreSQL', credits: 4, score: 91 },
-    { id: '4', name: 'Компьютерные сети', credits: 3, score: 78 },
-  ]);
+  const [rows, setRows] = React.useState<CalcRow[]>([]);
+  const [loadedOwn, setLoadedOwn] = React.useState(false);
+
+  // Stage 6.1 #6: Load the logged-in student's real courses & scores instead of hardcoded fake examples
+  React.useEffect(() => {
+    fetch('/api/journal', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.mode === 'STUDENT' && Array.isArray(j.streams) && j.streams.length > 0) {
+          const own: CalcRow[] = j.streams.map(
+            (s: {
+              id: string;
+              subject?: { nameRu?: string; credits?: number };
+              summary?: { finalScore?: number | null };
+            }) => ({
+              id: s.id,
+              name: s.subject?.nameRu || 'Дисциплина',
+              credits: s.subject?.credits || 3,
+              score:
+                s.summary?.finalScore !== null && s.summary?.finalScore !== undefined
+                  ? Math.round(s.summary.finalScore)
+                  : 85,
+            })
+          );
+          setRows(own);
+          setLoadedOwn(true);
+        } else {
+          setRows([{ id: '1', name: 'Дисциплина 1', credits: 4, score: 85 }]);
+        }
+      })
+      .catch(() => {
+        setRows([{ id: '1', name: 'Дисциплина 1', credits: 4, score: 85 }]);
+      });
+  }, []);
 
   function addRow() {
     setRows((prev) => [
@@ -66,7 +95,25 @@ export default function GpaCalculatorPage() {
         </Button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      {/* Mobile compact summary (1 block); Desktop 3 cards */}
+      <Card className="sm:hidden border-etec-200 bg-[#1B2A41] text-white">
+        <CardContent className="p-4 grid grid-cols-3 gap-2 text-center">
+          <div>
+            <p className="text-[11px] text-slate-300">GPA</p>
+            <p className="text-2xl font-extrabold text-[#FDBA74] tabular-nums">{gpa.toFixed(2)}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-slate-300">Кредиты</p>
+            <p className="text-2xl font-extrabold tabular-nums">{totalCredits}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-slate-300">Предметы</p>
+            <p className="text-2xl font-extrabold tabular-nums">{rows.length}</p>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="hidden sm:grid gap-4 sm:grid-cols-3">
         <Card className="border-etec-200 bg-etec-50/40">
           <CardContent className="p-4">
             <p className="text-xs font-semibold text-etec-800">Расчётный GPA</p>
@@ -88,7 +135,74 @@ export default function GpaCalculatorPage() {
       </div>
 
       <Card className="border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
+        <ResponsiveTable
+          items={evaluated}
+          getKey={(r) => r.id}
+          renderMobileCard={(r) => (
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
+              <div className="flex items-start gap-2">
+                <Input
+                  value={r.name}
+                  onChange={(e) => updateRow(r.id, { name: e.target.value })}
+                  className="min-h-[44px] flex-1 min-w-0 text-base font-semibold"
+                  placeholder="Название дисциплины"
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-[44px] min-w-[44px] p-0 text-red-600 shrink-0"
+                  aria-label="Удалить дисциплину"
+                  onClick={() => removeRow(r.id)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+              <div className="flex items-end justify-between gap-3">
+                <div className="grid grid-cols-2 gap-2 flex-1">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-500">Кредиты</label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      value={r.credits}
+                      onChange={(e) =>
+                        updateRow(r.id, {
+                          credits: Math.max(0, Number(e.target.value.replace(/[^\d]/g, '')) || 0),
+                        })
+                      }
+                      className="min-h-[44px] w-full text-center text-base tabular-nums"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-500">Балл (%)</label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      value={r.score}
+                      onChange={(e) =>
+                        updateRow(r.id, {
+                          score: Math.max(
+                            0,
+                            Math.min(100, Number(e.target.value.replace(/[^\d]/g, '')) || 0)
+                          ),
+                        })
+                      }
+                      className="min-h-[44px] w-full text-center text-base font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div className="text-right shrink-0 pb-1">
+                  <Badge variant={r.meta.passed ? 'default' : 'destructive'} className="text-xs">
+                    {r.meta.letter}
+                  </Badge>
+                  <p className="text-sm font-extrabold text-etec-700 mt-1 tabular-nums">
+                    {r.meta.gpa.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+          renderDesktopTable={() => (
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b text-xs text-slate-600">
               <tr>
@@ -160,7 +274,8 @@ export default function GpaCalculatorPage() {
               ))}
             </tbody>
           </table>
-        </div>
+          )}
+        />
       </Card>
 
       <Card className="border-slate-200">

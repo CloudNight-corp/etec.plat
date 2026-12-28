@@ -7,6 +7,7 @@ import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { isPeSubjectName } from '@/lib/subgroups';
+import { getRupRequirementsForGroup } from '@/lib/rup-readiness';
 import {
   getAllStreamRoBindings,
   saveStreamRoBinding,
@@ -299,11 +300,51 @@ export async function GET(req: Request) {
     loadSnapshots(),
   ]);
 
-  // Group duplicates by (groupId, academicYear, semester, subgroup, normalizedSubjectKey)
-  // PE subgroup 1 & 2 have different `subgroup` -> NEVER treated as duplicates!
+  // Group duplicates by (groupId, academicYear, semester, subgroup, RUP-subject-or-normalizedKey)
+  // Matches bilingual RU/KK pairs via RUP catalog (e.g. "Основы экономики" == "Экономика негіздері"),
+  // while PE subgroup 1 & 2 have different `subgroup` -> NEVER treated as duplicates!
   const dupBuckets = new Map<string, typeof streams>();
   for (const st of streams) {
-    const key = `${st.groupId}|${st.academicYear}|${st.semester}|sub${st.subgroup}|${normalizeSubjectGroupKey(st.customTitleRu || st.subject.nameRu)}`;
+    const titleRu = st.customTitleRu || st.subject.nameRu;
+    const titleKk = st.customTitleKk || st.subject.nameKk || '';
+    const normRu = normalizeSubjectGroupKey(titleRu);
+    const normKk = normalizeSubjectGroupKey(titleKk);
+
+    let canonicalKey = normRu;
+    if (normRu !== '__PE__') {
+      const rupReqs = getRupRequirementsForGroup(st.group.name, st.semester);
+      let bestCode: string | null = null;
+      let bestScore = 0;
+      for (const req of rupReqs) {
+        if (req.isPe) continue;
+        const rnRu = normalizeSubjectGroupKey(req.nameRu);
+        const rnKk = normalizeSubjectGroupKey(req.nameKk);
+        let sc = 0;
+        if ((rnRu && (normRu === rnRu || normKk === rnRu)) || (rnKk && (normKk === rnKk || normRu === rnKk))) {
+          sc = 100;
+        } else if (
+          (rnRu && rnRu.length >= 6 && (normRu.includes(rnRu) || rnRu.includes(normRu))) ||
+          (rnKk && rnKk.length >= 6 && (normKk.includes(rnKk) || rnKk.includes(normKk)))
+        ) {
+          sc = 80;
+        } else {
+          const rw = new Set(`${rnRu} ${rnKk}`.split(/\s+/).filter((w) => w.length >= 4));
+          const sw = new Set(`${normRu} ${normKk}`.split(/\s+/).filter((w) => w.length >= 4));
+          let hits = 0;
+          for (const w of rw) if (sw.has(w)) hits++;
+          if (hits >= 2) sc = hits * 22;
+        }
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestCode = req.subjectCode;
+        }
+      }
+      if (bestCode && bestScore >= 44) {
+        canonicalKey = `RUP:${bestCode}`;
+      }
+    }
+
+    const key = `${st.groupId}|${st.academicYear}|${st.semester}|sub${st.subgroup}|${canonicalKey}`;
     if (!dupBuckets.has(key)) dupBuckets.set(key, []);
     dupBuckets.get(key)!.push(st);
   }

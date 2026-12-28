@@ -1,3 +1,5 @@
+export { scoreToGrade5, calculateExamFinal6040, buildScoreBreakdown } from './grade-scale';
+
 export type GradeAttendance = 'PRESENT' | 'NU' | 'NP';
 export type GradeKind = 'CURRENT' | 'PK1' | 'PK2' | 'EXAM';
 export type SubjectControlForm = 'EXAM' | 'DIFF_CREDIT' | 'PRACTICE';

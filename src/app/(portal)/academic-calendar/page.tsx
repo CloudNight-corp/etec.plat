@@ -1,11 +1,12 @@
 'use client';
 
-import { CalendarRange, CheckCircle2, Plus, Printer, Trash2, XCircle } from 'lucide-react';
+import { CalendarRange, CheckCircle2, ChevronDown, Plus, Printer, Trash2, XCircle } from 'lucide-react';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 
 interface CalItem {
   id: string;
@@ -36,6 +37,7 @@ export default function AcademicCalendarPage() {
   const [canEditDirectly, setCanEditDirectly] = React.useState(false);
   const [canPropose, setCanPropose] = React.useState(false);
   const [notice, setNotice] = React.useState('');
+  const [expandedEventId, setExpandedEventId] = React.useState<string | null>(null);
 
   // Form state (Dispatcher edits directly; Dept Head proposes for approval)
   const [title, setTitle] = React.useState('');
@@ -115,13 +117,94 @@ export default function AcademicCalendarPage() {
   const sem1 = events.filter((e) => e.semester === 1 || e.semester === null);
   const sem2 = events.filter((e) => e.semester === 2);
 
+  function formatShortDateRange(start: string, end: string | null) {
+    const fmt = (iso: string) =>
+      new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+    return end ? `${fmt(start)} – ${fmt(end)}` : fmt(start);
+  }
+
   const renderSemester = (heading: string, items: CalItem[]) => (
     <Card className="border-slate-200 overflow-hidden">
       <CardHeader className="border-b py-3 bg-[#F7F9FC]">
         <CardTitle className="text-sm font-bold text-[#182840]">{heading}</CardTitle>
       </CardHeader>
-      <CardContent className="p-0 overflow-x-auto">
-        <table className="w-full text-xs sm:text-sm min-w-[540px]">
+      <CardContent className="p-0">
+        <ResponsiveTable
+          items={items}
+          getKey={(ev) => ev.id}
+          emptyState={
+            <p className="p-5 text-center text-xs text-slate-400">
+              Данные по семестру не заполнены.
+            </p>
+          }
+          renderMobileCard={(ev) => {
+            const nowTs = Date.now();
+            const startTs = new Date(ev.startDate).getTime();
+            const endTs = ev.endDate
+              ? new Date(ev.endDate).getTime() + 24 * 3600 * 1000
+              : startTs + 24 * 3600 * 1000;
+            const durationDays = (endTs - startTs) / (24 * 3600 * 1000);
+            const isActive = durationDays <= 25 && startTs <= nowTs && endTs >= nowTs;
+            const isSoon = startTs > nowTs && startTs <= nowTs + 14 * 24 * 3600 * 1000;
+            const isOpen = expandedEventId === ev.id;
+            return (
+              <button
+                type="button"
+                onClick={() => setExpandedEventId(isOpen ? null : ev.id)}
+                className={`w-full text-left rounded-xl border p-3.5 min-h-[44px] transition ${
+                  isActive || isSoon
+                    ? 'border-amber-200 bg-amber-50/40'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(isActive || isSoon) && (
+                        <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-900">
+                          {isActive ? 'Идёт сейчас' : 'Скоро'}
+                        </span>
+                      )}
+                      <Badge
+                        variant={
+                          ev.eventType === 'EXAM'
+                            ? 'destructive'
+                            : ev.eventType === 'PK'
+                            ? 'default'
+                            : 'secondary'
+                        }
+                        className="text-[10px]"
+                      >
+                        {ev.eventType === 'EXAM'
+                          ? 'Сессия'
+                          : ev.eventType === 'PK'
+                          ? 'Рубежный контроль'
+                          : 'Учебный период'}
+                      </Badge>
+                    </div>
+                    <p className="font-bold text-sm text-[#182840] leading-snug">{ev.title}</p>
+                    <p className="text-xs font-semibold text-slate-500">
+                      {formatShortDateRange(ev.startDate, ev.endDate)}
+                    </p>
+                  </div>
+                  {ev.description && (
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-slate-400 transition-transform mt-1 ${
+                        isOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  )}
+                </div>
+                {isOpen && ev.description && (
+                  <p className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
+                    {ev.description}
+                  </p>
+                )}
+              </button>
+            );
+          }}
+          renderDesktopTable={() => (
+            <table className="w-full text-xs sm:text-sm min-w-[540px]">
           <thead className="bg-slate-50 border-b text-xs text-slate-500">
             <tr>
               <th className="p-3 text-left">Этап учебного процесса</th>
@@ -212,6 +295,8 @@ export default function AcademicCalendarPage() {
             )}
           </tbody>
         </table>
+          )}
+        />
       </CardContent>
     </Card>
   );

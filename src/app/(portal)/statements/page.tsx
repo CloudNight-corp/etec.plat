@@ -143,6 +143,11 @@ interface StatementDetail {
   type: 'EXAM' | 'CREDIT';
   status: 'DRAFT' | 'SUBMITTED' | 'APPROVED';
   updatedAt?: string;
+  submittedAt?: string | null;
+  approvedAt?: string | null;
+  submitterName?: string | null;
+  approverName?: string | null;
+  submittedOnBehalfOfTeacher?: boolean;
   courseworkApplies?: boolean;
   missingCourseworkCount?: number;
   isSupportDraftView?: boolean;
@@ -2241,6 +2246,29 @@ export default function StatementsPage() {
                             <p className="text-xs text-slate-500">
                               Преподаватель: {selectedStmt.stream.teacher.fullName}
                             </p>
+                            {(selectedStmt.submitterName || selectedStmt.approverName) && (
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 pt-0.5 text-[11px] text-slate-600">
+                                {selectedStmt.submitterName && (
+                                  <span>
+                                    <strong>Сдал:</strong>{' '}
+                                    {selectedStmt.submittedOnBehalfOfTeacher
+                                      ? `${selectedStmt.submitterName} за преподавателя ${selectedStmt.stream.teacher.fullName}`
+                                      : selectedStmt.submitterName}
+                                    {selectedStmt.submittedAt
+                                      ? ` (${new Date(selectedStmt.submittedAt).toLocaleString('ru-RU')})`
+                                      : ''}
+                                  </span>
+                                )}
+                                {selectedStmt.approverName && (
+                                  <span>
+                                    <strong>Утвердил:</strong> {selectedStmt.approverName}
+                                    {selectedStmt.approvedAt
+                                      ? ` (${new Date(selectedStmt.approvedAt).toLocaleString('ru-RU')})`
+                                      : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}

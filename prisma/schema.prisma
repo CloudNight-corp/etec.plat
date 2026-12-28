@@ -1080,3 +1080,24 @@ model PracticeOutcome {
   @@index([practiceId])
   @@map("practice_outcomes")
 }
+
+model StipendSnapshot {
+  id            String   @id @default(cuid())
+  academicYear  String   @default("2026-2027") @map("academic_year")
+  semester      Int      @default(1)
+  groupId       String?  @map("group_id")
+  groupName     String?  @map("group_name")
+  version       Int      @default(1)
+  title         String
+  rulesJson     Json     @map("rules_json")
+  payloadJson   Json     @map("payload_json")
+  studentsCount Int      @default(0) @map("students_count")
+  totalAmount   Int      @default(0) @map("total_amount")
+  createdBy     String   @map("created_by")
+  createdByName String   @map("created_by_name")
+  note          String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([academicYear, semester, groupId, version])
+  @@map("stipend_snapshots")
+}

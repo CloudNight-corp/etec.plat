@@ -7,6 +7,9 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 
+import type { ScoreBreakdown } from '@/lib/grade-scale';
+import type { GroupRupReadinessResult } from '@/lib/rup-readiness';
+
 export type SummaryPeriod = 'SEM1' | 'SEM2' | 'YEAR_1' | 'YEARS_3' | 'YEARS_4' | 'ALL';
 
 export interface SummaryStatementSubject {
@@ -52,11 +55,18 @@ export interface SummaryStatementStudent {
   isDistance?: boolean;
   scoresByStream: Record<
     string,
-    { score: number | null; letter: string | null; trad5: number | null }
+    {
+      score: number | null;
+      letter: string | null;
+      trad5: number | null;
+      breakdown?: ScoreBreakdown;
+    }
   >;
   evaluation: {
     tier: string;
     labelRu: string;
+    preliminaryTier?: string;
+    preliminaryLabelRu?: string;
     count5: number;
     count4: number;
     count3: number;
@@ -86,6 +96,7 @@ export interface SummaryStatementPayload {
     debtThreshold: number;
   };
   reconciliation?: SummaryReconciliation;
+  rupReadiness?: GroupRupReadinessResult | null;
 }
 
 function shortFio(fullName: string): string {
@@ -95,6 +106,7 @@ function shortFio(fullName: string): string {
 }
 
 function getOpaqueRowBg(tier: string): string {
+  if (tier === 'EARLY') return '#F8FAFC';
   if (tier === 'ENHANCED') return '#DCF7E6';
   if (tier === 'LOST') return '#FFF0B8';
   if (tier === 'PAID_DEBT') return '#FFDCDC';
@@ -129,20 +141,31 @@ export function SummaryStatementView({
 }) {
   const [search, setSearch] = React.useState('');
   const [showEmptySubjects, setShowEmptySubjects] = React.useState(false);
+  const [showPreliminaryStipend, setShowPreliminaryStipend] = React.useState(false);
+  const [activeCellDetail, setActiveCellDetail] = React.useState<{
+    studentName: string;
+    subjectName: string;
+    breakdown: ScoreBreakdown;
+  } | null>(null);
   const [activeStudent, setActiveStudent] = React.useState<SummaryStatementStudent | null>(null);
   const [confirmPreliminaryDownload, setConfirmPreliminaryDownload] = React.useState(false);
 
   const reconciliation = summary.reconciliation;
-  const isPreliminary = Boolean(reconciliation?.isPreliminary);
+  const rupReadiness = summary.rupReadiness || null;
+  const isEarlyGroup = rupReadiness?.status === 'EARLY';
+  const isPreliminary = Boolean(reconciliation?.isPreliminary || isEarlyGroup);
 
   React.useEffect(() => {
-    if (!activeStudent) return;
+    if (!activeStudent && !activeCellDetail) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setActiveStudent(null);
+      if (e.key === 'Escape') {
+        setActiveStudent(null);
+        setActiveCellDetail(null);
+      }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeStudent]);
+  }, [activeStudent, activeCellDetail]);
 
   // Determine empty vs populated subjects
   const subjectsMeta = React.useMemo(
@@ -168,6 +191,19 @@ export function SummaryStatementView({
     }
     return subjectsMeta.filter((s) => s.hasScore);
   }, [subjectsMeta, showEmptySubjects, emptySubjectsCount]);
+
+  // Б-44 «Файл как на экране»: Excel download reflects exact visible columns toggle
+  const effectiveDownloadUrl = React.useMemo(() => {
+    const sep = downloadUrl.includes('?') ? '&' : '?';
+    return `${downloadUrl}${sep}showEmpty=${showEmptySubjects ? '1' : '0'}`;
+  }, [downloadUrl, showEmptySubjects]);
+
+  const excelCountHint =
+    emptySubjectsCount > 0 && !showEmptySubjects
+      ? `В файле будет ${visibleSubjects.length} предметов. Пустых ${emptySubjectsCount}, они не войдут.`
+      : `В файле будет ${visibleSubjects.length} предметов${
+          emptySubjectsCount > 0 ? ` (включая ${emptySubjectsCount} пустых)` : ''
+        }.`;
 
   // Filter students by search & split into 2 blocks: Budget vs Paid
   const { budgetStudents, paidStudents } = React.useMemo(() => {
@@ -214,24 +250,27 @@ export function SummaryStatementView({
             {summary.group.course} курс, {summary.academicYear} учебный год • {summary.periodLabel}
           </p>
         </div>
-        {isPreliminary ? (
-          <button
-            type="button"
-            onClick={() => setConfirmPreliminaryDownload(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
-          >
-            <Download className="h-4 w-4" />
-            Скачать .xlsx (предвар.)
-          </button>
-        ) : (
-          <a
-            href={downloadUrl}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
-          >
-            <Download className="h-4 w-4" />
-            Скачать .xlsx
-          </a>
-        )}
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <span className="text-[11px] font-semibold text-slate-500">{excelCountHint}</span>
+          {isPreliminary ? (
+            <button
+              type="button"
+              onClick={() => setConfirmPreliminaryDownload(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
+            >
+              <Download className="h-4 w-4" />
+              Скачать .xlsx (предвар.)
+            </button>
+          ) : (
+            <a
+              href={effectiveDownloadUrl}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white shadow-xs transition shrink-0"
+            >
+              <Download className="h-4 w-4" />
+              Скачать .xlsx
+            </a>
+          )}
+        </div>
       </div>
 
       {/* Б-35 Reconciliation & Б-33 Preliminary Banners */}
@@ -266,14 +305,54 @@ export function SummaryStatementView({
           )}
 
           {isPreliminary && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-              <p className="leading-snug">
-                <strong>
-                  Сдано {reconciliation.submittedCount}, утверждено {reconciliation.approvedCount} из {reconciliation.totalSubjects} предметов. Сводная предварительная.
-                </strong>{' '}
-                Черновики преподавателей не включены в расчёт среднего балла, GPA и стипендии.
-              </p>
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  <p className="leading-snug">
+                    <strong>
+                      {rupReadiness?.earlyLabel ||
+                        `Сдано ${reconciliation.submittedCount}, утверждено ${reconciliation.approvedCount} из ${reconciliation.totalSubjects} предметов.`}
+                    </strong>{' '}
+                    Пока закрыты не все предметы по РУП, официальный статус стипендии скрыт (в список на стипендию группа не попадает).
+                  </p>
+                </div>
+                {isEarlyGroup && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPreliminaryStipend((v) => !v)}
+                    className={`rounded-lg border px-3 py-1.5 text-[11px] font-bold transition shrink-0 ${
+                      showPreliminaryStipend
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100'
+                    }`}
+                  >
+                    {showPreliminaryStipend
+                      ? 'Скрыть предварительный расчёт'
+                      : 'Показать предварительно'}
+                  </button>
+                )}
+              </div>
+              {rupReadiness && rupReadiness.missingStatements.length > 0 && (
+                <div className="pl-6 text-[11px] text-amber-900 space-y-0.5">
+                  <p className="font-bold">Чего не хватает по РУП ({rupReadiness.missingStatements.length}):</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {rupReadiness.missingStatements.slice(0, 8).map((m, idx) => (
+                      <li key={`${m.reqKey}-${m.missingType}-${idx}`}>
+                        {m.label}
+                        {m.state === 'DRAFT_ONLY' ? ' (есть черновик, не сдан)' : ''}
+                        {m.teacherName ? ` — ${m.teacherName}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {rupReadiness &&
+                rupReadiness.duplicateSubgroupConflicts.some((d) => !d.resolved) && (
+                  <div className="pl-6 text-[11px] text-red-800 font-semibold">
+                    Найдены две зачётные ведомости на одну подгруппу (физкультура) — выберите главную на странице «Стипендия».
+                  </div>
+                )}
             </div>
           )}
         </div>
@@ -569,19 +648,53 @@ export function SummaryStatementView({
                           className="border-b border-r border-slate-200 px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap"
                           style={{ backgroundColor: bg }}
                         >
-                          {st.evaluation.labelRu}
+                          {st.evaluation.tier === 'EARLY' ? (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-block rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-700">
+                                {st.evaluation.labelRu}
+                              </span>
+                              {showPreliminaryStipend && st.evaluation.preliminaryLabelRu && (
+                                <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900">
+                                  Предв.: {st.evaluation.preliminaryLabelRu}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            st.evaluation.labelRu
+                          )}
                         </td>
                         {visibleSubjects.map((sub) => {
                           const sc = st.scoresByStream[sub.streamId];
                           const isLow = sc && sc.trad5 !== null && sc.trad5 <= 3;
+                          const isBrokenExam =
+                            sc?.breakdown?.source === 'EXAM_EMPTY' ||
+                            sc?.breakdown?.source === 'EXAM_NO_CREDIT';
                           return (
                             <td
                               key={sub.streamId}
-                              title={`${st.fullName} — ${cleanSubjectDisplayName(sub.subjectName)}`}
-                              className="border-b border-r border-slate-200/80 px-2 py-2 text-center tabular-nums"
+                              title={
+                                sc?.breakdown?.formulaText ||
+                                `${st.fullName} — ${cleanSubjectDisplayName(sub.subjectName)}`
+                              }
+                              onClick={() => {
+                                if (sc?.breakdown) {
+                                  setActiveCellDetail({
+                                    studentName: st.fullName,
+                                    subjectName: cleanSubjectDisplayName(sub.subjectName),
+                                    breakdown: sc.breakdown,
+                                  });
+                                }
+                              }}
+                              className={`border-b border-r border-slate-200/80 px-2 py-2 text-center tabular-nums ${
+                                sc?.breakdown ? 'cursor-pointer hover:ring-1 hover:ring-[#C9511B]/50' : ''
+                              }`}
                               style={{ backgroundColor: bg }}
                             >
-                              {sc && sc.score !== null ? (
+                              {isBrokenExam ? (
+                                <span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800 whitespace-nowrap">
+                                  {sc?.breakdown?.source === 'EXAM_NO_CREDIT' ? 'Нет зачётной' : 'Пустой экзамен'}
+                                </span>
+                              ) : sc && sc.score !== null ? (
                                 isLow ? (
                                   <span
                                     className="inline-block rounded-md px-2 py-0.5 font-extrabold"
@@ -699,19 +812,53 @@ export function SummaryStatementView({
                           className="border-b border-r border-slate-200 px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap"
                           style={{ backgroundColor: bg }}
                         >
-                          {st.evaluation.labelRu}
+                          {st.evaluation.tier === 'EARLY' ? (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-block rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-bold text-slate-700">
+                                {st.evaluation.labelRu}
+                              </span>
+                              {showPreliminaryStipend && st.evaluation.preliminaryLabelRu && (
+                                <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900">
+                                  Предв.: {st.evaluation.preliminaryLabelRu}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            st.evaluation.labelRu
+                          )}
                         </td>
                         {visibleSubjects.map((sub) => {
                           const sc = st.scoresByStream[sub.streamId];
                           const isLow = sc && sc.trad5 !== null && sc.trad5 <= 3;
+                          const isBrokenExam =
+                            sc?.breakdown?.source === 'EXAM_EMPTY' ||
+                            sc?.breakdown?.source === 'EXAM_NO_CREDIT';
                           return (
                             <td
                               key={sub.streamId}
-                              title={`${st.fullName} — ${cleanSubjectDisplayName(sub.subjectName)}`}
-                              className="border-b border-r border-slate-200/80 px-2 py-2 text-center tabular-nums"
+                              title={
+                                sc?.breakdown?.formulaText ||
+                                `${st.fullName} — ${cleanSubjectDisplayName(sub.subjectName)}`
+                              }
+                              onClick={() => {
+                                if (sc?.breakdown) {
+                                  setActiveCellDetail({
+                                    studentName: st.fullName,
+                                    subjectName: cleanSubjectDisplayName(sub.subjectName),
+                                    breakdown: sc.breakdown,
+                                  });
+                                }
+                              }}
+                              className={`border-b border-r border-slate-200/80 px-2 py-2 text-center tabular-nums ${
+                                sc?.breakdown ? 'cursor-pointer hover:ring-1 hover:ring-[#C9511B]/50' : ''
+                              }`}
                               style={{ backgroundColor: bg }}
                             >
-                              {sc && sc.score !== null ? (
+                              {isBrokenExam ? (
+                                <span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800 whitespace-nowrap">
+                                  {sc?.breakdown?.source === 'EXAM_NO_CREDIT' ? 'Нет зачётной' : 'Пустой экзамен'}
+                                </span>
+                              ) : sc && sc.score !== null ? (
                                 isLow ? (
                                   <span
                                     className="inline-block rounded-md px-2 py-0.5 font-extrabold"
@@ -952,6 +1099,78 @@ export function SummaryStatementView({
           </div>,
           document.body
         )}
+      {/* Score Formula Breakdown Modal (1.3 / Б-39) */}
+      {activeCellDetail &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4"
+            onClick={() => setActiveCellDetail(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Расшифровка итоговой оценки
+                  </p>
+                  <h3 className="text-base font-extrabold text-[#1B2A41] mt-0.5">
+                    {activeCellDetail.studentName}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">{activeCellDetail.subjectName}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveCellDetail(null)}
+                  aria-label="Закрыть расшифровку"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                <p className="text-sm font-bold text-[#1B2A41]">
+                  {activeCellDetail.breakdown.formulaText}
+                </p>
+                {activeCellDetail.breakdown.statementRefs.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[11px] text-slate-500">Ведомости:</span>
+                    {activeCellDetail.breakdown.statementRefs.map((ref) => (
+                      <span
+                        key={ref}
+                        className="inline-flex rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#1B2A41]"
+                      >
+                        {ref}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {activeCellDetail.breakdown.hasMismatch6040 && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                    <strong>Внимание:</strong> сохранённый итог ({activeCellDetail.breakdown.finalScore})
+                    расходится с формулой 60/40 (ожидается{' '}
+                    <strong>{activeCellDetail.breakdown.expectedFinal6040}</strong>).
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setActiveCellDetail(null)}
+                  className="h-9 rounded-xl bg-[#1B2A41] px-4 text-xs font-bold text-white hover:bg-[#243754]"
+                >
+                  Понятно
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Preliminary Excel Download Confirmation Modal */}
       {confirmPreliminaryDownload &&
         typeof document !== 'undefined' &&
@@ -988,7 +1207,7 @@ export function SummaryStatementView({
                   Отмена
                 </button>
                 <a
-                  href={downloadUrl}
+                  href={effectiveDownloadUrl}
                   onClick={() => setConfirmPreliminaryDownload(false)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#C9511B] hover:bg-[#B24414] px-4 text-xs font-bold text-white"
                 >

@@ -13,6 +13,10 @@ export interface SessionPayload {
   role: UserRole;
   iin: string;
   login: string;
+  /** Must change temporary password before accessing any page or API (Stage 3.2 #2) */
+  mcp?: boolean;
+  /** Session version for instant revocation of other devices on password change (Stage 3.2 #5) */
+  sv?: number;
 }
 
 function getJwtSecret(): Uint8Array {
@@ -51,6 +55,8 @@ export async function verifySessionToken(
       role: payload.role as UserRole,
       iin: String(payload.iin || ''),
       login: String(payload.login || ''),
+      mcp: Boolean(payload.mcp),
+      sv: typeof payload.sv === 'number' ? payload.sv : 0,
     };
   } catch {
     return null;
@@ -80,6 +86,15 @@ export async function getSession(): Promise<SessionPayload | null> {
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   return verifySessionToken(token);
+}
+
+export function getSessionVersion(widgetConfigJson: unknown): number {
+  if (!widgetConfigJson) return 0;
+  if (typeof widgetConfigJson === 'object' && !Array.isArray(widgetConfigJson)) {
+    const v = (widgetConfigJson as Record<string, unknown>).sessionVersion;
+    return typeof v === 'number' ? v : 0;
+  }
+  return 0;
 }
 
 export function getMustChangePassword(widgetConfigJson: unknown): boolean {
@@ -155,6 +170,12 @@ export async function getCurrentUser() {
   });
 
   if (!user || !user.isActive) return null;
+
+  // Stage 3.2 #5: Invalidate older sessions when password changed or user clicked "Выйти везде"
+  const currentSv = getSessionVersion(user.widgetConfigJson);
+  if (currentSv > 0 && (session.sv ?? 0) < currentSv) {
+    return null;
+  }
 
   // Teacher and Curator are unified into a single combined role (TEACHER).
   const normalizeRole = (r: UserRole): UserRole => (r === 'CURATOR' ? 'TEACHER' : r);

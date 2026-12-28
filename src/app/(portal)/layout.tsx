@@ -18,6 +18,9 @@ export default async function PortalLayout({
   if (!user) {
     redirect('/login');
   }
+  if (user.mustChangePassword) {
+    redirect('/change-password');
+  }
 
   const [locale, hdrs, cookieStore] = await Promise.all([
     getRequestLocale(user.preferredLocale),

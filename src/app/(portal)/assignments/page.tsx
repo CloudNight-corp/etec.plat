@@ -322,12 +322,14 @@ export default function AssignmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-          <FileText className="h-6 w-6 text-etec-600" />
-          Задания (LMS) и встроенный чат
+        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+          <FileText className="h-6 w-6 shrink-0 text-etec-600" />
+          <span>{isTeacher ? 'Задания (LMS) и встроенный чат' : 'Задания'}</span>
         </h1>
-        <p className="text-sm text-slate-600">
-          Выдача, фильтрация (по умолчанию за 1 месяц), сдача ответов с файлами, перенос в журнал в 1 клик и чат
+        <p className="text-sm text-slate-600 mt-0.5">
+          {isTeacher
+            ? 'Выдача, фильтрация (по умолчанию за 1 месяц), сдача ответов с файлами, перенос в журнал в 1 клик и чат'
+            : 'Ваши задания по дисциплинам, сроки сдачи и чат с преподавателем'}
         </p>
       </div>
 
@@ -343,21 +345,21 @@ export default function AssignmentsPage() {
       )}
 
       {/* Search & Filters */}
-      <Card className="border-etec-200">
-        <CardContent className="p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+      <Card className="border-etec-200 min-w-0">
+        <CardContent className="p-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
+          <div className="relative min-w-0">
+            <Search className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Поиск по теме задания..."
-              className="pl-9"
+              className="pl-9 min-h-[44px] w-full max-w-full text-base sm:text-sm"
             />
           </div>
           <select
             value={period}
             onChange={(e) => setPeriod(e.target.value)}
-            className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold"
+            className="min-h-[44px] w-full max-w-full min-w-0 rounded-lg border border-input bg-white px-3 text-base sm:text-sm font-semibold"
           >
             <option value="1m">За последний 1 месяц</option>
             <option value="3m">За 3 месяца</option>
@@ -366,7 +368,7 @@ export default function AssignmentsPage() {
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold"
+            className="min-h-[44px] w-full max-w-full min-w-0 rounded-lg border border-input bg-white px-3 text-base sm:text-sm font-semibold"
           >
             <option value="ALL">Все статусы</option>
             <option value="IN_PROGRESS">Выполняется</option>
@@ -377,7 +379,7 @@ export default function AssignmentsPage() {
           <select
             value={streamFilter}
             onChange={(e) => setStreamFilter(e.target.value)}
-            className="h-10 rounded-lg border border-input bg-white px-3 text-sm font-semibold"
+            className="min-h-[44px] w-full max-w-full min-w-0 rounded-lg border border-input bg-white px-3 text-base sm:text-sm font-semibold"
           >
             <option value="">Все дисциплины</option>
             {streams.map((s) => (

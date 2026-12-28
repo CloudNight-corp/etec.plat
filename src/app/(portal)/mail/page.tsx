@@ -1,6 +1,6 @@
 'use client';
 
-import { Mail, Megaphone, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Mail, Megaphone, Send, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -141,7 +141,7 @@ export default function MailPage() {
                 {m.sender ? `От: ${m.sender.fullName}` : ''}
                 {m.recipient ? `Кому: ${m.recipient.fullName}` : ''}
                 {m.recipientGroup ? ` • Группа: ${m.recipientGroup.name}` : ''}
-                {m.recipientRole ? ` • Роль: ${m.recipientRole}` : ''}
+                {canCompose && m.recipientRole ? ` • Роль: ${m.recipientRole}` : ''}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -296,19 +296,19 @@ export default function MailPage() {
         </Card>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 min-w-0">
+        <div className={`min-w-0 lg:col-span-2 ${selected ? 'hidden lg:block' : 'block'}`}>
           <Tabs defaultValue="announcements">
-            <TabsList className="flex-wrap h-auto">
-              <TabsTrigger value="announcements">
-                <Megaphone className="h-3.5 w-3.5 mr-1" />
+            <TabsList className="flex-wrap h-auto max-w-full">
+              <TabsTrigger value="announcements" className="min-h-[40px]">
+                <Megaphone className="h-3.5 w-3.5 mr-1 shrink-0" />
                 Объявления ({announcements.length})
               </TabsTrigger>
-              <TabsTrigger value="inbox">Входящие ({inbox.length})</TabsTrigger>
+              <TabsTrigger value="inbox" className="min-h-[40px]">Входящие ({inbox.length})</TabsTrigger>
               {canCompose && (
                 <>
-                  <TabsTrigger value="sent">Исходящие ({sent.length})</TabsTrigger>
-                  <TabsTrigger value="drafts">Черновики ({drafts.length})</TabsTrigger>
+                  <TabsTrigger value="sent" className="min-h-[40px]">Исходящие ({sent.length})</TabsTrigger>
+                  <TabsTrigger value="drafts" className="min-h-[40px]">Черновики ({drafts.length})</TabsTrigger>
                 </>
               )}
             </TabsList>
@@ -332,19 +332,31 @@ export default function MailPage() {
           </Tabs>
         </div>
 
-        <Card className="border-slate-200 h-fit">
-          <CardHeader className="pb-3 border-b">
+        <Card className={`border-slate-200 h-fit min-w-0 ${selected ? 'block' : 'hidden lg:block'}`}>
+          <CardHeader className="pb-3 border-b flex flex-row items-center gap-2">
+            {selected && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="lg:hidden min-h-[44px] px-3"
+                onClick={() => setSelected(null)}
+              >
+                <ArrowLeft className="h-4 w-4 mr-1" />
+                Назад
+              </Button>
+            )}
             <CardTitle className="text-base">Просмотр сообщения</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             {selected ? (
               <div className="space-y-3">
-                <p className="font-extrabold text-slate-900">{selected.subject}</p>
+                <p className="font-extrabold text-slate-900 break-words">{selected.subject}</p>
                 <div className="text-xs text-slate-500 space-y-0.5">
                   {selected.sender && <p>Отправитель: {selected.sender.fullName}</p>}
                   <p>Дата: {new Date(selected.createdAt).toLocaleString('ru-RU')}</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3.5 text-sm text-slate-800 whitespace-pre-wrap">
+                <div className="rounded-xl bg-slate-50 p-3.5 text-sm text-slate-800 whitespace-pre-wrap break-words">
                   {selected.body}
                 </div>
               </div>
