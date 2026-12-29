@@ -33,7 +33,7 @@ import {
   type PostFreezeChangeAlert,
 } from '@/lib/stipend-export';
 
-const VIEW_ROLES = ['ADMIN', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR'] as const;
+const VIEW_ROLES = ['ADMIN', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'ACCOUNTANT'] as const;
 const EDIT_ROLES = ['ADMIN', 'REGISTRAR', 'DEPT_HEAD'] as const;
 
 async function upsertSetting(key: string, value: string, description: string) {

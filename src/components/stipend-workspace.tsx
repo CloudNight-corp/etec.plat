@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { StipendMonthlyPanel } from '@/components/stipend-monthly-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { GroupRupReadinessResult, RupReadinessRulesConfig } from '@/lib/rup-readiness';
 import type {
@@ -369,6 +370,9 @@ export function StipendWorkspace() {
           </Button>
         </div>
       </div>
+
+      {/* Block Б-55 + Б-54: Помесячный выбор периода и выгрузка Excel на одном листе */}
+      <StipendMonthlyPanel />
 
       {/* Red Post-Freeze Alerts (2.5 #5 / Б-10) */}
       {data.postFreezeAlerts.length > 0 && (

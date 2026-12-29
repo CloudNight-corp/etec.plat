@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { StipendWorkspace } from '@/components/stipend-workspace';
 import { getCurrentUser } from '@/lib/auth';
 
-const ALLOWED_ROLES = ['ADMIN', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR'];
+const ALLOWED_ROLES = ['ADMIN', 'REGISTRAR', 'DEPT_HEAD', 'DIRECTOR', 'ACCOUNTANT'];
 
 export default async function StipendPage() {
   const user = await getCurrentUser();

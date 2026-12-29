@@ -12,6 +12,7 @@ enum UserRole {
   DIRECTOR
   REGISTRAR
   DEPT_HEAD
+  ACCOUNTANT
   DISPATCHER
   TEACHER
   CURATOR
@@ -340,13 +341,15 @@ model Specialty {
 }
 
 model Group {
-  id            String @id @default(cuid())
-  specialtyId   String @map("specialty_id")
-  name          String @unique
-  course        Int    @default(1)
-  curatorId     String? @map("curator_id")
-  admissionYear Int    @map("admission_year")
-  language      Locale @default(ru)
+  id                String  @id @default(cuid())
+  specialtyId       String  @map("specialty_id")
+  name              String  @unique
+  course            Int     @default(1)
+  curatorId         String? @map("curator_id")
+  admissionYear     Int     @map("admission_year")
+  language          Locale  @default(ru)
+  qualificationCode String? @map("qualification_code")
+  qualificationName String? @map("qualification_name")
 
   specialty     Specialty      @relation(fields: [specialtyId], references: [id])
   curator       User?          @relation("GroupCurator", fields: [curatorId], references: [id])
