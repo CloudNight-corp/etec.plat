@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { buildContentDisposition, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
+import type { ExcludedStipendStudentItem } from '@/lib/list-reconciler';
+import { isStatementInTargetSemester } from '@/lib/semester-resolution';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { compareKzRu } from '@/lib/kz-sort';
 import { notifyStaffUser } from '@/lib/notifications';
@@ -85,8 +87,6 @@ async function buildStipendWorkspaceData(params: {
           streams: {
             where: {
               isArchived: false,
-              isPractice: false,
-              semester,
               academicYear,
             },
             include: {
@@ -139,6 +139,8 @@ async function buildStipendWorkspaceData(params: {
     }
   > = [];
 
+  const targetSem: 1 | 2 = semester === 2 ? 2 : 1;
+  const excludedStudents: ExcludedStipendStudentItem[] = [];
   const groupsOut = [];
   const contingentAuditInputs: Array<{
     id: string;
@@ -158,11 +160,25 @@ async function buildStipendWorkspaceData(params: {
       sortedGrantStudents.map((s) => [s.id, s.user.fullName])
     );
 
+    // Б-64: Keep streams matching targetSem OR having published statements submitted in targetSem (incl. practice!)
+    const effectiveStreams = grp.streams
+      .map((s) => {
+        const matchingStmts = s.statements.filter((sm) =>
+          isStatementInTargetSemester(sm, s.semester, targetSem)
+        );
+        const hasPub = matchingStmts.some((sm) => isStatusPublished(sm.status));
+        if (s.semester === targetSem || hasPub) {
+          return { ...s, statements: matchingStmts };
+        }
+        return null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
     const readiness = evaluateGroupRupReadiness({
       groupName: grp.name,
       groupLanguage: grp.language,
       semester,
-      streams: grp.streams as unknown as StreamForReadiness[],
+      streams: effectiveStreams as unknown as StreamForReadiness[],
       rules: readinessRules,
       studentNamesById,
     });
@@ -170,7 +186,8 @@ async function buildStipendWorkspaceData(params: {
     const ignoredSet = new Set(readiness.ignoredStatementIds);
     const emptyExamSet = new Set(readiness.emptyExamStatements.map((e) => e.statementId));
     const examNoCreditSet = new Set(readiness.examWithoutCredit.map((e) => e.statementId));
-    const streamById = new Map(grp.streams.map((s) => [s.id, s]));
+    const streamById = new Map(effectiveStreams.map((s) => [s.id, s]));
+    const matchedStreamIdsSet = new Set(readiness.subjects.flatMap((rs) => rs.matchedStreamIds));
 
     let enhCount = 0;
     let stdCount = 0;
@@ -256,9 +273,35 @@ async function buildStipendWorkspaceData(params: {
             statementNumbers: Array.from(new Set(refs)),
           });
         }
+
+        // Б-64: Include published practice streams (and any unmatched published streams) just like summary!
+        for (const stream of effectiveStreams) {
+          if (matchedStreamIdsSet.has(stream.id)) continue;
+          const pubStmts = stream.statements.filter(
+            (sm) => isStatusPublished(sm.status) && !ignoredSet.has(sm.id)
+          );
+          if (pubStmts.length === 0) continue;
+          const creditStmt = pubStmts.find((sm) => sm.type === 'CREDIT');
+          const examStmt = pubStmts.find(
+            (sm) =>
+              sm.type === 'EXAM' &&
+              !emptyExamSet.has(sm.id) &&
+              !examNoCreditSet.has(sm.id)
+          );
+          const eRow = examStmt?.rows.find((r) => r.studentId === st.id && r.finalScore !== null);
+          const cRow = creditStmt?.rows.find((r) => r.studentId === st.id && r.finalScore !== null);
+          const score = eRow?.finalScore ?? cRow?.finalScore ?? null;
+          if (score === null && !stream.isPractice) continue;
+          const refs = [creditStmt?.number, examStmt?.number].filter((x): x is string => Boolean(x));
+          subjectScores.push({
+            subjectName: stream.customTitleRu || stream.subject.nameRu,
+            score,
+            statementNumbers: refs,
+          });
+        }
       } else {
         // Fallback when group is outside the RUP Excel catalog
-        for (const stream of grp.streams) {
+        for (const stream of effectiveStreams) {
           const pubStmts = stream.statements.filter(
             (sm) => isStatusPublished(sm.status) && !ignoredSet.has(sm.id)
           );

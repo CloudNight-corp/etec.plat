@@ -3,7 +3,16 @@ import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
 import { getCurrentUser } from '@/lib/auth';
+import { applyApprovedMonthStudentEdit, type ApprovedMonthRecordEditable } from '@/lib/approved-month-editor';
 import { buildContentDisposition, buildPortalFileName, formatMonthKeysPeriod } from '@/lib/file-name';
+import {
+  reconcileStipendWithSummary,
+  sanitizeMonthlyStudentId,
+  type ExcludedStipendStudentItem,
+  type StipendCompareEntry,
+} from '@/lib/list-reconciler';
+import { formatAuditActorLabel } from '@/lib/person-identity';
+import { isStatementInTargetSemester } from '@/lib/semester-resolution';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { validateStudentIinBatch } from '@/lib/iin-validator';
 import { compareKzRu } from '@/lib/kz-sort';
@@ -118,7 +127,7 @@ async function buildLiveDraftFromSemester1(params: {
         students: {
           some: {
             fundingType: 'STATE_GRANT',
-            status: 'ACTIVE',
+            status: { in: ['ACTIVE', 'ACADEMIC_LEAVE'] },
           },
         },
       },
@@ -127,14 +136,14 @@ async function buildLiveDraftFromSemester1(params: {
         students: {
           where: {
             fundingType: 'STATE_GRANT',
-            status: 'ACTIVE',
+            status: { in: ['ACTIVE', 'ACADEMIC_LEAVE'] },
           },
           include: {
             user: { select: { id: true, fullName: true, iin: true, widgetConfigJson: true } },
           },
         },
         streams: {
-          where: { isArchived: false, isPractice: false, semester: 1, academicYear },
+          where: { isArchived: false, academicYear },
           include: {
             subject: { select: { id: true, code: true, nameRu: true, nameKk: true, controlForm: true } },
             teacher: { select: { id: true, fullName: true } },
@@ -155,6 +164,8 @@ async function buildLiveDraftFromSemester1(params: {
   const rates = getTariffForDate(tariffVersions, monthKey);
 
   const recipients: MonthlyStipendRecipient[] = [];
+  const excludedStudents: ExcludedStipendStudentItem[] = [];
+  const summaryCompareEntries: StipendCompareEntry[] = [];
   const unresolvedGroups: Array<{ groupName: string; reason: string }> = [];
   const groupsMeta: Record<string, GroupQualificationMeta & { course: number }> = {};
 
@@ -179,11 +190,25 @@ async function buildLiveDraftFromSemester1(params: {
     const sortedStudents = [...grp.students].sort((a, b) => compareKzRu(a.user.fullName, b.user.fullName));
     const studentNamesById = Object.fromEntries(sortedStudents.map((s) => [s.id, s.user.fullName]));
 
+    // Б-64: Include streams matching semester 1 OR having published statements submitted in semester 1 (incl. practice!)
+    const effectiveStreams = grp.streams
+      .map((s) => {
+        const matchingStmts = s.statements.filter((sm) =>
+          isStatementInTargetSemester(sm, s.semester, 1)
+        );
+        const hasPub = matchingStmts.some((sm) => isStatusPublished(sm.status));
+        if (s.semester === 1 || hasPub) {
+          return { ...s, statements: matchingStmts };
+        }
+        return null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
     const readiness = evaluateGroupRupReadiness({
       groupName: grp.name,
       groupLanguage: grp.language,
       semester: 1,
-      streams: grp.streams as unknown as StreamForReadiness[],
+      streams: effectiveStreams as unknown as StreamForReadiness[],
       rules: readinessRules,
       studentNamesById,
     });
@@ -201,12 +226,27 @@ async function buildLiveDraftFromSemester1(params: {
     const ignoredSet = new Set(readiness.ignoredStatementIds);
     const emptyExamSet = new Set(readiness.emptyExamStatements.map((e) => e.statementId));
     const examNoCreditSet = new Set(readiness.examWithoutCredit.map((e) => e.statementId));
-    const streamById = new Map(grp.streams.map((s) => [s.id, s]));
+    const streamById = new Map(effectiveStreams.map((s) => [s.id, s]));
+    const matchedStreamIdsSet = new Set(readiness.subjects.flatMap((rs) => rs.matchedStreamIds));
 
     for (const st of sortedStudents) {
+      // Б-62: Academic leave is NEVER in stipend list — explicitly shown in «Не вошли в список»
+      if (st.status === 'ACADEMIC_LEAVE') {
+        excludedStudents.push({
+          studentId: st.id,
+          fullName: st.user.fullName,
+          groupName: grp.name,
+          status: st.status,
+          summaryKind: 'Академический отпуск',
+          reason: 'Академический отпуск',
+        });
+        continue;
+      }
+
       const meta = extractContingentMeta(st.user.widgetConfigJson);
       const specialCategories = meta?.specialCategories || [];
       const subjectScores: StudentSubjectScoreInput[] = [];
+      const missingExamNumbers: string[] = [];
 
       if (readiness.hasRupCatalog) {
         for (const rSubj of readiness.subjects) {
@@ -226,9 +266,16 @@ async function buildLiveDraftFromSemester1(params: {
             if (cRow?.finalScore !== null && cRow?.finalScore !== undefined) {
               if (creditScoreVal === null || cRow.finalScore > creditScoreVal) creditScoreVal = cRow.finalScore;
             }
-            const eRow = examStmt?.rows.find((r) => r.studentId === st.id && r.finalScore !== null);
-            if (eRow?.finalScore !== null && eRow?.finalScore !== undefined) {
-              if (examScoreVal === null || eRow.finalScore > examScoreVal) examScoreVal = eRow.finalScore;
+            const rawERow = examStmt?.rows.find((r) => r.studentId === st.id);
+            if (
+              rawERow &&
+              rawERow.examTotalScore === null &&
+              rawERow.writtenScore === null &&
+              rawERow.oralScore === null
+            ) {
+              missingExamNumbers.push(examStmt!.number);
+            } else if (rawERow?.finalScore !== null && rawERow?.finalScore !== undefined) {
+              if (examScoreVal === null || rawERow.finalScore > examScoreVal) examScoreVal = rawERow.finalScore;
             }
           }
           subjectScores.push({
@@ -237,6 +284,48 @@ async function buildLiveDraftFromSemester1(params: {
             statementNumbers: refs,
           });
         }
+
+        // Б-64: Include published practice streams (and unmatched published streams) just like summary!
+        for (const stream of effectiveStreams) {
+          if (matchedStreamIdsSet.has(stream.id)) continue;
+          const pubStmts = stream.statements.filter((sm) => isStatusPublished(sm.status) && !ignoredSet.has(sm.id));
+          if (pubStmts.length === 0) continue;
+          const creditStmt = pubStmts.find((sm) => sm.type === 'CREDIT');
+          const examStmt = pubStmts.find(
+            (sm) => sm.type === 'EXAM' && !emptyExamSet.has(sm.id) && !examNoCreditSet.has(sm.id)
+          );
+          const eRow = examStmt?.rows.find((r) => r.studentId === st.id && r.finalScore !== null);
+          const cRow = creditStmt?.rows.find((r) => r.studentId === st.id && r.finalScore !== null);
+          const score = eRow?.finalScore ?? cRow?.finalScore ?? null;
+          if (score === null && !stream.isPractice) continue;
+          subjectScores.push({
+            subjectName: stream.customTitleRu || stream.subject.nameRu,
+            score,
+            statementNumbers: [creditStmt?.number, examStmt?.number].filter((x): x is string => Boolean(x)),
+          });
+        }
+      }
+
+      // Check missing exam score for individual student (e.g. Жұмабай Жасұлан in ВЭ-2026-132)
+      if (missingExamNumbers.length > 0) {
+        const nums = Array.from(new Set(missingExamNumbers)).join(', ');
+        excludedStudents.push({
+          studentId: st.id,
+          fullName: st.user.fullName,
+          groupName: grp.name,
+          status: st.status,
+          summaryKind: 'Рано',
+          reason: `Рано: нет баллов экзамена (${nums})`,
+        });
+        summaryCompareEntries.push({
+          studentId: st.id,
+          iin: st.user.iin,
+          fullName: st.user.fullName,
+          groupName: grp.name,
+          stipendKind: 'EARLY',
+          stipendLabel: 'Рано',
+        });
+        continue;
       }
 
       const calc = calculateStudentStipend({
@@ -258,9 +347,36 @@ async function buildLiveDraftFromSemester1(params: {
         rules: stipendRules,
       });
 
-      const effectiveDecision = readiness.status === 'READY' ? calc.decision : calc.preliminaryDecision;
+      // Keep ambiguous-markup students in the list using preliminaryDecision (never silently drop!)
+      const effectiveDecision =
+        calc.decision === 'REVIEW' || readiness.status !== 'READY'
+          ? calc.preliminaryDecision
+          : calc.decision;
+
+      summaryCompareEntries.push({
+        studentId: st.id,
+        iin: st.user.iin,
+        fullName: st.user.fullName,
+        groupName: grp.name,
+        stipendKind: effectiveDecision,
+        stipendLabel:
+          effectiveDecision === 'ENHANCED'
+            ? 'Повышенная'
+            : effectiveDecision === 'STANDARD'
+              ? 'Обычная'
+              : 'Не назначена',
+      });
+
       if (effectiveDecision !== 'ENHANCED' && effectiveDecision !== 'STANDARD') {
-        continue; // "Не назначена", "Проверить", etc. excluded from payment list
+        excludedStudents.push({
+          studentId: st.id,
+          fullName: st.user.fullName,
+          groupName: grp.name,
+          status: st.status,
+          summaryKind: 'Не назначена',
+          reason: calc.reviewReasons[0] || 'Не назначена по оценкам сводной',
+        });
+        continue;
       }
 
       let kind: StipendKindRu = 'Обычная';
@@ -282,7 +398,7 @@ async function buildLiveDraftFromSemester1(params: {
     }
   }
 
-  return { recipients, unresolvedGroups, groupsMeta, rates };
+  return { recipients, excludedStudents, summaryCompareEntries, unresolvedGroups, groupsMeta, rates };
 }
 
 function applyFilters(
@@ -676,10 +792,46 @@ export async function GET(request: Request) {
   );
   const iinReport = validateStudentIinBatch(uniqueByIinCheck);
 
+  // Security: map IIN -> internal Student.id so studentId NEVER exposes IIN in API responses
+  const allDbStudents = await prisma.student.findMany({
+    select: { id: true, user: { select: { iin: true } } },
+  });
+  const dbStudentIdByIin = new Map<string, string>();
+  for (const s of allDbStudents) {
+    const clean = String(s.user.iin || '').replace(/\D/g, '');
+    if (clean.length === 12) dbStudentIdByIin.set(clean, s.id);
+  }
+  const canViewIin = ['ADMIN', 'ACCOUNTANT', 'REGISTRAR', 'DIRECTOR'].includes(user.role);
+
+  // Build reconciliation & excluded list against 1st semester summary
+  const sem1Live = await getLiveSem1();
+  const primaryPreviewBlock = selectedBlocks[0];
+  const reconciliation = primaryPreviewBlock
+    ? reconcileStipendWithSummary(
+        sem1Live.summaryCompareEntries,
+        primaryPreviewBlock.recipients.map((r) => ({
+          studentId: sanitizeMonthlyStudentId(r.studentId, r.iin, dbStudentIdByIin),
+          iin: r.iin,
+          fullName: r.fullName,
+          groupName: r.groupName,
+          stipendKind:
+            r.kind === 'Сирота'
+              ? 'ORPHAN'
+              : r.kind === 'Инвалид'
+                ? 'DISABLED'
+                : r.kind === 'Повышенная'
+                  ? 'ENHANCED'
+                  : 'STANDARD',
+          stipendLabel: r.kind,
+        }))
+      )
+    : null;
+
   return NextResponse.json({
     academicYear,
     viewerRole: user.role,
     canEdit: EDIT_ROLES.includes(user.role as (typeof EDIT_ROLES)[number]),
+    canEditApprovedMonth: user.role === 'ADMIN',
     tiles,
     selectedKeys,
     selectedTotalKzt,
@@ -687,6 +839,13 @@ export async function GET(request: Request) {
     periodRules,
     signatoryConfigs,
     iinReport,
+    summaryCounters: {
+      totalGrantInSummary: sem1Live.summaryCompareEntries.length,
+      inStipendList: sem1Live.recipients.length,
+      excludedCount: sem1Live.excludedStudents.length,
+    },
+    excludedStudents: sem1Live.excludedStudents,
+    reconciliation,
     groupsList: Object.values(groupsMeta).sort((a, b) => a.course - b.course || compareKzRu(a.groupName, b.groupName)),
     previewBlocks: selectedBlocks.map((b) => ({
       monthKey: b.monthKey,
@@ -703,7 +862,11 @@ export async function GET(request: Request) {
         disability: b.recipients.filter((r) => r.kind === 'Инвалид').length,
       },
       unresolvedGroups: b.unresolvedGroups || [],
-      recipients: b.recipients,
+      recipients: b.recipients.map((r) => ({
+        ...r,
+        studentId: sanitizeMonthlyStudentId(r.studentId, r.iin, dbStudentIdByIin),
+        iin: canViewIin ? r.iin : '',
+      })),
     })),
     exportHistory: exportLogs.map((l) => ({
       id: l.id,
@@ -841,6 +1004,83 @@ export async function POST(request: Request) {
       studentsCount: draft.recipients.length,
       totalAmount: draft.recipients.reduce((a, r) => a + r.amount, 0),
     });
+  }
+
+  // Б-65: «Исправить утверждённый месяц» — только для ADMIN, с обязательной причиной и историей
+  if (body.action === 'edit_approved_month_student') {
+    if (user.role !== 'ADMIN') {
+      return NextResponse.json(
+        { error: 'Исправлять утверждённый месяц может только администратор.' },
+        { status: 403 }
+      );
+    }
+    const monthKey = String(body.monthKey || '').trim();
+    const editAction = String(body.editAction || '') as 'ADD' | 'REMOVE' | 'CHANGE_KIND';
+    const reason = String(body.reason || '').trim();
+    const studentId = String(body.studentId || '').trim();
+
+    if (!monthKey || !['ADD', 'REMOVE', 'CHANGE_KIND'].includes(editAction)) {
+      return NextResponse.json({ error: 'Некорректные параметры правки месяца.' }, { status: 400 });
+    }
+
+    const regSetting = await prisma.systemSetting.findUnique({ where: { key: STIPEND_MONTHLY_REGISTRY_KEY } });
+    const registry: Record<string, ApprovedMonthRecordEditable> = regSetting?.value
+      ? JSON.parse(regSetting.value)
+      : {};
+    const targetMonth = registry[monthKey];
+    if (!targetMonth) {
+      return NextResponse.json({ error: `Месяц ${monthKey} не найден в реестре.` }, { status: 404 });
+    }
+
+    try {
+      const actorLabel = formatAuditActorLabel(user);
+      const { updatedRecord, historyEntry } = applyApprovedMonthStudentEdit({
+        monthRecord: targetMonth,
+        edit: {
+          action: editAction,
+          studentId,
+          iin: typeof body.iin === 'string' ? body.iin : undefined,
+          fullName: typeof body.fullName === 'string' ? body.fullName : undefined,
+          groupName: typeof body.groupName === 'string' ? body.groupName : undefined,
+          course: typeof body.course === 'number' ? body.course : undefined,
+          tariff: body.tariff === '3W' ? '3W' : '4S',
+          newKind: typeof body.newKind === 'string' ? (body.newKind as MonthlyStipendRecipient['kind']) : undefined,
+          reason,
+        },
+        actorId: user.id,
+        actorName: actorLabel,
+      });
+
+      registry[monthKey] = updatedRecord;
+      await upsertSetting(
+        STIPEND_MONTHLY_REGISTRY_KEY,
+        JSON.stringify(registry),
+        'Реестр утверждённых и загруженных месяцев стипендии'
+      );
+
+      await prisma.auditLog.create({
+        data: {
+          actorId: user.id,
+          action: `Исправлен утверждённый месяц ${monthKey} (${editAction}, ${historyEntry.fullName}, ${actorLabel}): ${reason}`,
+          entityType: 'StipendMonthly',
+          entityId: monthKey,
+          oldValueJson: { before: historyEntry.before, totalKzt: historyEntry.previousMonthTotalKzt },
+          newValueJson: { after: historyEntry.after, totalKzt: historyEntry.newMonthTotalKzt, reason },
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        monthKey,
+        historyEntry,
+        newTotalKzt: historyEntry.newMonthTotalKzt,
+      });
+    } catch (e) {
+      return NextResponse.json(
+        { error: e instanceof Error ? e.message : 'Ошибка правки месяца' },
+        { status: 400 }
+      );
+    }
   }
 
   return NextResponse.json({ error: `Неизвестное действие: ${body.action}` }, { status: 400 });

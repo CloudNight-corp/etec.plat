@@ -25,6 +25,7 @@ export interface SummaryStatementSubject {
   teacherName?: string | null;
   moduleCode?: string | null;
   roLabel?: string | null;
+  continuesNextSemester?: boolean;
 }
 
 export interface SummaryReconciliation {
@@ -97,6 +98,18 @@ export interface SummaryStatementPayload {
   };
   reconciliation?: SummaryReconciliation;
   rupReadiness?: GroupRupReadinessResult | null;
+  excludedStatements?: Array<{
+    statementId: string;
+    number: string;
+    type: 'CREDIT' | 'EXAM';
+    subjectName: string;
+    teacherName: string;
+    groupName: string;
+    streamSemester: number;
+    status: string;
+    scoredRows: number;
+    reason: 'черновик' | 'не сдана' | 'другое полугодие';
+  }>;
 }
 
 function shortFio(fullName: string): string {
@@ -570,6 +583,14 @@ export function SummaryStatementView({
                               </span>
                             ) : (
                               <span>{sub.controlFormLabel}</span>
+                            )}
+                            {sub.continuesNextSemester && (
+                              <span
+                                title="Предмет продолжается во 2 полугодии"
+                                className="inline-flex rounded bg-sky-500/25 px-1 text-[9px] font-semibold text-sky-200"
+                              >
+                                продолжается
+                              </span>
                             )}
                           </div>
                         </th>
@@ -1219,6 +1240,41 @@ export function SummaryStatementView({
           </div>,
           document.body
         )}
+      {/* Б-62: «Не вошли в сводную» (черновики, не сданные, другое полугодие — без показа оценок из черновиков) */}
+      {summary.excludedStatements && summary.excludedStatements.length > 0 && (
+        <details className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-xs">
+          <summary className="cursor-pointer font-bold text-amber-900 select-none">
+            Не вошли в сводную ({summary.excludedStatements.length}) — нажмите, чтобы посмотреть список
+          </summary>
+          <div className="mt-2.5 overflow-x-auto rounded-lg border border-amber-200/80 bg-white">
+            <table className="w-full text-xs">
+              <thead className="bg-amber-50 text-amber-900">
+                <tr>
+                  <th className="p-2 text-left">№ ведомости</th>
+                  <th className="p-2 text-left">Предмет</th>
+                  <th className="p-2 text-left">Преподаватель</th>
+                  <th className="p-2 text-left">Причина</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {summary.excludedStatements.map((ex) => (
+                  <tr key={ex.statementId}>
+                    <td className="p-2 font-mono font-semibold text-slate-800">{ex.number}</td>
+                    <td className="p-2 text-slate-800">{ex.subjectName}</td>
+                    <td className="p-2 text-slate-600">{ex.teacherName}</td>
+                    <td className="p-2 font-semibold text-amber-800">
+                      {ex.reason}
+                      {ex.reason === 'черновик' && ex.scoredRows > 0
+                        ? ` (заполнено ${ex.scoredRows} стр., оценки скрыты)`
+                        : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

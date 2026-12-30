@@ -59,9 +59,39 @@ interface MonthlyApiData {
   academicYear: string;
   viewerRole: string;
   canEdit: boolean;
+  canEditApprovedMonth?: boolean;
   tiles: PeriodMonthTile[];
   selectedKeys: string[];
   selectedTotalKzt: number;
+  summaryCounters?: {
+    totalGrantInSummary: number;
+    inStipendList: number;
+    excludedCount: number;
+  };
+  excludedStudents?: Array<{
+    studentId: string;
+    fullName: string;
+    groupName: string;
+    status: string;
+    summaryKind: string;
+    reason: string;
+  }>;
+  reconciliation?: {
+    totalInSummary: number;
+    totalInStipend: number;
+    matchedCount: number;
+    discrepancyCount: number;
+    canApprove: boolean;
+    discrepancies: Array<{
+      matchKey: string;
+      studentId: string;
+      fullName: string;
+      groupName: string;
+      summaryLabel: string;
+      stipendLabel: string;
+      reason: string;
+    }>;
+  } | null;
   iinReport: {
     ok: boolean;
     checkedCount: number;
@@ -89,6 +119,8 @@ export function StipendMonthlyPanel() {
   const [tariffFilter, setTariffFilter] = React.useState<string>('ALL');
   const [showPreview, setShowPreview] = React.useState(false);
   const [showHistory, setShowHistory] = React.useState(false);
+  const [showExcluded, setShowExcluded] = React.useState(false);
+  const [showReconcile, setShowReconcile] = React.useState(false);
 
   const [data, setData] = React.useState<MonthlyApiData | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -158,16 +190,28 @@ export function StipendMonthlyPanel() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base font-semibold text-slate-900">
-              Выгрузка Excel по месяцам на одном листе
+              Стипендия: список по сводной (1 полугодие) и выплаты сентябрь – декабрь 2026
             </CardTitle>
             <p className="mt-0.5 text-xs text-slate-500">
-              Июль – декабрь 2026: по итогам летней сессии 2026 ·{' '}
+              Выплаты сентябрь – декабрь 2026 (по летней сессии 2026) ·{' '}
               <span className="font-medium text-slate-700">
-                Январь – июнь 2027, по итогам 1 полугодия
+                Январь – июнь 2027: строго по сводной ведомости 1 полугодия
               </span>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                window.location.href = buildQuery(['2027-01'], 'excel');
+              }}
+              className="gap-1.5 bg-[#182840] text-white hover:bg-[#0f1c2e]"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Скачать список по сводной (1 полугодие)
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -208,6 +252,103 @@ export function StipendMonthlyPanel() {
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             {error}
+          </div>
+        )}
+
+        {/* Б-62 & Б-63: Никто не пропадает молча + Сверка со сводной */}
+        {data?.summaryCounters && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-800">
+                  В сводной <strong>{data.summaryCounters.totalGrantInSummary}</strong> грантников, в списке{' '}
+                  <strong className="text-emerald-700">{data.summaryCounters.inStipendList}</strong>, не вошли{' '}
+                  <strong className="text-amber-700">{data.summaryCounters.excludedCount}</strong>
+                </span>
+                {data.reconciliation && (
+                  <Badge variant={data.reconciliation.discrepancyCount === 0 ? 'success' : 'warning'}>
+                    Сверка со сводной: совпало {data.reconciliation.matchedCount} из {data.reconciliation.totalInSummary}
+                    {data.reconciliation.discrepancyCount > 0
+                      ? ` · расхождений ${data.reconciliation.discrepancyCount}`
+                      : ''}
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {(data.excludedStudents?.length || 0) > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => setShowExcluded((v) => !v)}
+                  >
+                    {showExcluded ? 'Скрыть «Не вошли»' : `Не вошли в список (${data.excludedStudents?.length})`}
+                  </Button>
+                )}
+                {data.reconciliation && data.reconciliation.discrepancyCount > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs border-amber-300 text-amber-900"
+                    onClick={() => setShowReconcile((v) => !v)}
+                  >
+                    {showReconcile ? 'Скрыть расхождения' : `Расхождения (${data.reconciliation.discrepancyCount})`}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {showExcluded && data.excludedStudents && data.excludedStudents.length > 0 && (
+              <div className="max-h-56 overflow-y-auto rounded-md border border-slate-200 bg-white">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-100 text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="p-2 text-left">ФИО</th>
+                      <th className="p-2 text-left">Группа</th>
+                      <th className="p-2 text-left">Причина</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {data.excludedStudents.map((ex) => (
+                      <tr key={ex.studentId}>
+                        <td className="p-2 font-medium text-slate-800">{ex.fullName}</td>
+                        <td className="p-2 text-slate-600">{ex.groupName}</td>
+                        <td className="p-2 text-amber-800">{ex.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {showReconcile && data.reconciliation && data.reconciliation.discrepancies.length > 0 && (
+              <div className="max-h-56 overflow-y-auto rounded-md border border-amber-200 bg-white">
+                <table className="w-full text-xs">
+                  <thead className="bg-amber-50 text-amber-900 sticky top-0">
+                    <tr>
+                      <th className="p-2 text-left">ФИО</th>
+                      <th className="p-2 text-left">Группа</th>
+                      <th className="p-2 text-left">Сводная</th>
+                      <th className="p-2 text-left">Список</th>
+                      <th className="p-2 text-left">Причина</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {data.reconciliation.discrepancies.map((d) => (
+                      <tr key={d.matchKey}>
+                        <td className="p-2 font-medium text-slate-800">{d.fullName}</td>
+                        <td className="p-2 text-slate-600">{d.groupName}</td>
+                        <td className="p-2">{d.summaryLabel}</td>
+                        <td className="p-2">{d.stipendLabel}</td>
+                        <td className="p-2 text-red-700">{d.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

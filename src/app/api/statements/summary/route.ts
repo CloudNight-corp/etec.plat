@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { buildContentDisposition, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
+import type { ExcludedStatementItem } from '@/lib/list-reconciler';
+import {
+  classifyExcludedStatementReason,
+  detectTwoSemesterSubjects,
+  isStatementInTargetSemester,
+  normalizeSubjectKeyForTwoSemesters,
+} from '@/lib/semester-resolution';
 import { buildScoreBreakdown, type ScoreBreakdown } from '@/lib/grade-scale';
 import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStreamSummary } from '@/lib/grading';
@@ -251,13 +258,7 @@ export async function GET(req: Request) {
 
   const streamWhere = {
     isArchived: false,
-    ...(period === 'SEM1'
-      ? { semester: 1 }
-      : period === 'SEM2'
-      ? { semester: 2 }
-      : period === 'YEAR_1'
-      ? { academicYear: requestedYear }
-      : {}),
+    ...(period === 'YEAR_1' ? { academicYear: requestedYear } : {}),
   };
 
   const [group, thresholdSetting, rupCatalog, subjectCardsSetting, roBindings, readinessRulesSetting, roundSetting] = await Promise.all([
@@ -298,6 +299,64 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Группа не найдена' }, { status: 404 });
   }
 
+  const targetSem: 1 | 2 = semester === 2 ? 2 : 1;
+
+  // Б-64: Detect subjects taught in both semesters so 1st-semester columns show «продолжается»
+  const twoSemesterSubjectKeys = detectTwoSemesterSubjects(
+    group.streams.map((s) => ({
+      semester: s.semester,
+      subjectName: cleanSubjectDisplayName(s.customTitleRu || s.subject.nameRu),
+    }))
+  );
+
+  // Б-62: Build accurate «Не вошли в сводную» across ALL group streams (not just semester=1)
+  const canSeeExcluded = ['ADMIN', 'DEPT_HEAD', 'REGISTRAR'].includes(user.role);
+  const excludedStatements: ExcludedStatementItem[] = [];
+  if (canSeeExcluded && (period === 'SEM1' || period === 'SEM2')) {
+    for (const s of group.streams) {
+      const subjTitle = cleanSubjectDisplayName(s.customTitleRu || s.subject.nameRu);
+      for (const sm of s.statements) {
+        const reason = classifyExcludedStatementReason(sm, s.semester, targetSem);
+        if (reason) {
+          excludedStatements.push({
+            statementId: sm.id,
+            number: sm.number,
+            type: sm.type,
+            subjectName: subjTitle,
+            teacherName: s.teacher.fullName,
+            groupName: group.name,
+            streamSemester: s.semester,
+            status: sm.status,
+            scoredRows: sm.rows.filter((r) => r.finalScore !== null).length,
+            reason,
+          });
+        }
+      }
+    }
+  }
+
+  // Б-64: Include streams matching target semester OR having published statements submitted in target semester
+  const periodStreams =
+    period === 'SEM1' || period === 'SEM2'
+      ? group.streams
+          .map((s) => {
+            const matchingStmts = s.statements.filter((sm) =>
+              isStatementInTargetSemester(sm, s.semester, targetSem)
+            );
+            const hasPublishedInTarget = matchingStmts.some(
+              (sm) => sm.status === 'APPROVED' || sm.status === 'SUBMITTED'
+            );
+            if (s.semester === targetSem) {
+              return { ...s, statements: matchingStmts };
+            }
+            if (hasPublishedInTarget) {
+              return { ...s, statements: matchingStmts };
+            }
+            return null;
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+      : group.streams;
+
   const readinessRules = parseRupReadinessRules(readinessRulesSetting?.value);
   const roundFirst = roundSetting?.value === 'true';
   const studentNamesById: Record<string, string> = Object.fromEntries(
@@ -309,7 +368,7 @@ export async function GET(req: Request) {
           groupName: group.name,
           groupLanguage: group.language,
           semester,
-          streams: group.streams as unknown as StreamForReadiness[],
+          streams: periodStreams as unknown as StreamForReadiness[],
           rules: readinessRules,
           studentNamesById,
         })
@@ -359,7 +418,7 @@ export async function GET(req: Request) {
 
   const bucketMap = new Map<string, MergedSubjectBucket>();
 
-  for (const s of group.streams) {
+  for (const s of periodStreams) {
     const rawStreamName = preferKk
       ? s.customTitleKk || s.subject.nameKk || s.subject.nameRu
       : s.customTitleRu || s.subject.nameRu;
@@ -398,32 +457,40 @@ export async function GET(req: Request) {
     const langHalf = splitBilingualHalf(cleanName, preferKk);
     const normDiscipline = normalizeTextKey(langHalf);
 
+    const bucketSem = period === 'SEM1' || period === 'SEM2' ? targetSem : s.semester;
     let bucketKey: string;
     if (isPe) {
-      bucketKey = `PE:${s.academicYear}:${s.semester}`;
+      bucketKey = `PE:${s.academicYear}:${bucketSem}`;
     } else if (
       resolved?.module &&
       resolved.module.kind === 'BASIC' &&
       resolved.module.num === 2
     ) {
       // Single-discipline basic module (ООМ 2 / БМ 2 = ICT); OOM-1 is PE-only and handled by isPe above!
-      bucketKey = `MOD:${s.academicYear}:${s.semester}:${resolved.module.id}`;
+      bucketKey = `MOD:${s.academicYear}:${bucketSem}:${resolved.module.id}`;
     } else {
-      // Never collapse distinct disciplines that happen to belong to the same KM/PM module
-      // (e.g. "КМ 7 Алгоритмизация", "КМ 7 Программирование C#", "КМ 7 Рефакторинг" are 3 separate subjects!).
-      const baseKey = `RAW:${s.academicYear}:${s.semester}:${normDiscipline || s.id}`;
+      // Merge CREDIT + EXAM of the same subject (including cross-semester exam submitted in Dec, e.g. КПО 9-23-1 РО 11.1/11.2)
+      // and collapse empty duplicate streams (e.g. КМН 9-25-2 Экономика предприятия ВЗ-2026-301) into ONE column!
+      const baseKey = `RAW:${s.academicYear}:${bucketSem}:${normDiscipline || s.id}`;
       const existingSameKey = bucketMap.get(baseKey);
-      const existingHasOfficial = existingSameKey?.streams.some((es) =>
-        es.statements.some(
-          (sm) =>
-            (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') &&
-            sm.rows.some((r) => r.finalScore !== null)
+      const existingTypes = new Set(
+        (existingSameKey?.streams || []).flatMap((es) =>
+          es.statements
+            .filter((sm) => (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') && sm.rows.some((r) => r.finalScore !== null))
+            .map((sm) => sm.type)
         )
       );
-      // If two streams share a key AND both already have filled official statements (not PE/ICT),
-      // keep both visible instead of silently swallowing one!
+      const currentTypes = new Set(
+        s.statements
+          .filter((sm) => (sm.status === 'APPROVED' || sm.status === 'SUBMITTED') && sm.rows.some((r) => r.finalScore !== null))
+          .map((sm) => sm.type)
+      );
+      const overlapsSameType =
+        existingTypes.size > 0 &&
+        currentTypes.size > 0 &&
+        Array.from(currentTypes).some((t) => existingTypes.has(t));
       bucketKey =
-        existingSameKey && existingHasOfficial && hasFilledOfficialStmt
+        existingSameKey && overlapsSameType && hasFilledOfficialStmt
           ? `${baseKey}:${s.id}`
           : baseKey;
     }
@@ -938,10 +1005,16 @@ export async function GET(req: Request) {
     periodLabel,
     group: { id: group.id, name: group.name, course: group.course },
     semester,
-    subjects: subjectsWithActivity,
+    subjects: subjectsWithActivity.map((s) => ({
+      ...s,
+      continuesNextSemester:
+        period === 'SEM1' &&
+        twoSemesterSubjectKeys.has(normalizeSubjectKeyForTwoSemesters(s.subjectName)),
+    })),
     students,
     stats,
     reconciliation,
     rupReadiness,
+    excludedStatements,
   });
 }
