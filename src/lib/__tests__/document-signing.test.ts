@@ -50,7 +50,7 @@ describe('Document Signing (EDS + QR Verification)', () => {
       new Date()
     );
     expect(ncaSig.hasCmsSignature).toBe(true);
-    expect(ncaSig.signatureTypeLabel).toContain('NCALayer');
+    expect(ncaSig.signatureTypeLabel).toContain('ЭЦП НУЦ РК');
     expect(ncaSig.signaturePreview).toContain('MIIWSAYJ');
 
     const sealSig = extractSignatureInfo(
@@ -66,7 +66,8 @@ describe('Document Signing (EDS + QR Verification)', () => {
       new Date()
     );
     expect(sealSig.hasCmsSignature).toBe(false);
-    expect(sealSig.signatureTypeLabel).toContain('etecSpace');
+    expect(sealSig.signatureTypeLabel).toBe('Подтверждено в etecSpace');
+    expect(sealSig.signatureTypeLabel).not.toContain('ЭЦП');
   });
 
   it('generates Documentolog-style Certificate PDF with QR and EDS table', async () => {

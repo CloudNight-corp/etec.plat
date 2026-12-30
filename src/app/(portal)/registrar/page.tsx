@@ -1,5 +1,7 @@
 'use client';
 
+import { buildPortalFileName } from '@/lib/file-name';
+
 import {
   Archive,
   Building2,
@@ -435,7 +437,11 @@ export default function RegistrarPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `etec_credentials_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = buildPortalFileName({
+      kind: 'STUDENT_LOGINS',
+      ext: 'csv',
+      date: new Date(),
+    });
     a.click();
     URL.revokeObjectURL(url);
   }

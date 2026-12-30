@@ -169,7 +169,7 @@ describe('Б-32: Coursework / Extra Assessment inside existing subject', () => {
     const bufNoCw = await generateOrder130CreditXlsx({ ...baseInput, courseworkEnabled: false });
     const wbNoCw = new ExcelJS.Workbook();
     await wbNoCw.xlsx.load(bufNoCw as unknown as Parameters<typeof wbNoCw.xlsx.load>[0]);
-    const wsNoCw = wbNoCw.getWorksheet('Лист1')!;
+    const wsNoCw = wbNoCw.getWorksheet('Зачётная ведомость')!;
     expect(String(wsNoCw.getCell('I15').value)).toContain('Средний балл');
 
     const bufCw = await generateOrder130CreditXlsx({
@@ -179,7 +179,7 @@ describe('Б-32: Coursework / Extra Assessment inside existing subject', () => {
     });
     const wbCw = new ExcelJS.Workbook();
     await wbCw.xlsx.load(bufCw as unknown as Parameters<typeof wbCw.xlsx.load>[0]);
-    const wsCw = wbCw.getWorksheet('Лист1')!;
+    const wsCw = wbCw.getWorksheet('Зачётная ведомость')!;
     expect(String(wsCw.getCell('I15').value)).toContain('Курсовая');
     expect(String(wsCw.getCell('J15').value)).toContain('Средний балл');
     expect(wsCw.getCell('I17').value).toBe(70);

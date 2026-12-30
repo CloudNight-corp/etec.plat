@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { buildContentDisposition, buildDocumentTitle, buildPortalFileName } from '@/lib/file-name';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(req: Request) {
@@ -55,13 +56,19 @@ export async function GET(req: Request) {
         a.docsAcceptedAt ? new Date(a.docsAcceptedAt).toLocaleDateString('ru-RU') : 'Нет',
       ]);
     });
+    const fileName = buildPortalFileName({
+      kind: 'APPLICANTS',
+      ext: 'xlsx',
+      date: new Date(),
+    });
+    wb.title = buildDocumentTitle(fileName);
     const arr = await wb.xlsx.writeBuffer();
     return new NextResponse(new Uint8Array(Buffer.from(arr)), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': 'attachment; filename="etec_applicants.xlsx"',
+        'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
       },
     });
   }

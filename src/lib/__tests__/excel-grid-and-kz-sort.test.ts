@@ -24,7 +24,7 @@ describe('Kazakh-Russian unified alphabetical sorting (compareKzRu)', () => {
       'Әбдірахманов Е.',
       'Өтегенов Ж.',
       'Абдуллин И.',
-      'Калиев К.',
+      'Каримов К.',
       'Омаров Н.',
       'Ғалиев С.',
       'Галимов Т.',
@@ -36,7 +36,7 @@ describe('Kazakh-Russian unified alphabetical sorting (compareKzRu)', () => {
       'Әбдірахманов Е.',
       'Галимов Т.',
       'Ғалиев С.',
-      'Калиев К.',
+      'Каримов К.',
       'Қасымов Б.',
       'Омаров Н.',
       'Өтегенов Ж.',
@@ -47,7 +47,7 @@ describe('Kazakh-Russian unified alphabetical sorting (compareKzRu)', () => {
   });
 
   it('sorts Қ immediately after К and never after Я', () => {
-    expect(compareKzRu('Калиев', 'Қасымов')).toBeLessThan(0);
+    expect(compareKzRu('Каримов', 'Қасымов')).toBeLessThan(0);
     expect(compareKzRu('Қасымов', 'Латыпов')).toBeLessThan(0);
     expect(compareKzRu('Қасымов', 'Яковлев')).toBeLessThan(0);
   });

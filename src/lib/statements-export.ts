@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { buildDocumentTitle, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
 import { scoreToGrade5 } from './grade-scale';
 import { compareKzRu } from './kz-sort';
 import { scoreToGradeMeta } from './grading';
@@ -231,7 +232,16 @@ export async function generateOrder130ExamXlsx(
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'etecSpace';
-  const ws = wb.addWorksheet('Лист1');
+  wb.title = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'EXAM_STATEMENT',
+      ext: 'xlsx',
+      docNumber: input.number,
+      groupName: input.groupName,
+      subjectName: input.subjectName,
+    })
+  );
+  const ws = wb.addWorksheet('Экзаменационная ведомость');
 
   ws.mergeCells('E1:L1');
   ws.getCell('E1').value =
@@ -515,7 +525,16 @@ export async function generateOrder130CreditXlsx(
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'etecSpace';
-  const ws = wb.addWorksheet('Лист1');
+  wb.title = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'CREDIT_STATEMENT',
+      ext: 'xlsx',
+      docNumber: input.number,
+      groupName: input.groupName,
+      subjectName: input.subjectName,
+    })
+  );
+  const ws = wb.addWorksheet('Зачётная ведомость');
   const hasCw = Boolean(input.courseworkEnabled);
   const lastCol = hasCw ? 15 : 14;
   const lastColLetter = hasCw ? 'O' : 'N';
@@ -839,7 +858,16 @@ export async function generateGroupSummaryXlsx(
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'etecSpace';
-  const ws = wb.addWorksheet('Лист1');
+  wb.title = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'SUMMARY_STATEMENT',
+      ext: 'xlsx',
+      groupName: input.groupName,
+      period: formatSemesterPeriod(input.semester, input.academicYear) || input.periodLabel,
+      statusTag: input.isPreliminary ? 'предварительная' : undefined,
+    })
+  );
+  const ws = wb.addWorksheet('Сводная ведомость');
 
   const subjSlots = Math.max(1, input.subjects.length);
   const firstSubjCol = 3; // C

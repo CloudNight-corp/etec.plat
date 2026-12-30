@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, shortPersonName } from '@/lib/file-name';
 import {
   buildCanonicalSignText,
   computePortalHmacSeal,
@@ -217,13 +218,18 @@ export async function GET(req: Request) {
     rows,
   });
 
+  const fileName = buildPortalFileName({
+    kind: 'TRANSCRIPT',
+    ext: 'pdf',
+    personName: shortPersonName(student.user.fullName),
+    groupName: student.group.name,
+  });
+
   return new NextResponse(new Uint8Array(pdfBuffer), {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(
-        `Transcript_${student.user.iin}_${locale}.pdf`
-      )}`,
+      'Content-Disposition': buildContentDisposition(fileName, 'inline'),
     },
   });
 }

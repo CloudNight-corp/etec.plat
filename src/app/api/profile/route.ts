@@ -9,6 +9,7 @@ import {
 } from '@/lib/auth';
 import { isSmtpConfigured, sendPortalEmail } from '@/lib/mailer';
 import { notifyRoleGroup } from '@/lib/notifications';
+import { extractPersonIdentity, formatAuditActorLabel } from '@/lib/person-identity';
 import { prisma } from '@/lib/prisma';
 
 /**
@@ -100,22 +101,31 @@ export async function GET() {
       }),
     ]);
 
-    teacherData = {
-      curatedGroups: curatedGroups.map((g) => g.name),
-      streams: streams.map((s) => ({
-        id: s.id,
-        groupName: s.group.name,
-        subjectName: s.customTitleRu || s.subject.nameRu,
-        semester: s.semester,
-      })),
-    };
+    // Hide «Преподавательская деятельность» if user has no subjects/groups (e.g. admin account)
+    if (streams.length > 0 || curatedGroups.length > 0) {
+      teacherData = {
+        curatedGroups: curatedGroups.map((g) => g.name),
+        streams: streams.map((s) => ({
+          id: s.id,
+          groupName: s.group.name,
+          subjectName: s.customTitleRu || s.subject.nameRu,
+          semester: s.semester,
+        })),
+      };
+    }
   }
+
+  const pi = extractPersonIdentity(user.widgetConfigJson);
 
   return NextResponse.json({
     smtpReady,
     profile: {
       id: user.id,
       fullName: user.fullName,
+      fullNameKk: pi.fullNameKk || null,
+      positionRu: pi.positionRu || null,
+      positionKk: pi.positionKk || null,
+      canSelfEditIdentity: user.role === 'ADMIN',
       login: user.login,
       role: user.role,
       maskedIin: maskIin(user.iin),
@@ -143,6 +153,103 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || '');
   const cfg = readCfg(user.widgetConfigJson);
+
+  // 1b. Б-57: Admin self-edits FIO (RU/KK), position (RU/KK), phone, email with password confirmation & audit log
+  if (action === 'ADMIN_UPDATE_IDENTITY') {
+    if (user.role !== 'ADMIN') {
+      return NextResponse.json(
+        { error: 'Самостоятельное изменение ФИО и должности доступно только администратору. Подайте заявку.' },
+        { status: 403 }
+      );
+    }
+    const currentPassword = String(body.currentPassword || '');
+    if (!currentPassword || !(await verifyPassword(currentPassword, user.passwordHash))) {
+      return NextResponse.json(
+        { error: 'Для сохранения изменений введите верный текущий пароль.' },
+        { status: 400 }
+      );
+    }
+
+    const nextFullName = String(body.fullName || '').trim();
+    if (nextFullName.length < 3) {
+      return NextResponse.json({ error: 'Введите корректное ФИО (не менее 3 символов).' }, { status: 400 });
+    }
+    const nextFullNameKk = String(body.fullNameKk || '').trim() || null;
+    const nextPositionRu = String(body.positionRu || '').trim() || null;
+    const nextPositionKk = String(body.positionKk || '').trim() || null;
+    const nextPhone = String(body.phone || '').trim().slice(0, 32) || null;
+    const nextEmailRaw = String(body.email || '').trim().toLowerCase();
+
+    if (nextEmailRaw && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmailRaw)) {
+      return NextResponse.json({ error: 'Введите корректный адрес электронной почты.' }, { status: 400 });
+    }
+    if (nextEmailRaw && nextEmailRaw !== (user.email || '').toLowerCase()) {
+      const taken = await prisma.user.findFirst({
+        where: { email: { equals: nextEmailRaw, mode: 'insensitive' }, id: { not: user.id } },
+        select: { id: true },
+      });
+      if (taken) {
+        return NextResponse.json({ error: 'Этот адрес электронной почты уже используется.' }, { status: 400 });
+      }
+    }
+
+    const prevPi = extractPersonIdentity(user.widgetConfigJson);
+    const nextPi = {
+      ...prevPi,
+      fullNameKk: nextFullNameKk,
+      positionRu: nextPositionRu,
+      positionKk: nextPositionKk,
+    };
+    const nextCfg = patchWidgetConfigJson(user.widgetConfigJson, {
+      personIdentity: nextPi,
+    });
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        fullName: nextFullName,
+        phone: nextPhone,
+        ...(nextEmailRaw ? { email: nextEmailRaw } : {}),
+        widgetConfigJson: nextCfg,
+      },
+    });
+
+    const actorLabel = formatAuditActorLabel({
+      fullName: nextFullName,
+      role: user.role,
+      widgetConfigJson: nextCfg,
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: `ФИО/должность учётной записи исправлены (${actorLabel}): было «${user.fullName}» (${prevPi.positionRu || '—'}), стало «${nextFullName}» (${nextPositionRu || '—'})`,
+        entityType: 'User',
+        entityId: user.id,
+        oldValueJson: {
+          fullName: user.fullName,
+          fullNameKk: prevPi.fullNameKk || null,
+          positionRu: prevPi.positionRu || null,
+          positionKk: prevPi.positionKk || null,
+          phone: user.phone || null,
+          email: user.email || null,
+        },
+        newValueJson: {
+          fullName: nextFullName,
+          fullNameKk: nextFullNameKk,
+          positionRu: nextPositionRu,
+          positionKk: nextPositionKk,
+          phone: nextPhone,
+          email: nextEmailRaw || user.email || null,
+        },
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      message: 'Профиль обновлён и записан в историю изменений. Подписанные ранее справки не изменились.',
+    });
+  }
 
   // 1. Update phone
   if (action === 'UPDATE_PHONE') {

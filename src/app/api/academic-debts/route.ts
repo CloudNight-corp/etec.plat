@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { getAcademicDebtsReport } from '@/lib/academic-debts';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildDocumentTitle, buildPortalFileName } from '@/lib/file-name';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { groupAcademicDebtsByStudent } from '@/lib/metrics';
 import { prisma } from '@/lib/prisma';
@@ -121,15 +122,19 @@ export async function GET(req: Request) {
       { width: 26 },
     ];
 
+    const fileName = buildPortalFileName({
+      kind: 'ACADEMIC_DEBTS',
+      ext: 'xlsx',
+      date: new Date(),
+    });
+    wb.title = buildDocumentTitle(fileName);
     const buf = Buffer.from(await wb.xlsx.writeBuffer());
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
-          'Akademicheskie_zadolzhennosti_ETEC.xlsx'
-        )}`,
+        'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
       },
     });
   }

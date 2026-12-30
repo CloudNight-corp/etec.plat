@@ -104,7 +104,7 @@ async function main() {
       phone: '+7 (727) 292-10-01',
       passwordHash,
       role: 'ADMIN',
-      fullName: 'Калиев Ерлан Маратович',
+      fullName: process.env.SEED_ADMIN_NAME || 'Администратор портала',
       preferredLocale: 'ru',
     },
   });

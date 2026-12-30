@@ -1,5 +1,7 @@
 'use client';
 
+import { buildPortalFileName } from '@/lib/file-name';
+
 import { ChevronDown, ChevronRight, Clock, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
@@ -57,7 +59,12 @@ export default function WorkloadAuditPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Вычитка_${fullName.trim().replace(/\s+/g, '_')}_2026-2027.xlsx`;
+      a.download = buildPortalFileName({
+        kind: 'WORKLOAD_TEACHER',
+        ext: 'xlsx',
+        personName: fullName,
+        period: '2026-2027',
+      });
       a.click();
       URL.revokeObjectURL(url);
     } finally {
@@ -118,7 +125,11 @@ export default function WorkloadAuditPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Вычитка_преподавателей_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = buildPortalFileName({
+      kind: 'WORKLOAD_AUDIT',
+      ext: 'csv',
+      date: new Date(),
+    });
     a.click();
     URL.revokeObjectURL(url);
   }

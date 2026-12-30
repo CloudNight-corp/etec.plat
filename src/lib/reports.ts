@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { buildDocumentTitle, buildPortalFileName, formatSemesterPeriod, shortPersonName } from '@/lib/file-name';
 import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
@@ -63,10 +64,20 @@ export interface StatementReportData {
 export async function generateStatementPdf(
   data: StatementReportData
 ): Promise<Buffer> {
+  const stmtTitle = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'JOURNAL',
+      ext: 'pdf',
+      groupName: data.groupName,
+      subjectName: data.subjectName,
+      period: formatSemesterPeriod(data.semester, data.academicYear),
+    })
+  );
   const doc = new PDFDocument({
     size: 'A4',
     layout: 'landscape',
     margin: 32,
+    info: { Title: stmtTitle, Author: 'etecSpace (ЕТЭК)' },
   });
   const fonts = getFontPaths();
   if (fonts.regular) doc.registerFont('Noto', fonts.regular);
@@ -400,7 +411,19 @@ export async function generateTranscriptPdf(
   data: TranscriptPdfData
 ): Promise<Buffer> {
   const L = TRANSCRIPT_LABELS[data.locale] ?? TRANSCRIPT_LABELS.ru;
-  const doc = new PDFDocument({ size: 'A4', margin: 36 });
+  const trTitle = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'TRANSCRIPT',
+      ext: 'pdf',
+      personName: shortPersonName(data.studentName),
+      groupName: data.groupName,
+    })
+  );
+  const doc = new PDFDocument({
+    size: 'A4',
+    margin: 36,
+    info: { Title: trTitle, Author: 'etecSpace (ЕТЭК)' },
+  });
   const fonts = getFontPaths();
   if (fonts.regular) doc.registerFont('Noto', fonts.regular);
   if (fonts.bold) doc.registerFont('NotoBold', fonts.bold);
@@ -696,9 +719,25 @@ export async function generateEnrollmentCertPdf(
   data: EnrollmentCertData & { locale?: 'ru' | 'kk' | 'en' }
 ): Promise<Buffer> {
   // Exact A4 official margins: left 30mm (85pt), right 15mm (42.5pt), top 15mm (42.5pt), bottom 20mm (56.7pt)
+  const certTitle = buildDocumentTitle(
+    buildPortalFileName({
+      kind: 'CERTIFICATE',
+      ext: 'pdf',
+      customTypeLabel:
+        data.purpose === 'MILITARY'
+          ? 'Справка для военкомата'
+          : data.purpose === 'SOCIAL'
+            ? 'Справка для соцзащиты'
+            : 'Справка с места учёбы',
+      personName: shortPersonName(data.studentName),
+      docNumber: data.requestNumber || undefined,
+      date: data.issuedAt,
+    })
+  );
   const doc = new PDFDocument({
     size: 'A4',
     margins: { top: 43, bottom: 57, left: 85, right: 43 },
+    info: { Title: certTitle, Author: 'etecSpace (ЕТЭК)' },
   });
   const fonts = getFontPaths();
   if (fonts.regular) doc.registerFont('Noto', fonts.regular);

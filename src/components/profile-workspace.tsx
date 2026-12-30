@@ -23,6 +23,10 @@ interface ProfileResponse {
   profile: {
     id: string;
     fullName: string;
+    fullNameKk?: string | null;
+    positionRu?: string | null;
+    positionKk?: string | null;
+    canSelfEditIdentity?: boolean;
     login: string;
     role: string;
     maskedIin: string;
@@ -77,8 +81,16 @@ export function ProfileWorkspace() {
 
   // Active BottomSheet modal
   const [sheet, setSheet] = React.useState<
-    null | 'PHONE' | 'EMAIL' | 'PASSWORD' | 'REQUEST_FIO' | 'REQUEST_GROUP' | 'REQUEST_SPECIALTY'
+    null | 'PHONE' | 'EMAIL' | 'PASSWORD' | 'ADMIN_EDIT' | 'REQUEST_FIO' | 'REQUEST_GROUP' | 'REQUEST_SPECIALTY'
   >(null);
+
+  const [editFullName, setEditFullName] = React.useState('');
+  const [editFullNameKk, setEditFullNameKk] = React.useState('');
+  const [editPositionRu, setEditPositionRu] = React.useState('');
+  const [editPositionKk, setEditPositionKk] = React.useState('');
+  const [editPhone, setEditPhone] = React.useState('');
+  const [editEmail, setEditEmail] = React.useState('');
+  const [editPassword, setEditPassword] = React.useState('');
 
   const [phoneVal, setPhoneVal] = React.useState('');
   const [emailVal, setEmailVal] = React.useState('');
@@ -207,15 +219,50 @@ export function ProfileWorkspace() {
           </div>
           <div className="min-w-0">
             <p className="text-lg font-extrabold text-[#182840] leading-snug">{p.fullName}</p>
+            {p.fullNameKk && p.fullNameKk !== p.fullName && (
+              <p className="text-xs text-slate-500">{p.fullNameKk}</p>
+            )}
             {data.studentData ? (
               <p className="text-xs text-slate-500 mt-0.5">
                 {data.studentData.groupName} · {data.studentData.course} курс
               </p>
             ) : (
-              <p className="text-xs text-slate-500 mt-0.5">Сотрудник / Преподаватель</p>
+              <div className="mt-1 space-y-0.5">
+                {p.positionRu && (
+                  <p className="text-xs font-semibold text-[#182840]">
+                    {p.positionRu.charAt(0).toUpperCase() + p.positionRu.slice(1)}
+                  </p>
+                )}
+                {p.positionKk && (
+                  <p className="text-[11px] text-slate-500">{p.positionKk}</p>
+                )}
+                <p className="text-[11px] text-slate-500">
+                  Роль: {p.role === 'ADMIN' ? 'Суперадминистратор' : p.role === 'REGISTRAR' ? 'Офис-регистратор' : p.role === 'DEPT_HEAD' ? 'Зав. отделением' : p.role === 'DIRECTOR' ? 'Директор' : 'Преподаватель'}
+                </p>
+              </div>
             )}
-            <p className="text-xs font-mono text-slate-500 mt-0.5">Логин: {p.login}</p>
+            <p className="text-xs font-mono text-slate-500 mt-1">Логин: {p.login}</p>
             <p className="text-[11px] font-mono text-slate-400">ИИН: {p.maskedIin}</p>
+            {p.canSelfEditIdentity && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3 w-full"
+                onClick={() => {
+                  setEditFullName(p.fullName || '');
+                  setEditFullNameKk(p.fullNameKk || '');
+                  setEditPositionRu(p.positionRu || '');
+                  setEditPositionKk(p.positionKk || '');
+                  setEditPhone(p.phone || '');
+                  setEditEmail(p.email || '');
+                  setEditPassword('');
+                  setSheet('ADMIN_EDIT');
+                }}
+              >
+                Изменить
+              </Button>
+            )}
             {p.avatarUrl && (
               <button
                 type="button"
@@ -624,6 +671,111 @@ export function ProfileWorkspace() {
             }}
           >
             Сохранить пароль
+          </Button>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={sheet === 'ADMIN_EDIT'}
+        title="Изменить профиль"
+        subtitle="Изменения записываются в историю после подтверждения паролем"
+        onClose={() => setSheet(null)}
+      >
+        <div className="space-y-3">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900 font-medium">
+            Подписанные справки не изменятся.
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">ФИО (рус)</label>
+            <Input
+              value={editFullName}
+              onChange={(e) => setEditFullName(e.target.value)}
+              placeholder="Рамазанов Есімхан Ермекұлы"
+              className="min-h-[44px] text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">ФИО (каз)</label>
+            <Input
+              value={editFullNameKk}
+              onChange={(e) => setEditFullNameKk(e.target.value)}
+              placeholder="Рамазанов Есімхан Ермекұлы"
+              className="min-h-[44px] text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Должность (рус)</label>
+            <Input
+              value={editPositionRu}
+              onChange={(e) => setEditPositionRu(e.target.value)}
+              placeholder="заместитель директора по IT"
+              className="min-h-[44px] text-base"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Должность (каз)</label>
+            <Input
+              value={editPositionKk}
+              onChange={(e) => setEditPositionKk(e.target.value)}
+              placeholder="директордың IT жөніндегі орынбасары"
+              className="min-h-[44px] text-base"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Телефон</label>
+              <Input
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                placeholder="+7 (7__) ___-__-__"
+                className="min-h-[44px] text-base"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Почта</label>
+              <Input
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="admin@etec.edu.kz"
+                className="min-h-[44px] text-base"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Текущий пароль (для подтверждения) *
+            </label>
+            <Input
+              type="password"
+              value={editPassword}
+              onChange={(e) => setEditPassword(e.target.value)}
+              placeholder="Введите текущий пароль"
+              className="min-h-[44px] text-base"
+            />
+          </div>
+          <Button
+            type="button"
+            disabled={busy || !editFullName.trim() || !editPassword}
+            className="min-h-[46px] w-full bg-[#182840] text-white"
+            onClick={async () => {
+              if (
+                await postProfile({
+                  action: 'ADMIN_UPDATE_IDENTITY',
+                  fullName: editFullName,
+                  fullNameKk: editFullNameKk,
+                  positionRu: editPositionRu,
+                  positionKk: editPositionKk,
+                  phone: editPhone,
+                  email: editEmail,
+                  currentPassword: editPassword,
+                })
+              ) {
+                setSheet(null);
+              }
+            }}
+          >
+            Сохранить изменения
           </Button>
         </div>
       </BottomSheet>

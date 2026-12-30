@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName } from '@/lib/file-name';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
 import { extractTarificationMeta } from '@/lib/tarification-meta';
@@ -60,18 +61,20 @@ export async function GET(req: Request) {
     })),
   });
 
-  const safeName = teacher.fullName
-    .trim()
-    .replace(/\s+/g, '_')
-    .replace(/[^a-zA-Zа-яА-ЯёЁқғұүөәіһңҚҒҰҮӨӘІҺҢ0-9._-]/g, '');
-  const fileName = `Вычитка_${safeName}_2026-2027.xlsx`;
+  const academicYear = tarificationMeta?.academicYear || '2026-2027';
+  const fileName = buildPortalFileName({
+    kind: 'WORKLOAD_TEACHER',
+    ext: 'xlsx',
+    personName: teacher.fullName,
+    period: academicYear,
+  });
 
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       'Content-Type':
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="vychitka.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
       'Cache-Control': 'no-store',
     },
   });

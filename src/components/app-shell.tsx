@@ -108,6 +108,7 @@ export function AppShell({
     fullName: string;
     role: UserRole;
     login: string;
+    positionLabel?: string | null;
     isCurator?: boolean;
     mustChangePassword?: boolean;
   };
@@ -344,8 +345,8 @@ export function AppShell({
                   <p className="text-xs font-semibold text-[#182840] max-w-[155px] truncate">
                     {shortName}
                   </p>
-                  <p className="text-[10px] text-slate-500 max-w-[155px] truncate">
-                    {roleSubtitle}
+                  <p className="text-[10px] text-slate-500 max-w-[175px] truncate">
+                    {user.positionLabel || roleSubtitle}
                   </p>
                 </div>
                 <ChevronDown className="h-3.5 w-3.5 text-slate-400 hidden sm:block" />
@@ -357,7 +358,7 @@ export function AppShell({
                     <p className="text-xs font-bold text-[#182840] truncate">
                       {user.fullName}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{roleSubtitle}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{user.positionLabel || roleSubtitle}</p>
                   </div>
                   <Link
                     href="/profile"

@@ -490,7 +490,7 @@ describe('Этап 1 и Этап 2 — проверки 1–12 (Б-39, Б-40, Б
       groupName: 'МТОРЭ 9-24-1',
       version: 1,
       frozenAt: '2026-12-27T10:00:00.000Z',
-      frozenByName: 'Калиев Е.М.',
+      frozenByName: 'Тестовый администратор',
       rules: DEFAULT_STIPEND_RULES,
       students: [
         {

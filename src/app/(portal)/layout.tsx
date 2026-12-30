@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { AppShell, type ParentChildOption } from '@/components/app-shell';
 import { getCurrentUser, getRequestLocale } from '@/lib/auth';
 import { getDictionary } from '@/lib/i18n';
+import { getDisplayPosition } from '@/lib/person-identity';
 import { isPathAllowedForRole, type NavVisibilityContext } from '@/lib/navigation';
 import { prisma } from '@/lib/prisma';
 import { getSidebarAlertsForUser } from '@/lib/sidebar-alerts';
@@ -91,6 +92,7 @@ export default async function PortalLayout({
         fullName: user.fullName,
         role: user.role,
         login: user.login,
+        positionLabel: getDisplayPosition(user.widgetConfigJson, locale, true),
         isCurator: curatedGroupsCount > 0,
         mustChangePassword: user.mustChangePassword,
       }}

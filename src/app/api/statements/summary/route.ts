@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
 import { buildScoreBreakdown, type ScoreBreakdown } from '@/lib/grade-scale';
 import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStreamSummary } from '@/lib/grading';
@@ -898,14 +899,19 @@ export async function GET(req: Request) {
       subjects: excelSubjects,
       students,
     });
+    const summaryFileName = buildPortalFileName({
+      kind: 'SUMMARY_STATEMENT',
+      ext: 'xlsx',
+      groupName: group.name,
+      period: formatSemesterPeriod(semester, academicYear) || periodLabel,
+      statusTag: isPreliminary ? 'предварительная' : undefined,
+    });
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
-          `Svodnaya_vedomost_${group.name}_${period}.xlsx`
-        )}`,
+        'Content-Disposition': buildContentDisposition(summaryFileName, 'attachment'),
       },
     });
   }

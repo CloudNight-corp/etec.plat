@@ -3,6 +3,7 @@ import { ControlForm, StatementStatus, StatementType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { areSamePerson } from '@/lib/person-identity';
 import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { calculateExamFinal6040 } from '@/lib/grade-scale';
@@ -1558,6 +1559,26 @@ export async function PATCH(req: Request) {
       if (!isEditor) {
         return NextResponse.json(
           { error: 'Утверждать ведомость может только Офис-регистратор или Зав. отделением' },
+          { status: 403 }
+        );
+      }
+
+      // Б-57: Block approving one's own statement (including across linked accounts, e.g. admin + ramazanov.e)
+      const streamTeacher = await prisma.user.findUnique({
+        where: { id: stmt.stream.teacherId },
+        select: { id: true, widgetConfigJson: true },
+      });
+      if (
+        areSamePerson(
+          { id: user.id, widgetConfigJson: user.widgetConfigJson },
+          streamTeacher
+        )
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              'Свою ведомость утвердить нельзя, в том числе из второй связанной учётной записи. Её должен утвердить заведующий отделением.',
+          },
           { status: 403 }
         );
       }

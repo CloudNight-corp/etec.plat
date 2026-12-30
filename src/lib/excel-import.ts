@@ -67,7 +67,7 @@ export interface ContingentImportRow {
 
 export async function generateContingentTemplateXlsx(): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Контингент_шаблон');
+  const ws = wb.addWorksheet('Шаблон контингента');
 
   const headers = [
     'ИИН (12 цифр)',

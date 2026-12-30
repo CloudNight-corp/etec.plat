@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition } from '@/lib/file-name';
 import { readStoredFile } from '@/lib/storage';
 
 export async function GET(
@@ -19,12 +20,12 @@ export async function GET(
     return NextResponse.json({ error: 'Файл не найден' }, { status: 404 });
   }
 
-  const fileName = fileKey.split('/').pop() || 'file';
+  const fileName = fileKey.split('/').pop() || 'Файл';
   return new NextResponse(new Uint8Array(stored.buffer), {
     status: 200,
     headers: {
       'Content-Type': stored.mimeType || 'application/octet-stream',
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      'Content-Disposition': buildContentDisposition(fileName, 'inline'),
     },
   });
 }

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { OrderType, Prisma, StudentStatus } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName } from '@/lib/file-name';
 import {
   type ContingentMeta,
   mergeWidgetConfigWithMeta,
@@ -590,13 +591,16 @@ export async function GET() {
   }
 
   const buffer = await generateContingentTemplateXlsx();
+  const fileName = buildPortalFileName({
+    kind: 'CONTINGENT_TEMPLATE',
+    ext: 'xlsx',
+  });
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       'Content-Type':
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition':
-        'attachment; filename="etec_contingent_template.xlsx"',
+      'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
     },
   });
 }

@@ -184,7 +184,7 @@ describe('Order #130 & Group Summary Excel templates', () => {
     });
     const wbCredit = new ExcelJS.Workbook();
     await wbCredit.xlsx.load(creditBuf as unknown as ArrayBuffer);
-    const wsC = wbCredit.getWorksheet('Лист1');
+    const wsC = wbCredit.getWorksheet('Зачётная ведомость');
     expect(wsC).toBeDefined();
     expect(String(wsC?.getCell('A5').value)).toContain('Аралық бағалау ведомосы');
     expect(wsC?.getCell('B17').value).toBe('Алибеков Арман Даниярович');
@@ -218,7 +218,7 @@ describe('Order #130 & Group Summary Excel templates', () => {
     });
     const wbExam = new ExcelJS.Workbook();
     await wbExam.xlsx.load(examBuf as unknown as ArrayBuffer);
-    const wsE = wbExam.getWorksheet('Лист1');
+    const wsE = wbExam.getWorksheet('Экзаменационная ведомость');
     expect(wsE).toBeDefined();
     expect(String(wsE?.getCell('E1').value)).toContain('№ 130');
     expect(wsE?.getCell('E16').value).toBe('Алибеков Арман Даниярович');
@@ -259,7 +259,7 @@ describe('Order #130 & Group Summary Excel templates', () => {
     });
     const wbSum = new ExcelJS.Workbook();
     await wbSum.xlsx.load(summaryBuf as unknown as ArrayBuffer);
-    const wsS = wbSum.getWorksheet('Лист1');
+    const wsS = wbSum.getWorksheet('Сводная ведомость');
     expect(wsS).toBeDefined();
     expect(wsS?.getCell('A1').value).toBe('СВОДНАЯ ВЕДОМОСТЬ');
     expect(wsS?.getCell('B10').value).toBe('Алибеков Арман Даниярович');

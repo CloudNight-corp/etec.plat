@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName } from '@/lib/file-name';
 import { compareKzRu } from '@/lib/kz-sort';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { cleanSubjectDisplayName } from '@/lib/labels';
@@ -160,11 +161,20 @@ export async function GET(req: Request) {
       })),
     });
 
+    const pdfFileName = buildPortalFileName({
+      kind: stmt.type === 'EXAM' ? 'EXAM_STATEMENT' : 'CREDIT_STATEMENT',
+      ext: 'pdf',
+      docNumber: exportNumber,
+      groupName: stmt.stream.group.name,
+      subjectName: cleanSubjName,
+      statusTag: filenameSuffix ? filenameSuffix.replace(/^_+/, '') : undefined,
+    });
+
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="statement_${encodeURIComponent(stmt.number)}.pdf"`,
+        'Content-Disposition': buildContentDisposition(pdfFileName, 'attachment'),
       },
     });
   }
@@ -202,12 +212,20 @@ export async function GET(req: Request) {
         gpa: r.gpa,
       })),
     });
+    const examFileName = buildPortalFileName({
+      kind: 'EXAM_STATEMENT',
+      ext: 'xlsx',
+      docNumber: exportNumber,
+      groupName: stmt.stream.group.name,
+      subjectName: cleanSubjName,
+      statusTag: filenameSuffix ? filenameSuffix.replace(/^_+/, '') : undefined,
+    });
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="order130_exam_${encodeURIComponent(stmt.number)}${filenameSuffix}.xlsx"`,
+        'Content-Disposition': buildContentDisposition(examFileName, 'attachment'),
       },
     });
   }
@@ -256,12 +274,21 @@ export async function GET(req: Request) {
     })),
   });
 
+  const creditFileName = buildPortalFileName({
+    kind: 'CREDIT_STATEMENT',
+    ext: 'xlsx',
+    docNumber: exportNumber,
+    groupName: stmt.stream.group.name,
+    subjectName: cleanSubjName,
+    statusTag: filenameSuffix ? filenameSuffix.replace(/^_+/, '') : undefined,
+  });
+
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       'Content-Type':
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="order130_credit_${encodeURIComponent(stmt.number)}${filenameSuffix}.xlsx"`,
+      'Content-Disposition': buildContentDisposition(creditFileName, 'attachment'),
     },
   });
 }

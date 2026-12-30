@@ -98,18 +98,53 @@ export default async function VerifyDocumentPage({
         <CardContent className="p-6 space-y-5">
           {doc && sig ? (
             <>
-              {/* Verified Banner (2.3 #11-12: no fake ЭЦП claims) */}
-              <div className="flex items-start gap-3 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900">
-                <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 mt-0.5" />
-                <div className="space-y-0.5">
-                  <p className="font-extrabold text-base">
-                    Справка найдена в реестре колледжа · Действительна
-                  </p>
-                  <p className="text-xs text-emerald-800">
-                    Номер: <strong className="font-mono">{payload.requestNumber || doc.code}</strong>
-                  </p>
+              {payload.revoked ? (
+                <div className="flex items-start gap-3 rounded-xl bg-red-50 border border-red-200 p-4 text-red-900">
+                  <ShieldAlert className="h-7 w-7 shrink-0 text-red-600 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-extrabold text-base">
+                      Справка аннулирована
+                      {payload.replacedByRequestNumber
+                        ? `, выдана новая № ${payload.replacedByRequestNumber}`
+                        : ''}
+                    </p>
+                    {payload.revokedReason && (
+                      <p className="text-xs text-red-800">
+                        Причина: <strong>{payload.revokedReason}</strong>
+                      </p>
+                    )}
+                    {payload.revokedAt && (
+                      <p className="text-xs text-red-700">
+                        Дата аннулирования: {new Date(payload.revokedAt).toLocaleString('ru-RU')}
+                      </p>
+                    )}
+                    {payload.replacedByCode && (
+                      <p className="pt-1">
+                        <Link
+                          href={`/verify/${encodeURIComponent(payload.replacedByCode)}`}
+                          className="inline-flex items-center gap-1 rounded-md bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800"
+                        >
+                          Открыть новую справку № {payload.replacedByRequestNumber || payload.replacedByCode}
+                        </Link>
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-start gap-3 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900">
+                  <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-extrabold text-base">
+                      {sig.hasCmsSignature
+                        ? 'Подписано ЭЦП НУЦ РК · Действительна'
+                        : 'Подтверждено в etecSpace · Действительна'}
+                    </p>
+                    <p className="text-xs text-emerald-800">
+                      Номер: <strong className="font-mono">{payload.requestNumber || doc.code}</strong>
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Document Metadata Table (Documentolog style) */}
               <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">

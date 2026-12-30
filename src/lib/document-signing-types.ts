@@ -45,4 +45,13 @@ export interface SignedDocumentPayload {
   portalSeal?: string;
   cmsSignature?: string;
   cmsPreview?: string;
+  certSubjectFio?: string;
+  certValidTo?: string;
+  revoked?: boolean;
+  revokedAt?: string;
+  revokedBy?: string;
+  revokedByName?: string;
+  revokedReason?: string;
+  replacedByCode?: string;
+  replacedByRequestNumber?: string;
 }

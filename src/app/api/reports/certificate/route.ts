@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import QRCode from 'qrcode';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, shortPersonName } from '@/lib/file-name';
 import {
   buildCanonicalSignText,
   computePortalHmacSeal,
@@ -116,13 +117,26 @@ export async function GET(req: Request) {
       signature,
     });
 
+    const certTypeLabel =
+      purpose === 'MILITARY'
+        ? 'Справка для военкомата'
+        : purpose === 'SOCIAL'
+          ? 'Справка для соцзащиты'
+          : 'Справка с места учёбы';
+    const fileName = buildPortalFileName({
+      kind: 'CERTIFICATE',
+      ext: 'pdf',
+      customTypeLabel: certTypeLabel,
+      personName: shortPersonName(payload.studentName || doc.student.user.fullName),
+      docNumber: payload.requestNumber || undefined,
+      date: doc.issuedAt,
+    });
+
     return new NextResponse(new Uint8Array(pdfBuffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(
-          `Spravka_${doc.code}.pdf`
-        )}`,
+        'Content-Disposition': buildContentDisposition(fileName, 'inline'),
       },
     });
   }
@@ -253,13 +267,25 @@ export async function GET(req: Request) {
     signature,
   });
 
+  const certTypeLabel =
+    purpose === 'MILITARY'
+      ? 'Справка для военкомата'
+      : purpose === 'SOCIAL'
+        ? 'Справка для соцзащиты'
+        : 'Справка с места учёбы';
+  const fileName = buildPortalFileName({
+    kind: 'CERTIFICATE',
+    ext: 'pdf',
+    customTypeLabel: certTypeLabel,
+    personName: shortPersonName(student.user.fullName),
+    date: issuedAt,
+  });
+
   return new NextResponse(new Uint8Array(pdfBuffer), {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(
-        `Spravka_${student.user.iin}.pdf`
-      )}`,
+      'Content-Disposition': buildContentDisposition(fileName, 'inline'),
     },
   });
 }

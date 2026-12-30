@@ -3,6 +3,7 @@ import { ControlForm, OrderType, StudentStatus, UserRole } from '@prisma/client'
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { formatAuditActorLabel, isSecondaryLinkedAccount } from '@/lib/person-identity';
 import { compareKzRu } from '@/lib/kz-sort';
 import { calculateStatementRowScores } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
@@ -265,6 +266,7 @@ export async function GET() {
   }
 
   const teachers = [...staffRaw]
+    .filter((t) => !isSecondaryLinkedAccount(t.widgetConfigJson))
     .sort((a, b) => compareKzRu(a.fullName, b.fullName))
     .map((t) => {
     const hr = extractHrMeta(t.widgetConfigJson, t.isActive, t.role);

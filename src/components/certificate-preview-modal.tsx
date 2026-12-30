@@ -1,5 +1,7 @@
 'use client';
 
+import { buildPortalFileName, shortPersonName } from '@/lib/file-name';
+
 import {
   CheckCircle2,
   Download,
@@ -64,6 +66,10 @@ export function CertificatePreviewModal({
   onSignWithNcaLayer,
   signError,
   confirming = false,
+  orderNumberMissing = false,
+  validationError = null,
+  confirmPassword = '',
+  onConfirmPasswordChange,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -77,6 +83,10 @@ export function CertificatePreviewModal({
   onSignWithNcaLayer?: () => Promise<void> | void;
   signError?: string;
   confirming?: boolean;
+  orderNumberMissing?: boolean;
+  validationError?: string | null;
+  confirmPassword?: string;
+  onConfirmPasswordChange?: (v: string) => void;
 }) {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -127,9 +137,11 @@ export function CertificatePreviewModal({
           <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
             <DialogTitle className="flex items-center gap-2 text-base">
               <FileCheck className="h-5 w-5 text-etec-600" />
-              {preview?.signed
-                ? 'Подписанная справка ЕТЭК (ЭЦП + QR)'
-                : 'Предпросмотр и подписание справки ЕТЭК'}
+              {preview?.signature?.hasCmsSignature
+                ? 'Справка ЕТЭК (подписано ЭЦП НУЦ РК · QR)'
+                : preview?.signed
+                  ? 'Справка ЕТЭК (подтверждено в etecSpace · QR)'
+                  : 'Предпросмотр и подписание справки ЕТЭК'}
             </DialogTitle>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -296,7 +308,7 @@ export function CertificatePreviewModal({
                     </div>
                     <div className="p-2.5">
                       <p className="font-bold text-emerald-700">
-                        {sig?.hasCmsSignature ? 'Тип: НУЦ РК (NCALayer)' : 'Тип: ЭП etecSpace'}
+                        {sig?.hasCmsSignature ? 'Подписано ЭЦП НУЦ РК' : 'Подтверждено в etecSpace'}
                       </p>
                       <p className="text-[10px] text-slate-500 mt-0.5">
                         {preview.signed ? 'Подпись проверена' : 'Ожидает подписи'}
@@ -348,77 +360,106 @@ export function CertificatePreviewModal({
         </div>
 
         {/* Modal Footer Actions */}
-        <div className="border-t border-slate-200 bg-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <p className="text-xs text-slate-500">
-            {onConfirmIssue
-              ? 'Выберите способ подписания: ключом ЭЦП через NCALayer (НУЦ РК) или электронной печатью портала.'
-              : 'Отсканируйте QR-код на документе для публичной проверки на портале.'}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              disabled={confirming}
-            >
-              Закрыть
-            </Button>
+        <div className="border-t border-slate-200 bg-white px-6 py-3.5 space-y-2.5 shrink-0">
+          {onConfirmIssue && orderNumberMissing && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Напоминание: у вашей учётной записи ещё не указан номер приказа о праве подписи («Настройки колледжа → Право подписи»).
+            </div>
+          )}
+          {onConfirmIssue && validationError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+              {validationError}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onConfirmIssue && onConfirmPasswordChange ? (
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => onConfirmPasswordChange(e.target.value)}
+                  placeholder="Пароль или PIN для подтверждения"
+                  className="h-9 w-64 rounded-md border border-slate-300 px-3 text-xs focus:border-[#182840] focus:outline-none"
+                />
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {onConfirmIssue
+                    ? 'Выберите способ: «Подписать ЭЦП (NCALayer)» или «Подтвердить на портале».'
+                    : 'Отсканируйте QR-код на документе для проверки в реестре колледжа.'}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenChange(false)}
+                disabled={confirming}
+              >
+                Закрыть
+              </Button>
 
-            {preview && !onConfirmIssue && (
-              <>
-                <Button type="button" variant="outline" size="sm" asChild>
-                  <a href={preview.verifyUrl} target="_blank" rel="noreferrer">
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Проверить QR
-                  </a>
-                </Button>
-                <Button type="button" variant="outline" size="sm" asChild>
-                  <a href={preview.pdfDownloadUrl} target="_blank" rel="noreferrer">
-                    <Printer className="h-3.5 w-3.5" />
-                    Печать
-                  </a>
-                </Button>
-                <Button type="button" size="sm" asChild>
-                  <a
-                    href={preview.pdfDownloadUrl}
-                    download={`Spravka_${preview.verificationCode}.pdf`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Скачать PDF (QR)
-                  </a>
-                </Button>
-              </>
-            )}
+              {preview && !onConfirmIssue && (
+                <>
+                  <Button type="button" variant="outline" size="sm" asChild>
+                    <a href={preview.verifyUrl} target="_blank" rel="noreferrer">
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Проверить QR
+                    </a>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" asChild>
+                    <a href={preview.pdfDownloadUrl} target="_blank" rel="noreferrer">
+                      <Printer className="h-3.5 w-3.5" />
+                      Печать
+                    </a>
+                  </Button>
+                  <Button type="button" size="sm" asChild>
+                    <a
+                      href={preview.pdfDownloadUrl}
+                      download={buildPortalFileName({
+                        kind: 'CERTIFICATE',
+                        ext: 'pdf',
+                        personName: shortPersonName(preview.studentName),
+                        docNumber: preview.requestNumber || undefined,
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Скачать PDF (QR)
+                    </a>
+                  </Button>
+                </>
+              )}
 
-            {onConfirmIssue && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={confirming || loading}
-                  onClick={() => void onConfirmIssue()}
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  {confirming ? 'Подписание...' : confirmLabel || 'Подписать ЭП портала и выдать'}
-                </Button>
-                {onSignWithNcaLayer && (
+              {onConfirmIssue && (
+                <>
                   <Button
                     type="button"
+                    variant="outline"
                     size="sm"
-                    disabled={confirming || loading}
-                    onClick={() => void onSignWithNcaLayer()}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    disabled={confirming || loading || Boolean(validationError)}
+                    onClick={() => void onConfirmIssue()}
                   >
-                    <KeyRound className="h-4 w-4" />
-                    {confirming ? 'Ожидание NCALayer...' : 'Подписать ЭЦП (NCALayer) и выдать'}
+                    <CheckCircle2 className="h-4 w-4" />
+                    {confirming ? 'Сохранение...' : confirmLabel || 'Подтвердить на портале'}
                   </Button>
-                )}
-              </>
-            )}
+                  {onSignWithNcaLayer && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={confirming || loading || Boolean(validationError)}
+                      onClick={() => void onSignWithNcaLayer()}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                      {confirming ? 'Ожидание NCALayer...' : 'Подписать ЭЦП (NCALayer)'}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </DialogContent>

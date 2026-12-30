@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildDocumentTitle, buildPortalFileName } from '@/lib/file-name';
 import { compareKzRu } from '@/lib/kz-sort';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
@@ -266,13 +267,19 @@ export async function GET(req: Request) {
       }
     }
 
+    const snapshotName = buildPortalFileName({
+      kind: 'GRADES_SNAPSHOT',
+      ext: 'xlsx',
+      date: new Date(),
+    });
+    wb.title = buildDocumentTitle(snapshotName);
     const buf = await wb.xlsx.writeBuffer();
     return new Response(buf as ArrayBuffer, {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="grades-snapshot-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+        'Content-Disposition': buildContentDisposition(snapshotName, 'attachment'),
       },
     });
   }

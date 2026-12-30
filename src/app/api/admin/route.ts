@@ -2,6 +2,7 @@ import { UserRole } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser, hashPassword } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName } from '@/lib/file-name';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(req: Request) {
@@ -20,13 +21,19 @@ export async function GET(req: Request) {
       prisma.schedule.findMany(),
       prisma.order.findMany({ include: { items: true } }),
     ]);
+    const backupFileName = buildPortalFileName({
+      kind: 'PORTAL_BACKUP',
+      ext: 'json',
+      date: new Date(),
+      includeTime: true,
+    });
     return new NextResponse(
       JSON.stringify({ exportedAt: new Date().toISOString(), users, students, grades, schedules, orders }, null, 2),
       {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Content-Disposition': `attachment; filename="etecspace_backup_${Date.now()}.json"`,
+          'Content-Disposition': buildContentDisposition(backupFileName, 'attachment'),
         },
       }
     );

@@ -1,5 +1,7 @@
 'use client';
 
+import { SigningRightsPanel } from '@/components/signing-rights-panel';
+
 import {
   AlertTriangle,
   ArrowLeft,
@@ -2445,6 +2447,7 @@ export function AdminPortalWorkspace() {
             <div className="space-y-4">
               <div>
                 <h2 className="text-xl font-extrabold text-[#1B2A41]">Настройки колледжа</h2>
+          <SigningRightsPanel />
                 <p className="text-xs text-slate-500">
                   Реквизиты ЕТЭК, норматив ставки, отделения, сетка звонков, резервное копирование БД и SEO-верификация.
                 </p>

@@ -116,8 +116,8 @@ export function extractSignatureInfo(
   return {
     signatureType: sigType,
     signatureTypeLabel: isNca
-      ? 'ЭЦП НУЦ РК (NCALayer)'
-      : 'ЭП портала etecSpace (Офис-регистратор)',
+      ? 'Подписано ЭЦП НУЦ РК'
+      : 'Подтверждено в etecSpace',
     signerName: p.signerName || fallbackIssuerName,
     signerRole: p.signerRole || 'Офис-регистратор',
     signerIin: p.signerIin,

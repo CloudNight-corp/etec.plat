@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { compareKzRu } from '@/lib/kz-sort';
 import { notifyStaffUser } from '@/lib/notifications';
@@ -496,33 +497,53 @@ export async function GET(req: Request) {
       };
     }
 
-    const baseName = payload.groupName
-      ? `Стипендия_${payload.groupName}_${academicYear}_сем${semester}_v${payload.version}`
-      : `Стипендия_ЕТЭК_${academicYear}_сем${semester}_v${payload.version}`;
+    const periodText = formatSemesterPeriod(semester, academicYear);
+    const isDraftStipend = !payload.version || payload.version === 0;
 
     if (format === 'xlsx') {
       const buf = await generateStipendExcelBuffer(payload);
+      const fileName = buildPortalFileName({
+        kind: 'STIPEND',
+        ext: 'xlsx',
+        groupName: payload.groupName,
+        period: periodText,
+        statusTag: isDraftStipend ? 'черновик' : undefined,
+      });
       return new NextResponse(new Uint8Array(buf), {
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${baseName}.xlsx`)}`,
+          'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
         },
       });
     }
     if (format === 'pdf') {
       const buf = await generateStipendPdfBuffer(payload);
+      const fileName = buildPortalFileName({
+        kind: 'STIPEND',
+        ext: 'pdf',
+        groupName: payload.groupName,
+        period: periodText,
+        statusTag: isDraftStipend ? 'черновик' : undefined,
+      });
       return new NextResponse(new Uint8Array(buf), {
         headers: {
           'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${baseName}.pdf`)}`,
+          'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
         },
       });
     }
     const buf = generateStipendOrderDocxBuffer(payload);
+    const docxFileName = buildPortalFileName({
+      kind: 'STIPEND_ORDER_DRAFT',
+      ext: 'docx',
+      groupName: payload.groupName,
+      period: periodText,
+      statusTag: isDraftStipend ? 'черновик' : undefined,
+    });
     return new NextResponse(new Uint8Array(buf), {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`Проект_приказа_${baseName}.docx`)}`,
+        'Content-Disposition': buildContentDisposition(docxFileName, 'attachment'),
       },
     });
   }

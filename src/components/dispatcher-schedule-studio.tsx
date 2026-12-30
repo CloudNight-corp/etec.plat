@@ -1,5 +1,7 @@
 'use client';
 
+import { buildPortalFileName } from '@/lib/file-name';
+
 import {
   AlertTriangle,
   ArrowLeft,
@@ -396,7 +398,12 @@ export function DispatcherScheduleStudio({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Расписание_${group.name.replace(/\s+/g, '_')}.svg`;
+    a.download = buildPortalFileName({
+      kind: 'SCHEDULE',
+      ext: 'svg',
+      groupName: group.name,
+      period: pdfPeriodMode === 'SEMESTER' ? '1 полугодие 2026-2027' : `неделя ${weekNumber}`,
+    });
     a.click();
     URL.revokeObjectURL(url);
   }

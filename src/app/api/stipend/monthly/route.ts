@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, formatMonthKeysPeriod } from '@/lib/file-name';
 import { extractContingentMeta } from '@/lib/contingent-meta';
 import { validateStudentIinBatch } from '@/lib/iin-validator';
 import { compareKzRu } from '@/lib/kz-sort';
@@ -596,12 +597,20 @@ export async function GET(request: Request) {
         },
       });
 
-      const fname = `Stipendiya_${selectedKeys[0]}_${selectedKeys[selectedKeys.length - 1]}.xlsx`;
+      const hasDraft = selectedBlocks.some((b) => b.status === 'DRAFT');
+      const monthPeriod = formatMonthKeysPeriod(selectedKeys);
+      const fname = buildPortalFileName({
+        kind: 'STIPEND',
+        ext: 'xlsx',
+        groupName: groupFilter || undefined,
+        period: monthPeriod,
+        statusTag: hasDraft ? 'черновик' : undefined,
+      });
       return new NextResponse(new Uint8Array(buffer), {
         status: 200,
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'Content-Disposition': `attachment; filename="${fname}"`,
+          'Content-Disposition': buildContentDisposition(fname, 'attachment'),
           'Cache-Control': 'no-store',
         },
       });
@@ -628,11 +637,20 @@ export async function GET(request: Request) {
       },
     });
 
+    const hasDraftPdf = selectedBlocks.some((b) => b.status === 'DRAFT');
+    const pdfFname = buildPortalFileName({
+      kind: 'STIPEND',
+      ext: 'pdf',
+      groupName: groupFilter || undefined,
+      period: formatMonthKeysPeriod(selectedKeys),
+      statusTag: hasDraftPdf ? 'черновик' : undefined,
+    });
+
     return new NextResponse(new Uint8Array(pdfBuf), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="Stipendiya_${selectedKeys[0]}.pdf"`,
+        'Content-Disposition': buildContentDisposition(pdfFname, 'attachment'),
         'Cache-Control': 'no-store',
       },
     });

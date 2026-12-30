@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { ClassType, ControlForm, Prisma, ScheduleStatus, UserRole, WeekType } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildDocumentTitle, buildPortalFileName } from '@/lib/file-name';
 import { cacheDel } from '@/lib/cache';
 import { prisma } from '@/lib/prisma';
 import {
@@ -217,15 +218,19 @@ export async function GET(req: Request) {
       { width: 10 },
     ];
 
+    const fileName = buildPortalFileName({
+      kind: 'TARIFICATION',
+      ext: 'xlsx',
+      period: academicYear,
+    });
+    wb.title = buildDocumentTitle(fileName);
     const buf = Buffer.from(await wb.xlsx.writeBuffer());
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
-          `Tarifikaciya_ETEC_${academicYear}.xlsx`
-        )}`,
+        'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
       },
     });
   }

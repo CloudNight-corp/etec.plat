@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { buildContentDisposition, buildPortalFileName, formatSemesterPeriod } from '@/lib/file-name';
 import { calculateStreamSummary } from '@/lib/grading';
 import { cleanSubjectDisplayName } from '@/lib/labels';
 import { prisma } from '@/lib/prisma';
@@ -72,28 +73,41 @@ export async function GET(req: Request) {
     rows,
   };
 
+  const subjClean = cleanSubjectDisplayName(stream.customTitleRu || stream.subject.nameRu);
+  const periodLabel = formatSemesterPeriod(stream.semester, stream.academicYear);
+
   if (format === 'xlsx') {
     const buf = await generateStatementXlsx(reportData);
+    const fileName = buildPortalFileName({
+      kind: 'JOURNAL',
+      ext: 'xlsx',
+      groupName: stream.group.name,
+      subjectName: subjClean,
+      period: periodLabel,
+    });
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(
-          `Vedomost_${stream.code}.xlsx`
-        )}`,
+        'Content-Disposition': buildContentDisposition(fileName, 'attachment'),
       },
     });
   }
 
   const buf = await generateStatementPdf(reportData);
+  const pdfFileName = buildPortalFileName({
+    kind: 'JOURNAL',
+    ext: 'pdf',
+    groupName: stream.group.name,
+    subjectName: subjClean,
+    period: periodLabel,
+  });
   return new NextResponse(new Uint8Array(buf), {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(
-        `Vedomost_${stream.code}.pdf`
-      )}`,
+      'Content-Disposition': buildContentDisposition(pdfFileName, 'inline'),
     },
   });
 }
