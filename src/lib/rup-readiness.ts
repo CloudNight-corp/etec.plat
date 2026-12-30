@@ -1,6 +1,7 @@
 import rupStipendData from './rup-stipend-requirements.json';
 import { calculateExamFinal6040 } from './grade-scale';
 import { isStatusPublished } from './statement-visibility';
+import { isStatementInTargetSemester } from './semester-resolution';
 
 /**
  * Block Б-40: «Готовность группы по РУП»
@@ -143,6 +144,10 @@ export interface StreamForReadiness {
     status: 'DRAFT' | 'SUBMITTED' | 'APPROVED';
     submittedBy?: string | null;
     approvedBy?: string | null;
+    approvedAt?: Date | string | null;
+    submittedAt?: Date | string | null;
+    examDate?: Date | string | null;
+    createdAt?: Date | string | null;
     rows: Array<{
       id: string;
       studentId: string;
@@ -359,8 +364,15 @@ export function evaluateGroupRupReadiness(params: {
 }): GroupRupReadinessResult {
   const rules = params.rules || DEFAULT_RUP_READINESS_RULES;
   const preferKk = (params.groupLanguage || 'ru').toLowerCase() === 'kk';
+  const targetSem: 1 | 2 = params.semester === 2 ? 2 : 1;
   const activeStreams = params.streams.filter(
-    (s) => !s.isArchived && !s.isPractice && s.semester === params.semester
+    (s) =>
+      !s.isArchived &&
+      !s.isPractice &&
+      (s.semester === params.semester ||
+        s.statements.some(
+          (sm) => isStatusPublished(sm.status) && isStatementInTargetSemester(sm, s.semester, targetSem)
+        ))
   );
   const requirements = getRupRequirementsForGroup(params.groupName, params.semester);
 
