@@ -103,9 +103,15 @@ function splitBilingualHalf(raw: string, preferKk: boolean): string {
 
   const kkParts = parts.filter((p) => isKazakhText(p));
   const ruParts = parts.filter((p) => !isKazakhText(p));
-  if (preferKk && kkParts.length > 0) return kkParts[0];
-  if (!preferKk && ruParts.length > 0) return ruParts[0];
-  return preferKk ? parts[0] : parts[parts.length - 1];
+  const chosen =
+    preferKk && kkParts.length > 0
+      ? kkParts[0]
+      : !preferKk && ruParts.length > 0
+        ? ruParts[0]
+        : preferKk
+          ? parts[0]
+          : parts[parts.length - 1];
+  return chosen.replace(/^[.,;:\-–·/\s]+/, '').trim();
 }
 
 function normalizeTextKey(text: string): string {
@@ -146,6 +152,52 @@ function isPracticeTitleText(text: string): boolean {
   return /(?:практик|тәжірибе)/i.test(text || '');
 }
 
+const RU_KK_SUBJECT_PAIRS: Array<[string, string]> = [
+  ['производственная практика', 'Өндірістік тәжірибе'],
+  ['учебная практика', 'Оқу тәжірибесі'],
+  ['производственное обучение', 'Өндірістік оқыту'],
+  ['основы культурологии', 'Мәдениеттану негіздері'],
+  ['основы черчения', 'Сызу негіздері'],
+  ['охрана труда и техника безопасности', 'Еңбекті қорғау және қауіпсіздік техникасы'],
+  ['охрана труда и электробезопасность', 'Еңбекті қорғау және электр қауіпсіздігі'],
+  ['основы стандартизации и метрологии', 'Стандарттау және метрология негіздері'],
+  ['основы технической механики', 'Техникалық механика негіздері'],
+  ['информационно коммуникационные и цифровые технологии', 'Ақпараттық-коммуникациялық және цифрлық технологиялар'],
+  ['информационно коммуникацион ные и цифровые технологии', 'Ақпараттық-коммуникациялық және цифрлық технологиялар'],
+  ['архитектура программного обеспечения i', 'Бағдарламалық қамтамасыз ету архитектурасы I'],
+  ['архитектура программного обеспечения ii', 'Бағдарламалық қамтамасыз ету архитектурасы II'],
+  ['информационная безопасность и защита информации', 'Ақпараттық қауіпсіздік және ақпаратты қорғау'],
+  ['организация и управление производством', 'Өндірісті ұйымдастыру және басқару'],
+  ['организация и технология пассажирских перевозок', 'Жолаушылар тасымалын ұйымдастыру және технологиясы'],
+  ['организация и технология грузовых перевозок', 'Жүк тасымалын ұйымдастыру және технологиясы'],
+  ['основы экономики', 'Экономика негіздері'],
+  ['основы экономики и предпринимательства', 'Экономика және кәсіпкерлік негіздері'],
+  ['экономика предприятия', 'Кәсіпорын экономикасы'],
+  ['основы предпринимательской деятельности', 'Кәсіпкерлік қызмет негіздері'],
+  ['основы права', 'Құқық негіздері'],
+  ['основы философии', 'Философия негіздері'],
+  ['основы политологии и социологии', 'Саясаттану және әлеуметтану негіздері'],
+  ['основы антикоррупционной культуры', 'Сыбайлас жемқорлыққа қарсы мәдениет негіздері'],
+  ['основы логистики', 'Логистика негіздері'],
+];
+
+function translateCommonSubjectTitle(title: string, preferKk: boolean): string | null {
+  const norm = normalizeTextKey(title);
+  if (!norm) return null;
+  if (preferKk) {
+    for (const [ru, kk] of RU_KK_SUBJECT_PAIRS) {
+      if (norm === ru) return kk;
+    }
+  } else {
+    for (const [ru, kk] of RU_KK_SUBJECT_PAIRS) {
+      if (norm === normalizeTextKey(kk)) {
+        return ru.charAt(0).toUpperCase() + ru.slice(1);
+      }
+    }
+  }
+  return null;
+}
+
 function pickSubjectNameForGroupLang(params: {
   rawNames: string[];
   resolved: ResolvedStatementOutcomes | null;
@@ -158,13 +210,24 @@ function pickSubjectNameForGroupLang(params: {
   }
 
   const candidates = rawNames
-    .map((n) => stripLeadingModuleAndRo(splitBilingualHalf(n, preferKk)))
+    .map((n) => stripLeadingModuleAndRo(splitBilingualHalf(n, preferKk)).replace(/^[.,;:\-–·/\s]+/, '').trim())
     .filter(Boolean);
   const sourceIsPractice = candidates.some((c) => isPracticeTitleText(c));
+  if (sourceIsPractice) {
+    const isEdu = candidates.some((c) => /(?:учебн|оқу)/i.test(c));
+    if (isEdu) return preferKk ? 'Оқу тәжірибесі' : 'Учебная практика';
+    return preferKk ? 'Өндірістік тәжірибе' : 'Производственная практика';
+  }
 
   // 1. Check if any stream name in this bucket already matches the group's language
   const directMatch = candidates.find((c) => (preferKk ? isKazakhText(c) : !isKazakhText(c)));
   if (directMatch) return directMatch;
+
+  // 1b. Safe RU <-> KK dictionary for common college subjects (zero DB mutation)
+  for (const c of candidates) {
+    const translated = translateCommonSubjectTitle(c, preferKk);
+    if (translated) return translated;
+  }
 
   // 2. Use linked RUP outcome discipline names (never substitute a practice title for a theory discipline!)
   if (resolved?.activeOutcomes?.length) {
