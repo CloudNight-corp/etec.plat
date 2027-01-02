@@ -1,6 +1,11 @@
 'use client';
 
 import { buildPortalFileName } from '@/lib/file-name';
+import {
+  computeSemesterNumber,
+  formatCourseSemestersRange,
+  isGraduatedGroupName,
+} from '@/lib/semester-number';
 
 import {
   AlertTriangle,
@@ -165,6 +170,8 @@ export function DispatcherScheduleStudio({
   const [notice, setNotice] = React.useState('');
 
   // Page 6 Tarification search + file preview
+  const [selectedHalf, setSelectedHalf] = React.useState<1 | 2>(1);
+  const [showGraduated, setShowGraduated] = React.useState(false);
   const [tarifSearch, setTarifSearch] = React.useState('');
   const [tarifOnlyRemaining, setTarifOnlyRemaining] = React.useState(false);
   const [uploadPreview, setUploadPreview] = React.useState<{
@@ -203,31 +210,52 @@ export function DispatcherScheduleStudio({
 
   const groupCards = React.useMemo(() => {
     return groups.map((g) => {
-      const gStreams = streamsByGroupId.get(g.id) || [];
+      const allGroupStreams = streamsByGroupId.get(g.id) || [];
+      const gStreams = allGroupStreams.filter((st) => {
+        const sem = (st as { semester?: number }).semester;
+        return !sem || sem === selectedHalf;
+      });
+      const isPracticeStream = (st: StudioStreamItem) =>
+        Boolean((st as { isPractice?: boolean }).isPractice) ||
+        /(?:практик|тәжірибе)/i.test(st.subject.nameRu || '');
+      const theoryStreams = gStreams.filter((st) => !isPracticeStream(st));
+      const practiceStreams = gStreams.filter((st) => isPracticeStream(st));
+
       const gSlots = slotsByGroupId.get(g.id) || [];
-      const totalHours = gStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 72), 0);
-      const scheduledHours = gStreams.reduce((acc, st) => {
+      const totalHours = theoryStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 72), 0);
+      const practiceHours = practiceStreams.reduce((acc, st) => acc + (st.subject.hoursTotal || 0), 0);
+      const scheduledHours = theoryStreams.reduce((acc, st) => {
         const plan = st.subject.hoursTotal || 72;
         const pairs = weeklyPairsByStreamId.get(st.id) || 0;
         return acc + Math.min(plan, pairs * HOURS_PER_PAIR * SEMESTER_WEEKS);
       }, 0);
       const pct = totalHours > 0 ? Math.min(100, Math.round((scheduledHours / totalHours) * 100)) : 0;
       const shift = inferGroupShift(g, gSlots);
+      const isGraduated = isGraduatedGroupName(g.name);
       return {
         ...g,
         shift,
         totalHours,
+        practiceHours,
         scheduledHours,
         pct,
+        isGraduated,
+        semesterNumber: computeSemesterNumber(g.course || 1, selectedHalf),
         streamCount: gStreams.length,
         slotCount: gSlots.length,
       };
     });
-  }, [groups, streamsByGroupId, slotsByGroupId, weeklyPairsByStreamId]);
+  }, [groups, streamsByGroupId, slotsByGroupId, weeklyPairsByStreamId, selectedHalf]);
+
+  const graduatedCount = React.useMemo(
+    () => groupCards.filter((g) => g.isGraduated).length,
+    [groupCards]
+  );
 
   const filteredGroupCards = React.useMemo(() => {
     const q = groupSearch.trim().toLowerCase();
     return groupCards.filter((g) => {
+      if (showGraduated ? !g.isGraduated : g.isGraduated) return false;
       if (courseFilter > 0 && (g.course || 1) !== courseFilter) return false;
       if (shiftFilter > 0 && g.shift !== shiftFilter) return false;
       if (q && !g.name.toLowerCase().includes(q) && !(g.specialtyName || '').toLowerCase().includes(q)) {
@@ -235,7 +263,7 @@ export function DispatcherScheduleStudio({
       }
       return true;
     });
-  }, [groupCards, courseFilter, shiftFilter, groupSearch]);
+  }, [groupCards, courseFilter, shiftFilter, groupSearch, showGraduated]);
 
   const selectedGroup = React.useMemo(
     () => (selectedGroupId ? groupCards.find((g) => g.id === selectedGroupId) || null : null),
@@ -674,6 +702,35 @@ export function DispatcherScheduleStudio({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-lg border border-slate-200 bg-[#F7F9FC] p-1 gap-0.5">
+                  {([1, 2] as const).map((hf) => (
+                    <button
+                      key={hf}
+                      type="button"
+                      onClick={() => setSelectedHalf(hf)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-bold transition ${
+                        selectedHalf === hf ? 'bg-[#1B2A41] text-white' : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      {hf} полугодие
+                    </button>
+                  ))}
+                </div>
+
+                {graduatedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGraduated((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                      showGraduated
+                        ? 'border-[#1B2A41] bg-[#1B2A41] text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Выпущенные ({graduatedCount})
+                  </button>
+                )}
+
+                <div className="inline-flex rounded-lg border border-slate-200 bg-[#F7F9FC] p-1 gap-0.5">
                   {[0, 1, 2, 3, 4].map((c) => (
                     <button
                       key={c}
@@ -687,6 +744,35 @@ export function DispatcherScheduleStudio({
                     </button>
                   ))}
                 </div>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-[#F7F9FC] p-1 gap-0.5">
+                  {([1, 2] as const).map((hf) => (
+                    <button
+                      key={hf}
+                      type="button"
+                      onClick={() => setSelectedHalf(hf)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-bold transition ${
+                        selectedHalf === hf ? 'bg-[#1B2A41] text-white' : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      {hf} полугодие
+                    </button>
+                  ))}
+                </div>
+
+                {graduatedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGraduated((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                      showGraduated
+                        ? 'border-[#1B2A41] bg-[#1B2A41] text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Выпущенные ({graduatedCount})
+                  </button>
+                )}
+
                 <div className="inline-flex rounded-lg border border-slate-200 bg-[#F7F9FC] p-1 gap-0.5">
                   {(
                     [
@@ -747,8 +833,7 @@ export function DispatcherScheduleStudio({
                       {g.name}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
-                      {g.course || 1} курс · {g.shift} смена
-                      {g.specialtyName ? ` · ${g.specialtyName}` : ''}
+                      {formatCourseSemestersRange(g.course || 1)} · <strong>{g.semesterNumber} семестр</strong> · {g.shift} смена
                     </p>
                   </div>
                   <span className="rounded-md bg-[#F7F9FC] border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-[#1B2A41] tabular-nums">
@@ -759,7 +844,8 @@ export function DispatcherScheduleStudio({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] tabular-nums">
                     <span className="text-slate-600 font-medium">
-                      Поставлено {g.scheduledHours} из {g.totalHours} ч
+                      Теория: {g.scheduledHours} из {g.totalHours} ч
+                      {g.practiceHours > 0 ? ` · Практ.: ${g.practiceHours} ч` : ''}
                     </span>
                     <span
                       className={`font-extrabold ${

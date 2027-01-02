@@ -154,6 +154,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     icon: 'Clock',
     roles: ['DISPATCHER', 'TEACHER', 'CURATOR', 'ADMIN'],
   },
+  {
+    href: '/staff-hours',
+    group: 'academic',
+    labelKey: 'staffHours',
+    shortLabel: () => 'Часы',
+    description: 'Управление часами сотрудников, передача часов и неизменяемая электронная история',
+    icon: 'Clock',
+    roles: ['DISPATCHER', 'DIRECTOR', 'DEPT_HEAD', 'TEACHER', 'CURATOR', 'ADMIN'],
+  },
 
   // Statements & Finance
   {

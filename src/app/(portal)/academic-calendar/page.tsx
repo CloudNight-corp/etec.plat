@@ -2,6 +2,7 @@
 
 import { CalendarRange, CheckCircle2, ChevronDown, Plus, Printer, Trash2, XCircle } from 'lucide-react';
 import * as React from 'react';
+import { GroupCalendarMatrix } from '@/components/group-calendar-matrix';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,6 +39,7 @@ export default function AcademicCalendarPage() {
   const [canPropose, setCanPropose] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [expandedEventId, setExpandedEventId] = React.useState<string | null>(null);
+  const [calTab, setCalTab] = React.useState<'GROUPS' | 'COLLEGE'>('GROUPS');
 
   // Form state (Dispatcher edits directly; Dept Head proposes for approval)
   const [title, setTitle] = React.useState('');
@@ -313,11 +315,34 @@ export default function AcademicCalendarPage() {
             График семестров, рубежных контролей, экзаменационных сессий и каникул ЕТЭК
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()}>
-          <Printer className="h-4 w-4 mr-1" />
-          Печать
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={calTab === 'GROUPS' ? 'default' : 'outline'}
+            onClick={() => setCalTab('GROUPS')}
+          >
+            Календарь по группам
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={calTab === 'COLLEGE' ? 'default' : 'outline'}
+            onClick={() => setCalTab('COLLEGE')}
+          >
+            Общие события колледжа ({events.length})
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer className="h-4 w-4 mr-1" />
+            Печать
+          </Button>
+        </div>
       </div>
+
+      {calTab === 'GROUPS' && <GroupCalendarMatrix />}
+
+      {calTab === 'COLLEGE' && (
+        <div className="space-y-5">
 
       {notice && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
@@ -446,6 +471,8 @@ export default function AcademicCalendarPage() {
         {renderSemester('1 семестр (Осенне-зимний, 15 недель)', sem1)}
         {renderSemester('2 семестр (Весенне-летний, 15 недель)', sem2)}
       </div>
+        </div>
+      )}
     </div>
   );
 }
